@@ -57,6 +57,8 @@ import {
   publicOfferShelfLabel,
   type PublicOfferShelf,
 } from "@/lib/public-offers";
+import { categoryBySlug, categorySlugForLabel } from "@/lib/marketplace-catalog";
+import { suggestServiceMeta } from "@/lib/seya-public-search";
 import { loadCenterAssignmentOptions, loadCenterCabins } from "@/lib/agenda-supabase";
 import { resolveAssignedCabinNames } from "@/lib/assigned-cabins";
 import {
@@ -148,6 +150,11 @@ type Service = {
   cabins: string;
   practitioners: string;
   photo?: string;
+  keywords?: string;
+  description?: string;
+  technique?: string;
+  brand?: string;
+  zone?: string;
 };
 
 type CenterProfile = {
@@ -1389,6 +1396,7 @@ export default function CenterSettingsPage() {
         id: Date.now(),
         title: firstService ? `${firstService.name} offre spéciale` : "Offre spéciale",
         serviceName: firstService?.name ?? "Prestation",
+        categoryId: categorySlugForLabel(firstService?.category || ""),
         oldPrice: firstService?.price ?? 0,
         price: firstService ? Math.max(0, firstService.price - 10) : 0,
         tag: "Bon plan du moment",
@@ -1397,6 +1405,7 @@ export default function CenterSettingsPage() {
         endsAtTime: "23:59",
         timerEnabled: false,
         limitedSpots: 5,
+        spotsTracked: true,
         visible: true,
       },
       ...offersRef.current,
@@ -2227,14 +2236,35 @@ export default function CenterSettingsPage() {
                               <select
                                 className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 outline-none focus:border-blue-500"
                                 value={offer.serviceName}
-                                onChange={(event) =>
-                                  updateOffer(offer.id, "serviceName", event.target.value)
-                                }
+                                onChange={(event) => {
+                                  const serviceName = event.target.value;
+                                  const linked = services.find((service) => service.name === serviceName);
+                                  setOffers((current) => {
+                                    const next = current.map((item) =>
+                                      item.id === offer.id
+                                        ? {
+                                            ...item,
+                                            serviceName,
+                                            categoryId: categorySlugForLabel(linked?.category || ""),
+                                          }
+                                        : item,
+                                    );
+                                    offersRef.current = next;
+                                    return next;
+                                  });
+                                }}
                               >
                                 {services.map((service) => (
                                   <option key={service.id}>{service.name}</option>
                                 ))}
                               </select>
+                              <span className="block text-xs text-slate-500">
+                                {categoryBySlug(offer.categoryId || categorySlugForLabel(
+                                  services.find((service) => service.name === offer.serviceName)?.category || "",
+                                ) || "")?.title
+                                  ? `Page ${categoryBySlug(offer.categoryId || categorySlugForLabel(services.find((service) => service.name === offer.serviceName)?.category || "") || "")?.title}`
+                                  : "Cette prestation n’a pas de catégorie Bookea."}
+                              </span>
                             </label>
                           </div>
                           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -2286,9 +2316,17 @@ export default function CenterSettingsPage() {
                                   ? Number(offer.limitedSpots)
                                   : 0
                               }
-                              onChange={(value) =>
-                                updateOffer(offer.id, "limitedSpots", value)
-                              }
+                              onChange={(value) => {
+                                setOffers((current) => {
+                                  const next = current.map((item) =>
+                                    item.id === offer.id
+                                      ? { ...item, limitedSpots: value, spotsTracked: true }
+                                      : item,
+                                  );
+                                  offersRef.current = next;
+                                  return next;
+                                });
+                              }}
                             />
                           </div>
                           <div className="flex flex-wrap items-center gap-3">
@@ -2302,6 +2340,19 @@ export default function CenterSettingsPage() {
                               />
                               {offer.timerEnabled ? (
                                 <>
+                                  <label className="space-y-2">
+                                    <span className="text-xs font-medium text-slate-500">
+                                      Début
+                                    </span>
+                                    <input
+                                      type="date"
+                                      value={offer.startsAt || ""}
+                                      onChange={(event) =>
+                                        updateOffer(offer.id, "startsAt", event.target.value)
+                                      }
+                                      className="h-11 rounded-xl border border-slate-200 px-3 font-semibold outline-none focus:border-blue-500"
+                                    />
+                                  </label>
                                   <label className="space-y-2">
                                     <span className="text-xs font-medium text-slate-500">
                                       Fin de l&apos;offre
@@ -2386,6 +2437,23 @@ export default function CenterSettingsPage() {
               Ajouter une prestation
             </button>
           </div>
+
+          {services.some(
+            (service) => service.visible !== false && !categorySlugForLabel(service.category),
+          ) ? (
+            <p className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              Ces prestations n’ont pas de catégorie Bookea et restent hors de la
+              marketplace :{" "}
+              {services
+                .filter(
+                  (service) =>
+                    service.visible !== false && !categorySlugForLabel(service.category),
+                )
+                .map((service) => service.name)
+                .join(", ")}
+              . Choisissez une catégorie pour les classer.
+            </p>
+          ) : null}
 
           <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <p className="text-xs font-medium text-slate-500">
@@ -2655,9 +2723,17 @@ export default function CenterSettingsPage() {
                         ? "Visible par le public"
                         : "Invisible"
                     }
-                    onClick={() =>
-                      updateService(service.id, "visible", service.visible === false)
-                    }
+                    onClick={() => {
+                      const turningOn = service.visible === false;
+                      if (turningOn && !categorySlugForLabel(service.category)) {
+                        showNotice(
+                          "Choisissez une catégorie Bookea pour publier cette prestation.",
+                          true,
+                        );
+                        return;
+                      }
+                      updateService(service.id, "visible", turningOn);
+                    }}
                   />
                   <Toggle
                     compact
@@ -2696,6 +2772,15 @@ export default function CenterSettingsPage() {
                     }
                   />
                 </div>
+                <SeyaKeywordHint
+                  service={service}
+                  onApply={(keywords, category) => {
+                    updateService(service.id, "keywords", keywords);
+                    if (category) {
+                      updateService(service.id, "category", category);
+                    }
+                  }}
+                />
               </article>
               </div>
               );
@@ -4606,4 +4691,34 @@ function publicSaveErrorMessage(error: unknown) {
   return message
     ? `Impossible d'enregistrer la fiche publique : ${message}`
     : "Impossible d'enregistrer la fiche publique.";
+}
+
+function SeyaKeywordHint({
+  service,
+  onApply,
+}: {
+  service: { name: string; keywords?: string; category: string };
+  onApply: (keywords: string, category: string) => void;
+}) {
+  const suggestion = suggestServiceMeta(service);
+  if (!suggestion) {
+    return null;
+  }
+  const already = (service.keywords || "").toLowerCase().includes(suggestion.keywords.split(",")[0].toLowerCase());
+  if (already) {
+    return null;
+  }
+  return (
+    <p className="mt-2 rounded-xl bg-white px-3 py-2 text-xs leading-5 text-slate-600">
+      Seya peut reconnaître « {service.name} » avec les mots « {suggestion.keywords} » et la
+      catégorie {suggestion.category}. Vous pouvez corriger avant d’enregistrer.
+      <button
+        type="button"
+        onClick={() => onApply(suggestion.keywords, suggestion.category)}
+        className="ml-2 font-semibold text-violet-700"
+      >
+        Utiliser
+      </button>
+    </p>
+  );
 }

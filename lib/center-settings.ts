@@ -110,6 +110,12 @@ export type CenterServiceSetting = {
   cabins: string;
   practitioners: string;
   photo?: string;
+  /** Mots que les clientes utilisent pour trouver cette prestation. */
+  keywords?: string;
+  description?: string;
+  technique?: string;
+  brand?: string;
+  zone?: string;
 };
 
 export type CenterSourceSetting = {
@@ -154,16 +160,22 @@ export type CenterPublicOffer = {
   id: number;
   title: string;
   serviceName: string;
+  /** Catégorie marketplace héritée de la prestation. */
+  categoryId?: string;
   oldPrice: number;
   price: number;
   tag: string;
   /** Rayon de la vitrine client. */
   shelf?: "bon-plan" | "offre-limitee" | "derniers-creneaux" | "pres-de-chez-vous";
   endsAt: string;
+  /** Date de début YYYY-MM-DD. Avant cette date, l’offre n’est pas publique. */
+  startsAt?: string;
   /** Heure de fin HH:mm, utilisée seulement si le minuteur est actif. */
   endsAtTime?: string;
   timerEnabled?: boolean;
   limitedSpots: number;
+  /** Si vrai, 0 place retire l’offre. Sinon 0 signifie sans quota. */
+  spotsTracked?: boolean;
   visible: boolean;
 };
 

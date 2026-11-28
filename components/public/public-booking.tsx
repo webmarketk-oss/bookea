@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/public-bookings";
 import {
   defaultCenterOffers,
+  defaultCenterServices,
   formatCenterServicePrice,
   loadPublishedCenterProfile,
   mergeServiceCategories,
@@ -51,7 +53,15 @@ import {
   type ClientFavorite,
   type ClientOfferNotice,
 } from "@/lib/client-account";
-import { nextPublicSlots } from "@/lib/center-hours";
+import { defaultCenterDayHours, nextPublicSlots } from "@/lib/center-hours";
+import { buildMarketplace, type MarketplacePage } from "@/lib/marketplace-catalog";
+import { CategoryBoard } from "@/components/public/category-board";
+import {
+  rememberUnmatched,
+  replyPublicSeya,
+  UNMATCHED_STORAGE_KEY,
+  type SeyaSearchCard,
+} from "@/lib/seya-public-search";
 import { createClient } from "@/lib/supabase";
 import {
   ClientMarketplace,
@@ -538,15 +548,27 @@ const latestReviews = [
 ];
 
 export function PublicBooking() {
+  const routeParams = useParams();
+  const pathname = usePathname() || "";
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const villeParam = searchParams.get("ville") || "";
+  const categorySlug = pathname.startsWith("/categorie/")
+    ? String(routeParams?.slug || "")
+    : "";
+  const offersOnly = pathname.includes("/offres");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const seyaThreadRef = useRef<Record<string, unknown> | null>(null);
+  const seyaSearchRef = useRef<Record<string, unknown>>({});
+  const [remoteCategoryPage, setRemoteCategoryPage] = useState<MarketplacePage | null>(null);
   const [seyaChatOpen, setSeyaChatOpen] = useState(false);
   const [seyaDraft, setSeyaDraft] = useState("");
   const [seyaBusy, setSeyaBusy] = useState(false);
-  const [seyaMessages, setSeyaMessages] = useState<Array<{ author: "seya" | "lead"; text: string }>>([
+  const [seyaMessages, setSeyaMessages] = useState<
+    Array<{ author: "seya" | "lead"; text: string; cards?: SeyaSearchCard[] }>
+  >([
     {
       author: "seya",
-      text: "Bonjour. Dites-moi le soin que vous cherchez, je vous aide à le trouver.",
+      text: "Bonjour, je suis Seya ✨ Dites-moi ce que vous cherchez. Par exemple : “Un Hydrafacial samedi après-midi près de Clermont-Ferrand.”",
     },
   ]);
   const [serviceQuery, setServiceQuery] = useState("");
@@ -790,10 +812,97 @@ export function PublicBooking() {
 
     appliedConfiguredRef.current = true;
     setSelectedCenterName(configuredCenter.name);
-    if (configuredCenter.city) {
+    const ville =
+      typeof window === "undefined"
+        ? ""
+        : new URLSearchParams(window.location.search).get("ville") || "";
+    if (configuredCenter.city && !ville) {
       setLocationQuery(configuredCenter.city);
     }
   }, [configuredCenter]);
+
+  useEffect(() => {
+    if (!categorySlug || villeParam === locationQuery) {
+      return;
+    }
+    setLocationQuery(villeParam);
+  }, [categorySlug, locationQuery, villeParam]);
+
+  const applyCity = (city: string) => {
+    setLocationQuery(city);
+    if (!categorySlug) {
+      return;
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    if (city) {
+      params.set("ville", city);
+    } else {
+      params.delete("ville");
+    }
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  };
+
+  const localCategoryPage = useMemo(() => {
+    if (!categorySlug) {
+      return null;
+    }
+    const published = storedSettings?.center?.published ? storedSettings : null;
+    const center = published
+      ? {
+          name: published.center?.name || "Centre",
+          city: published.center?.city || "",
+          hours: published.hours || [],
+          services: published.services || [],
+          offers: published.offers || [],
+        }
+      : {
+          name: "JFG Clinique",
+          city: "Clermont-Ferrand",
+          hours: defaultCenterDayHours,
+          services: defaultCenterServices,
+          offers: defaultCenterOffers,
+        };
+    return buildMarketplace({
+      centers: [center],
+      category: categorySlug,
+      city: locationQuery,
+      query: serviceQuery,
+    });
+  }, [categorySlug, locationQuery, serviceQuery, storedSettings]);
+
+  useEffect(() => {
+    if (!categorySlug) {
+      return;
+    }
+    let cancelled = false;
+    const params = new URLSearchParams({ category: categorySlug });
+    if (locationQuery) {
+      params.set("city", locationQuery);
+    }
+    if (serviceQuery.trim()) {
+      params.set("q", serviceQuery.trim());
+    }
+    void fetch(`/api/public/marketplace?${params.toString()}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: MarketplacePage | null) => {
+        if (!cancelled && data?.ok && data.category) {
+          setRemoteCategoryPage(data);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [categorySlug, locationQuery, serviceQuery]);
+
+  const categoryPage =
+    remoteCategoryPage?.ok &&
+    remoteCategoryPage.category?.slug === categorySlug &&
+    remoteCategoryPage.city === locationQuery &&
+    remoteCategoryPage.query === serviceQuery.trim()
+      ? remoteCategoryPage
+      : localCategoryPage;
 
   const allCenters = useMemo(() => {
     if (!configuredCenter) {
@@ -830,11 +939,16 @@ export function PublicBooking() {
     });
   }, [activeCategory, allCenters, locationQuery, serviceQuery]);
 
-  const visibleCenters = filteredCenters.length > 0 ? filteredCenters : allCenters;
+  const visibleCenters =
+    filteredCenters.length > 0 || (categorySlug && locationQuery.trim())
+      ? filteredCenters
+      : allCenters;
   const selectedCenter =
     allCenters.find((center) => center.name === selectedCenterName) ?? allCenters[0];
   const bookedService =
-    selectedCenter.services?.find((service) => service.name === selectedServiceName) ?? null;
+    selectedCenter.services?.find(
+      (service) => service.name.toLowerCase() === selectedServiceName.toLowerCase(),
+    ) ?? null;
   const bookedPrice = {
     price: bookedService?.price ?? selectedCenter.price,
     deposit: bookedService?.deposit ?? selectedCenter.deposit,
@@ -908,80 +1022,94 @@ export function PublicBooking() {
     setSeyaChatOpen(true);
   };
 
-  const sendSeyaMessage = async () => {
-    const text = seyaDraft.trim();
+  const seyaCatalog = useMemo(() => {
+    if (configuredCenter) {
+      return [
+        {
+          name: configuredCenter.name,
+          city: configuredCenter.city,
+          hours: storedSettings?.hours || defaultCenterDayHours,
+          services: (storedSettings?.services || []).filter(isPublicCare),
+          offers: storedSettings?.offers || [],
+          slots: configuredCenter.slots,
+        },
+      ];
+    }
+    return centers.map((center) => ({
+      name: center.name,
+      city: center.city,
+      services: center.services.map((service) => ({
+        name: service.name,
+        category: categoryForPublicService(service.name),
+        price: service.price,
+        visible: true,
+      })),
+      slots: center.slots,
+      offers: center.name.startsWith("JFG") ? defaultCenterOffers : [],
+    }));
+  }, [configuredCenter, storedSettings]);
+
+  const sendSeyaMessage = async (preset?: string) => {
+    const text = (preset ?? seyaDraft).trim();
     if (!text || seyaBusy) {
       return;
     }
     setSeyaDraft("");
     setSeyaMessages((current) => [...current, { author: "lead", text }]);
-    const centerId = configuredCenter?.centerId;
-    if (!centerId) {
-      setServiceQuery(text);
-      setBookingStatus("Seya cherche un soin pour votre demande");
-      scrollToCenters();
-      setSeyaMessages((current) => [
-        ...current,
-        {
-          author: "seya",
-          text: `Je cherche « ${text} » pour vous. Les centres sont juste en dessous.`,
-        },
-      ]);
-      return;
-    }
     setSeyaBusy(true);
+    const context = {
+      city: locationQuery,
+      categorySlug,
+      centerName: configuredCenter?.name || "",
+      onlyCenter: Boolean(configuredCenter),
+      service: selectedServiceName,
+    };
+    let result = replyPublicSeya({
+      text,
+      catalog: seyaCatalog,
+      context,
+      state: seyaSearchRef.current,
+      taken: takenSeyaSlots(),
+    });
     try {
-      const conversation = seyaThreadRef.current ?? {
-        id: `web-${centerId}`,
-        leadId: "",
-        firstName: "",
-        lastName: "",
-        phone: "",
-        treatment: "",
-        status: "En cours",
-        qualification: { need: "", zone: "", delay: "", availability: "" },
-        proposedSlots: [],
-        messages: [],
-        updatedAt: new Date().toISOString(),
-        centerId,
-      };
-      const response = await fetch("/api/seya/reply", {
+      const response = await fetch("/api/public/seya-search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          conversation,
           text,
-          centerId,
-          centerName: configuredCenter.name,
+          city: locationQuery,
+          category: categorySlug,
+          centerName: configuredCenter?.name || "",
+          onlyCenter: Boolean(configuredCenter),
+          service: selectedServiceName,
+          state: seyaSearchRef.current,
+          taken: takenSeyaSlots(),
         }),
       });
       const data = await response.json();
-      if (!response.ok || !data?.conversation) {
-        throw new Error("reply");
+      if (response.ok && data?.ok && typeof data.text === "string") {
+        result = data;
       }
-      seyaThreadRef.current = data.conversation;
-      const reply = [...(data.conversation.messages || [])]
-        .reverse()
-        .find((item: { author?: string; text?: string }) => item.author === "seya");
-      setSeyaMessages((current) => [
-        ...current,
-        {
-          author: "seya",
-          text: String(reply?.text || "Je peux reformuler si vous me donnez un peu plus de détail."),
-        },
-      ]);
     } catch {
-      setServiceQuery(text);
-      setSeyaMessages((current) => [
-        ...current,
-        {
-          author: "seya",
-          text: "Je note votre demande. Regardez les soins proposés juste en dessous.",
-        },
-      ]);
-    } finally {
-      setSeyaBusy(false);
+      // Le catalogue local reste la réponse si l’API n’est pas disponible.
     }
+    seyaSearchRef.current = result.state || {};
+    if (result.unmatched && typeof window !== "undefined") {
+      try {
+        const current = JSON.parse(window.localStorage.getItem(UNMATCHED_STORAGE_KEY) || "[]");
+        window.localStorage.setItem(
+          UNMATCHED_STORAGE_KEY,
+          JSON.stringify(rememberUnmatched(Array.isArray(current) ? current : [], result.unmatched.query)),
+        );
+      } catch {
+        // La recherche reste utilisable si le navigateur refuse le stockage.
+      }
+    }
+    setSeyaMessages((current) => [
+      ...current,
+      { author: "seya", text: result.text, cards: result.cards || [] },
+    ]);
+    setSeyaBusy(false);
   };
 
   const scrollToCenters = () => {
@@ -1009,7 +1137,7 @@ export function PublicBooking() {
   };
 
   const openPopularCenter = (center: (typeof popularCenters)[number]) => {
-    setLocationQuery(center.city);
+    applyCity(center.city);
     setActiveCategory(center.category);
 
     const matchingCenter =
@@ -1034,9 +1162,57 @@ export function PublicBooking() {
       allCenters[0];
 
     setSelectedCenterName(matchingCenter.name);
-    setSelectedSlot(time.includes(" ") ? time : `Auj ${time}`);
+    setSelectedServiceName(service);
+    if (time) {
+      setSelectedSlot(time.includes(" ") ? time : `Auj ${time}`);
+    }
     setBookingStatus(`Creneau ${time} selectionne pour ${service}`);
     scrollToBooking();
+  };
+
+  const openSeyaCard = (card: SeyaSearchCard) => {
+    if (card.action === "offers" || card.action === "offer") {
+      if (card.href) {
+        router.push(card.href);
+      }
+      return;
+    }
+    if (card.action === "slot" && card.slot && card.service) {
+      const time = card.slot.split(" ").pop() || card.slot;
+      const taken = readPublicBookings().some(
+        (booking) =>
+          booking.centerName.toLowerCase() === (card.center || "").toLowerCase() &&
+          booking.treatment.toLowerCase() === card.service?.toLowerCase() &&
+          booking.start === time,
+      );
+      if (taken) {
+        const again = replyPublicSeya({
+          text: String(seyaSearchRef.current.periodText || "un autre horaire"),
+          catalog: seyaCatalog,
+          context: {
+            city: card.city || locationQuery,
+            categorySlug,
+            centerName: configuredCenter?.name || "",
+            onlyCenter: Boolean(configuredCenter),
+          },
+          state: seyaSearchRef.current,
+          taken: [{ center: card.center || "", service: card.service, slot: card.slot }],
+        });
+        seyaSearchRef.current = again.state || {};
+        setSeyaMessages((current) => [
+          ...current,
+          {
+            author: "seya",
+            text: `Ce créneau vient d’être pris. ${again.text}`,
+            cards: again.cards,
+          },
+        ]);
+        return;
+      }
+    }
+    if (card.service) {
+      openAvailability(card.slot || "", card.service, card.center || "");
+    }
   };
 
   const selectSlot = (center: Center, slot: string) => {
@@ -1077,8 +1253,9 @@ export function PublicBooking() {
     }
 
     const bookedService =
-      selectedCenter.services?.find((service) => service.name === selectedServiceName) ??
-      null;
+      selectedCenter.services?.find(
+        (service) => service.name.toLowerCase() === selectedServiceName.toLowerCase(),
+      ) ?? null;
     const start = (visitTime || selectedSlot.split(" ")[1] || "").slice(0, 5);
     const date = visitDate || resolveSlotDate(selectedSlot);
     if (!/^\d{2}:\d{2}$/.test(start)) {
@@ -1208,15 +1385,15 @@ export function PublicBooking() {
             <button type="button" onClick={() => document.getElementById("offres")?.scrollIntoView({ behavior: "smooth" })}>
               Offres
             </button>
-            <button type="button" onClick={() => selectCategory("Coiffeur")}>
+            <Link href={`/categorie/coiffure${locationQuery ? `?ville=${encodeURIComponent(locationQuery)}` : ""}`}>
               Coiffure
-            </button>
-            <button type="button" onClick={() => selectCategory("Soin du visage")}>
+            </Link>
+            <Link href={`/categorie/soins-du-visage${locationQuery ? `?ville=${encodeURIComponent(locationQuery)}` : ""}`}>
               Visage
-            </button>
-            <button type="button" onClick={() => selectCategory("Bien-être")}>
+            </Link>
+            <Link href={`/categorie/massage${locationQuery ? `?ville=${encodeURIComponent(locationQuery)}` : ""}`}>
               Bien-être
-            </button>
+            </Link>
           </nav>
           <form
             id="recherche"
@@ -1243,7 +1420,7 @@ export function PublicBooking() {
                 <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
                 <select
                   value={locationQuery}
-                  onChange={(event) => setLocationQuery(event.target.value)}
+                  onChange={(event) => applyCity(event.target.value)}
                   aria-label="Ville"
                   className="w-full appearance-none bg-transparent text-sm outline-none"
                 >
@@ -1305,6 +1482,21 @@ export function PublicBooking() {
         </form>
       </header>
 
+      {categorySlug && categoryPage ? (
+        <CategoryBoard
+          page={categoryPage}
+          offersOnly={offersOnly}
+          onOffer={(service, centerName) => {
+            setSelectedServiceName(service);
+            openAvailability("", service, centerName);
+          }}
+          onService={(service, centerName) => {
+            setSelectedServiceName(service);
+            openAvailability("", service, centerName);
+          }}
+          onSlot={openAvailability}
+        />
+      ) : (
       <ClientMarketplace
         serviceQuery={serviceQuery}
         locationQuery={locationQuery}
@@ -1321,18 +1513,19 @@ export function PublicBooking() {
           slots: center.slots,
         }))}
         onServiceQuery={setServiceQuery}
-        onLocationQuery={setLocationQuery}
+        onLocationQuery={applyCity}
         onSearch={launchPublicSearch}
         onCategory={selectCategory}
         onOffer={(offer) => launchOfferSearch(offer.service || offer.title, offer.searchCategory)}
         onCenter={(center) => {
-          setLocationQuery(center.city);
+          applyCity(center.city);
           setSelectedCenterName(center.name);
           setSelectedSlot(center.slots[0] ?? "");
           scrollToCenters();
         }}
         onSlot={openAvailability}
       />
+      )}
 
       <section id="centres" className="mx-auto w-full max-w-6xl px-3 pb-8 sm:px-6 lg:px-8">
         <button
@@ -1347,7 +1540,7 @@ export function PublicBooking() {
           />
           <span className="min-w-0">
             <span className="block font-heading text-base font-bold leading-tight sm:text-lg">
-              Seya vous aide
+              Trouvez votre rendez-vous avec Seya
             </span>
             <span className="mt-1 block text-sm leading-snug text-white/90">
               Exprimez votre demande naturellement et Seya vous aidera à trouver le soin qu’il vous faut.
@@ -1411,7 +1604,7 @@ export function PublicBooking() {
                     <button
                       key={city}
                       type="button"
-                      onClick={() => setLocationQuery(city)}
+                      onClick={() => applyCity(city)}
                       className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
                         locationQuery.toLowerCase().includes(city.toLowerCase())
                           ? "bg-emerald-600 text-white"
@@ -1426,7 +1619,7 @@ export function PublicBooking() {
                   <MapPin className="h-5 w-5 shrink-0 text-slate-400" />
                   <input
                     value={locationQuery === "Autour de moi" ? "" : locationQuery}
-                    onChange={(event) => setLocationQuery(event.target.value)}
+                    onChange={(event) => applyCity(event.target.value)}
                     placeholder="Entrer une ville"
                     className="min-w-0 flex-1 bg-transparent text-sm text-stone-900 outline-none placeholder:text-stone-400"
                   />
@@ -1437,6 +1630,9 @@ export function PublicBooking() {
         ) : null}
 
         <div className="grid min-w-0 gap-4 lg:grid-cols-3">
+          {visibleCenters.length === 0 ? (
+            <p className="text-sm text-slate-500">Aucun centre pour cette ville.</p>
+          ) : null}
           {visibleCenters.map((center) => (
             <article
               key={center.name}
@@ -2377,17 +2573,62 @@ export function PublicBooking() {
           </div>
           <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
             {seyaMessages.map((message, index) => (
-              <p
+              <div
                 key={`${message.author}-${index}`}
-                className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-snug ${
-                  message.author === "seya"
-                    ? "bg-[#f4f1ff] text-[#241a55]"
-                    : "ml-auto bg-gradient-to-r from-[#5410d6] to-[#2b5fed] text-white"
-                }`}
+                className={`max-w-[85%] ${message.author === "seya" ? "" : "ml-auto"}`}
               >
-                {message.text}
-              </p>
+                <p
+                  className={`rounded-2xl px-3 py-2 text-sm leading-snug ${
+                    message.author === "seya"
+                      ? "bg-[#f4f1ff] text-[#241a55]"
+                      : "bg-gradient-to-r from-[#5410d6] to-[#2b5fed] text-white"
+                  }`}
+                >
+                  {message.text}
+                </p>
+                {message.cards?.length ? (
+                  <div className="mt-2 space-y-2">
+                    {message.cards.map((card, cardIndex) => (
+                      <button
+                        key={`${card.button}-${cardIndex}`}
+                        type="button"
+                        onClick={() => openSeyaCard(card)}
+                        className="block w-full rounded-2xl border border-[#ece7ff] bg-white px-3 py-2 text-left shadow-sm"
+                      >
+                        {card.title ? (
+                          <span className="block text-sm font-semibold text-[#17133a]">{card.title}</span>
+                        ) : null}
+                        {card.center ? (
+                          <span className="mt-0.5 block text-xs text-slate-500">
+                            {card.center}
+                            {card.city ? ` · ${card.city}` : ""}
+                            {card.distanceKm ? ` · ${card.distanceKm} km` : ""}
+                            {card.when ? ` · ${card.when}` : ""}
+                          </span>
+                        ) : null}
+                        <span className="mt-1 inline-flex rounded-full bg-[#f1ecff] px-2 py-0.5 text-[11px] font-semibold text-[#5410d6]">
+                          {card.button}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
             ))}
+            {seyaMessages.length === 1 ? (
+              <div className="flex flex-col gap-2">
+                {["Voir les offres près de moi", "Trouver un créneau ce week-end", "M’aider à choisir un soin"].map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    onClick={() => void sendSeyaMessage(example)}
+                    className="rounded-full border border-[#ece7ff] bg-[#f7f5ff] px-3 py-1.5 text-left text-xs font-semibold text-[#3a3568]"
+                  >
+                    {example}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {seyaBusy ? <p className="text-xs text-slate-400">Seya écrit…</p> : null}
           </div>
           <form
@@ -2498,6 +2739,34 @@ function publicDepositEuros(service: {
 
 function isPublicCare(service: { visible?: boolean }) {
   return service.visible !== false;
+}
+
+function categoryForPublicService(name: string) {
+  const folded = name.toLowerCase();
+  if (folded.includes("laser")) {
+    return "Laser";
+  }
+  if (folded.includes("cryo") || folded.includes("minceur") || folded.includes("lpg")) {
+    return "Minceur";
+  }
+  if (folded.includes("gel") || folded.includes("ongle")) {
+    return "Beauté des ongles";
+  }
+  if (folded.includes("massage")) {
+    return "Massage";
+  }
+  if (folded.includes("coiff")) {
+    return "Coiffure";
+  }
+  return "Soin du visage";
+}
+
+function takenSeyaSlots() {
+  return readPublicBookings().map((booking) => ({
+    center: booking.centerName,
+    service: booking.treatment,
+    slot: booking.start,
+  }));
 }
 
 function resolveSlotDate(slot: string) {

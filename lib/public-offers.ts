@@ -50,17 +50,32 @@ export function offerDeadline(offer: {
 export function offerIsLive(
   offer: {
     visible?: boolean;
+    startsAt?: string;
     timerEnabled?: boolean;
     endsAt?: string;
     endsAtTime?: string;
+    spotsTracked?: boolean;
+    limitedSpots?: number;
   },
   now = Date.now(),
 ) {
   if (offer.visible === false) {
     return false;
   }
+  if (offer.startsAt) {
+    const start = Date.parse(`${offer.startsAt}T00:00:00`);
+    if (!Number.isNaN(start) && start > now) {
+      return false;
+    }
+  }
   const deadline = offerDeadline(offer);
-  return deadline == null || deadline > now;
+  if (deadline != null && deadline <= now) {
+    return false;
+  }
+  if (offer.spotsTracked && Number(offer.limitedSpots) <= 0) {
+    return false;
+  }
+  return true;
 }
 
 export function countdownParts(deadline: number, now: number) {

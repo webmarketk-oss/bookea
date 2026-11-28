@@ -1506,6 +1506,7 @@ export default function SeyaCrmPage() {
           </div>
           <div>
             <h2 className="text-base font-semibold">Agent WhatsApp Seya</h2>
+            <SeyaUnmatchedSearches />
             {isAdmin && adminCenters.length > 0 ? (
               <label className="mt-2 block max-w-xl">
                 <span className="text-xs font-semibold uppercase tracking-wide text-violet-600">
@@ -2381,6 +2382,36 @@ function ToggleRow({
       >
         {enabled ? "Oui" : "Non"}
       </button>
+    </div>
+  );
+}
+
+function SeyaUnmatchedSearches() {
+  const [items, setItems] = useState<Array<{ query: string; count: number }>>([]);
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem("bookea-seya-unmatched") || "[]");
+      setItems(Array.isArray(stored) ? stored.slice(0, 8) : []);
+    } catch {
+      setItems([]);
+    }
+  }, []);
+  return (
+    <div className="mt-4 max-w-xl rounded-2xl border border-violet-100 bg-violet-50 px-4 py-3 text-sm text-violet-950">
+      <p className="font-semibold">Recherches publiques sans résultat</p>
+      {items.length === 0 ? (
+        <p className="mt-1 text-violet-800">
+          Seya note ici les demandes fréquentes qui ne trouvent pas de prestation, pour compléter les synonymes.
+        </p>
+      ) : (
+        <ul className="mt-2 space-y-1">
+          {items.map((item) => (
+            <li key={item.query}>
+              {item.query} · {item.count}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

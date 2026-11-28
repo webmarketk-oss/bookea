@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Activity, ArrowRight, Clock3, Hand, Hourglass, MapPin, Scissors, Sparkles, Zap } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { PublicOfferShelf } from "@/lib/public-offers";
@@ -47,15 +48,14 @@ type ClientMarketplaceProps = {
 
 const shortcuts: Array<{
   label: string;
-  category?: string;
-  query?: string;
+  slug: string;
   icon: LucideIcon;
 }> = [
-  { label: "Visage", category: "Soin du visage", icon: Sparkles },
-  { label: "Coiffure", category: "Coiffeur", icon: Scissors },
-  { label: "Laser", query: "Laser", icon: Zap },
-  { label: "Minceur", category: "Minceur", icon: Activity },
-  { label: "Massage", query: "Massage", category: "Bien-être", icon: Hand },
+  { label: "Visage", slug: "soins-du-visage", icon: Sparkles },
+  { label: "Coiffure", slug: "coiffure", icon: Scissors },
+  { label: "Laser", slug: "laser", icon: Zap },
+  { label: "Minceur", slug: "minceur", icon: Activity },
+  { label: "Massage", slug: "massage", icon: Hand },
 ];
 
 function money(value: number) {
@@ -166,13 +166,10 @@ function OfferCard({
 
 export function ClientMarketplace({
   locationQuery,
-  activeCategory,
   offers,
   centers,
   onLocationQuery,
-  onServiceQuery,
   onSearch,
-  onCategory,
   onOffer,
   onSlot,
 }: ClientMarketplaceProps) {
@@ -279,29 +276,18 @@ export function ClientMarketplace({
       <div className="flex justify-center gap-3 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {shortcuts.map((item) => {
           const Icon = item.icon;
-          const selected = item.category && activeCategory === item.category;
+          const ville = locationQuery
+            ? `?ville=${encodeURIComponent(locationQuery)}`
+            : "";
           return (
-            <button
+            <Link
               key={item.label}
-              type="button"
-              onClick={() => {
-                if (item.query) {
-                  onServiceQuery(item.query);
-                }
-                if (item.category) {
-                  onCategory(item.category);
-                }
-                onSearch();
-              }}
-              className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium shadow-sm ${
-                selected
-                  ? "border-[#d4c8ff] bg-[#efe9ff] text-[#3a3568]"
-                  : "border-[#ece7ff] bg-[#f7f5ff] text-[#2c2748]"
-              }`}
+              href={`/categorie/${item.slug}${ville}`}
+              className="inline-flex shrink-0 items-center gap-2 rounded-full border border-[#ece7ff] bg-[#f7f5ff] px-4 py-2 text-sm font-medium text-[#2c2748] shadow-sm"
             >
               <Icon className="h-4 w-4 text-[#5410d6]" />
               {item.label}
-            </button>
+            </Link>
           );
         })}
       </div>
