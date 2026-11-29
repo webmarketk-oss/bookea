@@ -23,6 +23,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { formatEuro } from "@/lib/bookea-tarifs";
+import { isSeyaLiveCenter } from "@/api/seya/live-centers";
 import { setCenterSeyaQuota } from "@/lib/center-billing";
 import { loadIsBookeaAdmin, saveActiveCenterId } from "@/lib/center-access";
 import {
@@ -1539,19 +1540,23 @@ function CenterCard({
             <div className="mb-3 flex items-center justify-between gap-3">
               <p className="text-xs font-medium text-slate-400">Seya / WhatsApp</p>
               <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700">
-                {center.seyaLimit == null
-                  ? `${center.seyaUsed} · illimité`
-                  : `${center.seyaUsed} / ${center.seyaLimit}`}
+                {isSeyaLiveCenter(center.name)
+                  ? center.seyaLimit == null
+                    ? `${center.seyaUsed} · illimité`
+                    : `${center.seyaUsed} / ${center.seyaLimit}`
+                  : "coupée"}
               </span>
             </div>
             <p className="text-xs font-semibold text-slate-500">
-              {center.seyaLimit == null
-                ? "Pas de pack posé : les nouvelles conversations restent ouvertes."
-                : center.seyaLimit === 0
-                  ? "Bloqué : Seya ne prend plus de nouveau fil."
-                  : `${seyaRemaining ?? 0} conversation${
-                      (seyaRemaining ?? 0) > 1 ? "s" : ""
-                    } restante${(seyaRemaining ?? 0) > 1 ? "s" : ""}.`}
+              {isSeyaLiveCenter(center.name)
+                ? center.seyaLimit == null
+                  ? "Pas de pack posé : les nouvelles conversations restent ouvertes."
+                  : center.seyaLimit === 0
+                    ? "Bloqué : Seya ne prend plus de nouveau fil."
+                    : `${seyaRemaining ?? 0} conversation${
+                        (seyaRemaining ?? 0) > 1 ? "s" : ""
+                      } restante${(seyaRemaining ?? 0) > 1 ? "s" : ""}.`
+                : "Seya ne parle pas ici, même si le plafond affiche Illimité. Seuls Gaillard, Sallanches et Clermont-Ferrand sont actifs."}
             </p>
             <label className="mt-3 block text-sm font-medium text-slate-500">
               Plafond de conversations

@@ -283,7 +283,7 @@ test("message d’accueil programmé annulé si le prospect est passé en PI ent
   let sentCount = 0;
   const sent = await sendDueWelcomes(
     supabase,
-    { id: "center-1", name: "Centre" },
+    { id: "center-1", name: "JFG Clinic Gaillard" },
     async () => {
       sentCount += 1;
       return { sent: true };

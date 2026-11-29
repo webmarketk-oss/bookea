@@ -630,8 +630,8 @@ test("rappel accepté mais transmission en échec : Seya n’annonce pas de rapp
     ],
   });
   const data = seed(asked, { seyaMission: "book", bookAppointment: true, handoffToHuman: true });
-  data.centers[0].name = "Centre Test";
-  data.centers[0].city = "Lyon";
+  data.centers[0].name = "JFG Clinic Sallanches";
+  data.centers[0].city = "Sallanches";
   currentDb = createFakeDb(data);
   const meta = installMeta();
   await post(webhook("Oui je veux bien être rappelée", "wamid.in.16"));
@@ -658,8 +658,8 @@ test("mission rappel : accord donné, transmission en échec → réponse honnê
     ],
   });
   const data = seed(offered, { seyaMission: "qualify_callback", bookAppointment: false, handoffToHuman: true });
-  data.centers[0].name = "Centre Test";
-  data.centers[0].city = "Lyon";
+  data.centers[0].name = "JFG Clinic Sallanches";
+  data.centers[0].city = "Sallanches";
   currentDb = createFakeDb(data);
   let meta = installMeta();
   await post(webhook("Oui", "wamid.in.18"));
@@ -701,7 +701,7 @@ test("premier RDV choisi parmi les créneaux proposés : écrit dans l’agenda,
     ],
   });
   const data = seed(offered, { seyaMission: "book", bookAppointment: true });
-  data.centers[0].name = "Centre Test";
+  data.centers[0].name = "JFG Clinic Sallanches";
   currentDb = createFakeDb(data);
   const meta = installMeta();
   await post(webhook("Le premier", "wamid.in.30"));

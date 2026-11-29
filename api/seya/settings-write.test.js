@@ -256,6 +256,78 @@ test("tous les réglages d’un centre restent siens pendant une écriture de co
   assert.equal(db.centers.get("autre").settings.seya.offerMaps[0].label, "Laser");
 });
 
+test("un WhatsApp ne remet pas Illimité un centre passé en Bloqué entre-temps", async () => {
+  let stored = {
+    seyaQuota: { conversationLimit: null },
+    seya: { conversations: [{ id: "c1", centerId: "quota-nice" }] },
+  };
+  let centerReads = 0;
+  const db = {
+    from(table) {
+      const filters = [];
+      let payload = null;
+      const builder = {
+        select() {
+          return builder;
+        },
+        eq(key, value) {
+          filters.push([key, value]);
+          return builder;
+        },
+        update(next) {
+          payload = next;
+          return builder;
+        },
+        order() {
+          return builder;
+        },
+        limit() {
+          return builder;
+        },
+        maybeSingle() {
+          return Promise.resolve(run());
+        },
+        then(resolve, reject) {
+          return Promise.resolve(run()).then(resolve, reject);
+        },
+      };
+
+      function run() {
+        if (table !== "centers") {
+          return { data: null, error: { message: "relation does not exist" } };
+        }
+        if (!payload) {
+          centerReads += 1;
+          if (centerReads === 1) {
+            const snap = structuredClone(stored);
+            stored = { ...stored, seyaQuota: { conversationLimit: 0 } };
+            return { data: { settings: snap }, error: null };
+          }
+          return { data: { settings: structuredClone(stored) }, error: null };
+        }
+        if (filters.some(([key]) => key === "settings")) {
+          throw new Error("invalid input syntax for type json");
+        }
+        stored = structuredClone(payload.settings);
+        return { data: { id: "quota-nice" }, error: null };
+      }
+
+      return builder;
+    },
+  };
+
+  await patchCenterSeya(db, "quota-nice", (seya) => ({
+    ...seya,
+    conversations: [
+      ...(Array.isArray(seya.conversations) ? seya.conversations : []),
+      { id: "c2", centerId: "quota-nice" },
+    ],
+  }));
+
+  assert.equal(stored.seyaQuota.conversationLimit, 0);
+  assert.equal(stored.seya.conversations.length, 2);
+});
+
 test("patchCenterSeya ne touche qu’au centre demandé", async () => {
   const db = createCasDb({
     id: "gaillard",

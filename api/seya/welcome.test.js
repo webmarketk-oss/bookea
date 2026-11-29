@@ -106,7 +106,7 @@ test("au bout de 4 min le message part, pas avant", async () => {
   const sends = [];
   const early = await sendDueWelcomes(
     supabase,
-    { id: "center-1", name: "JFG" },
+    { id: "center-1", name: "JFG Clinique Clermont" },
     async () => {
       sends.push("early");
       return { sent: true, via: "whatsapp" };
@@ -118,7 +118,7 @@ test("au bout de 4 min le message part, pas avant", async () => {
 
   const due = await sendDueWelcomes(
     supabase,
-    { id: "center-1", name: "JFG" },
+    { id: "center-1", name: "JFG Clinique Clermont" },
     async () => {
       sends.push("due");
       return { sent: true, via: "whatsapp" };
@@ -190,7 +190,7 @@ test("le CRM affiche le texte du modèle WhatsApp réellement envoyé", async ()
   });
   await sendDueWelcomes(
     supabase,
-    { id: "center-1", name: "JFG" },
+    { id: "center-1", name: "JFG Clinique Clermont" },
     async () => ({
       sent: true,
       via: "template",

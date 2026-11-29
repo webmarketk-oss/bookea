@@ -148,7 +148,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     now,
   );
   const conversations = recovered.conversations;
-  if (!agent.relanceEnabled || isSeyaOff(seya)) {
+  if (!agent.relanceEnabled || isSeyaOff(seya, center?.name)) {
     await syncCrmStatusOnly(supabase, center.id, conversations, now, retried.changed || recovered.changed);
     return [];
   }
@@ -207,7 +207,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     }
 
     const current = await readCenterSeya(supabase, center.id);
-    if (isSeyaOff(current.seya) || !stillDueForRelance(current.seya, conversation, crmHold)) {
+    if (isSeyaOff(current.seya, center?.name) || !stillDueForRelance(current.seya, conversation, crmHold)) {
       nextConversations.push(updated);
       continue;
     }

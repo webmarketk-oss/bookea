@@ -794,7 +794,7 @@ async function handleIncoming(
       : [],
     centerName: center.name,
   };
-  if (isSeyaOff(seya)) {
+  if (isSeyaOff(seya, center.name)) {
     // Seya éteinte : pas de réponse automatique, mais le message est gardé pour l'équipe (Seya CRM).
     const recorded = await recordInboundWithoutReply(supabase, center, seya, context, incoming);
     return {
@@ -812,7 +812,7 @@ async function handleIncoming(
     conversations.find((item) => item.leadId === context.leadId) ||
     conversations.find((item) => last9Phone(item.phone) === phoneKey);
   if (!existing) {
-    if (isNewSeyaConversationBlocked(center.settings, conversations)) {
+    if (isNewSeyaConversationBlocked(center.settings, conversations, null, center.name)) {
       return {
         phone: incoming.phone,
         routed: true,

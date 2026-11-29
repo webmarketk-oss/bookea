@@ -50,16 +50,21 @@ async function persistCenterSettings(
   centerId: string,
   settings: CenterSettings,
 ) {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("centers")
     .update({
       settings,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", centerId);
+    .eq("id", centerId)
+    .select("id")
+    .maybeSingle();
 
   if (error) {
     throw new Error(error.message);
+  }
+  if (!data?.id) {
+    throw new Error("Le plafond n’a pas été enregistré.");
   }
 }
 

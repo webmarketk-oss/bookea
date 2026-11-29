@@ -131,6 +131,7 @@ test("ajouter un soin ne vide pas les briefs déjà en fiche", () => {
   assert.equal(next.seya.treatmentBriefs.length, 2);
   assert.equal(next.seya.treatmentBriefs[0].name, "Hydrafacial");
   assert.equal(next.seya.treatmentBriefs[1].name, "Nouveau soin");
+  assert.equal(next.seya.whatsappAgentEnabled, false);
 });
 
 test("retirer un soin n’enlève que celui demandé", () => {

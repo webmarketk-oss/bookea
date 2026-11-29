@@ -209,7 +209,7 @@ async function mutateSettingsOnly(supabase, id, mutate, attempts) {
     }
 
     // Pas de filtre JSON sur tout le blob : trop gros, l’écriture échoue ou tourne à vide.
-    const wrote = await writeSettingsById(supabase, id, next);
+    const wrote = await writeSettingsById(supabase, id, next, stored);
     if (wrote.error) {
       lastError = wrote.error;
       if (!wrote.retryable) {
@@ -305,7 +305,48 @@ async function mutateCenterSettings(supabase, centerId, mutate, options = {}) {
   throw new Error(lastError?.message || "settings_write_conflict");
 }
 
-async function writeSettingsById(supabase, id, nextSettings) {
+function quotaUntouched(snapshot, next) {
+  return stableStringify(snapshot?.seyaQuota) === stableStringify(next?.seyaQuota);
+}
+
+function withQuota(settings, quota, present) {
+  const next = { ...asRecord(settings) };
+  if (present) {
+    next.seyaQuota = quota;
+  } else {
+    delete next.seyaQuota;
+  }
+  return next;
+}
+
+/**
+ * Un message, un accueil ou une relance réécrit tout le bloc settings.
+ * Le plafond (0 = bloqué, null = illimité) est posé à part : on relit celui
+ * qui est en base au moment d’écrire, sauf si CETTE écriture le change.
+ */
+async function keepUnchangedQuota(supabase, id, snapshot, nextSettings) {
+  const next = asRecord(nextSettings);
+  if (!quotaUntouched(snapshot, next)) {
+    return next;
+  }
+  const latest = await readSettings(supabase, id);
+  if (quotaUntouched(snapshot, latest)) {
+    return next;
+  }
+  return withQuota(
+    next,
+    latest.seyaQuota,
+    Object.prototype.hasOwnProperty.call(latest, "seyaQuota"),
+  );
+}
+
+async function writeSettingsById(supabase, id, nextSettings, snapshot) {
+  nextSettings = await keepUnchangedQuota(
+    supabase,
+    id,
+    snapshot == null ? nextSettings : snapshot,
+    nextSettings,
+  );
   const afterId = supabase
     .from("centers")
     .update({ settings: nextSettings })
@@ -366,6 +407,12 @@ async function writeSettingsById(supabase, id, nextSettings) {
 }
 
 async function writeSettingsCas(supabase, id, nextSettings, currentSettings) {
+  nextSettings = await keepUnchangedQuota(
+    supabase,
+    id,
+    currentSettings,
+    nextSettings,
+  );
   const afterId = supabase
     .from("centers")
     .update({ settings: nextSettings })

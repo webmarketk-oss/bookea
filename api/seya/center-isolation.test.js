@@ -5,7 +5,12 @@ delete process.env.OPENAI_API_KEY;
 
 const { buildPriceReply } = require("./price");
 const { generateSeyaReply } = require("./ai");
-const { isolateSeyaFromRemote, isSeyaOff, isSeyaWelcomeOff } = require("./store");
+const {
+  isolateSeyaFromRemote,
+  isNewSeyaConversationBlocked,
+  isSeyaOff,
+  isSeyaWelcomeOff,
+} = require("./store");
 
 const NOW = new Date("2026-09-27T12:00:00");
 
@@ -92,6 +97,57 @@ test("Off sur Gap reste Off, On sur Clermont reste On", () => {
   assert.equal(isSeyaWelcomeOff(gap), true);
   assert.equal(isSeyaOff(clermont), false);
   assert.equal(isSeyaWelcomeOff(clermont), false);
+});
+
+test("Seya ne parle que pour Gaillard, Sallanches et Clermont, même en illimité", () => {
+  const on = { whatsappAgentEnabled: true, autoMessageOnNewLead: true };
+  assert.equal(isSeyaOff(on, "JFG Clinic Gaillard"), false);
+  assert.equal(isSeyaOff(on, "JFG Clinic Sallanches"), false);
+  assert.equal(isSeyaOff(on, "JFG Clinic Clermont-Ferrand"), false);
+  assert.equal(isSeyaOff(on, "JFG Clinique Clermont"), false);
+  assert.equal(isSeyaWelcomeOff(on, "JFG Clinic Gaillard"), false);
+  assert.equal(isSeyaOff(on, "DEPIL TECH VICHY"), true);
+  assert.equal(isSeyaOff(on, "JFG Clinic Tarbes"), true);
+  assert.equal(isSeyaWelcomeOff(on, "JFG Clinic Tarbes"), true);
+  assert.equal(isSeyaOff({ whatsappAgentEnabled: false }, "JFG Clinic Gaillard"), true);
+  assert.equal(
+    isNewSeyaConversationBlocked(
+      { seyaQuota: { conversationLimit: null } },
+      [],
+      null,
+      "JFG Clinic Tarbes",
+    ),
+    true,
+  );
+  assert.equal(
+    isNewSeyaConversationBlocked(
+      { seyaQuota: { conversationLimit: null } },
+      [],
+      null,
+      "JFG Clinic Clermont-Ferrand",
+    ),
+    false,
+  );
+  assert.equal(isSeyaOff(on, ""), true);
+  assert.equal(isSeyaOff(on, null), true);
+  assert.equal(
+    isNewSeyaConversationBlocked(
+      { seyaQuota: { conversationLimit: null } },
+      [],
+      { id: "deja-ouverte" },
+      "",
+    ),
+    true,
+  );
+  assert.equal(
+    isNewSeyaConversationBlocked(
+      { seyaQuota: { conversationLimit: null } },
+      [],
+      { id: "deja-ouverte" },
+      "JFG Clinic Tarbes",
+    ),
+    true,
+  );
 });
 
 test("le tarif 99 € de Gap ne devient pas le bilan offert de Clermont", () => {

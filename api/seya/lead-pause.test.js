@@ -179,7 +179,7 @@ test("conversation déjà en base (sans état pause) : la relance programmée es
 });
 
 function fakeSupabase(settings, { onSecondRead } = {}) {
-  const center = { id: "depil-tech-vichy", name: VICHY, settings };
+  const center = { id: "depil-tech-vichy", name: "JFG Clinic Sallanches", settings };
   let reads = 0;
   const builder = (table) => {
     const query = {
