@@ -1952,6 +1952,24 @@ async function sendGraphMessage(phoneNumberId, token, body) {
   return { ok: response.ok, data };
 }
 
+async function templateByName(name) {
+  const wanted = String(name || "").trim();
+  if (!wanted) {
+    return null;
+  }
+  const listed = await graphGet(
+    `${wabaId()}/message_templates?name=${encodeURIComponent(wanted)}&fields=name,status,language,category,components`,
+  );
+  const rows = Array.isArray(listed.data?.data) ? listed.data.data : [];
+  return (
+    rows.find(
+      (item) =>
+        item.name === wanted &&
+        String(item.status || "").toUpperCase() === "APPROVED",
+    ) || null
+  );
+}
+
 async function listTemplates() {
   const fields = "name,status,language,category,components";
   const templates = [];
@@ -2162,7 +2180,21 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
   }
 
   const listed = await listTemplates();
+  const askedTemplate = String(extras.templateName || "").trim();
   let template = pickWelcomeTemplate(listed.templates, extras);
+  if (!template && askedTemplate) {
+    template = await templateByName(askedTemplate);
+  }
+  if (!template && askedTemplate) {
+    return {
+      sent: false,
+      reason: "template_required",
+      code: textError.code || null,
+      error: `Le modèle ${askedTemplate} n’est pas approuvé chez Meta. L’ancien modèle n’est pas envoyé à la place.`,
+      template: askedTemplate,
+      to: intl,
+    };
+  }
   if (!template) {
     const ensured = await ensureSeyaTemplate();
     if (ensured.template && String(ensured.template.status || "").toUpperCase() === "APPROVED") {

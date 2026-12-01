@@ -229,18 +229,26 @@ async function sendDueWelcomes(
 }
 
 function welcomeTemplateExtras(seya, conversation, center) {
+  const offerMap = findOfferMap(
+    seya,
+    conversation.campaign,
+    conversation.treatment,
+    conversation.offerLabel,
+  );
   const family =
     inferFamily(seya, conversation.campaign, conversation.treatment) ||
     familyFromTreatment(
-      `${conversation.campaign || ""} ${conversation.treatment || ""} ${conversation.offerLabel || ""}`,
+      `${conversation.campaign || ""} ${conversation.treatment || ""} ${offerMap?.label || ""} ${conversation.offerLabel || ""}`,
     );
-  const offerMap = findOfferMap(seya, conversation.campaign, conversation.treatment);
+  const offerText = String(
+    offerMap?.label || conversation.offerLabel || conversation.treatment || "",
+  ).trim();
   return {
     firstName: conversation.firstName,
     centerName: center.name,
-    treatment: conversation.offerLabel || conversation.treatment || "",
+    treatment: offerText,
     campaign: conversation.campaign || "",
-    offerLabel: conversation.offerLabel || "",
+    offerLabel: offerText,
     family,
     templateName: offerMap?.template || "",
   };

@@ -10,8 +10,38 @@ test("modèle WA : le nom saisi sur l’offre passe avant le choix automatique, 
     { name: "seya_laser_attente", status: "PENDING" },
   ];
   assert.equal(pickApprovedTemplate(templates, "epilation", "seya_laser_gaillard").name, "seya_laser_gaillard");
-  assert.equal(pickApprovedTemplate(templates, "epilation", "seya_laser_attente").name, "seya_accueil_laser");
-  assert.equal(pickApprovedTemplate(templates, "epilation").name, "seya_accueil_laser");
+  assert.equal(pickApprovedTemplate(templates, "epilation", "seya_laser_attente"), null);
+  assert.equal(pickApprovedTemplate(templates, "epilation").name, "seya_laser_gaillard");
+});
+
+test("Gaillard : le modèle de la ligne part, pas l’ancien accueil s’il est encore approuvé", () => {
+  const { pickApprovedTemplate, findOfferMap } = require("./care-family");
+  const seya = {
+    offerMaps: [
+      {
+        match: "Soin minceur",
+        label: "Bilan minceur complet + séance découverte d’environ 20 minutes offerts",
+        template: "seya_minceur_jerome",
+      },
+      {
+        match: "minceur",
+        label: "Bilan minceur complet + séance découverte d’environ 20 minutes offerts",
+        template: "seya_minceur_jerome",
+      },
+    ],
+  };
+  const map = findOfferMap(seya, "Minceur", "Soin minceur", "un soin minceur");
+  assert.equal(map.template, "seya_minceur_jerome");
+  assert.match(map.label, /Bilan minceur complet/);
+  const templates = [
+    { name: "seya_acceuil_minceur", status: "APPROVED" },
+    { name: "seya_minceur_jerome", status: "APPROVED" },
+  ];
+  assert.equal(
+    pickApprovedTemplate(templates, "minceur", map.template).name,
+    "seya_minceur_jerome",
+  );
+  assert.equal(pickApprovedTemplate(templates, "minceur").name, "seya_minceur_jerome");
 });
 
 test("ligne d’offre Visage sans le mot visage dans le texte : reste un soin visage", () => {

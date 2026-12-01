@@ -431,3 +431,43 @@ test("le 1er WhatsApp part avec le modèle choisi sur la ligne d’offre du cent
   assert.equal(extras["0612345678"].templateName, "seya_accueil_laser_gaillard");
   assert.equal(extras["0698765432"].templateName, "");
 });
+
+test("Gaillard : un soin minceur part avec seya_minceur_jerome, pas l’ancien accueil", async () => {
+  const { sendDueWelcomes } = require("./welcome");
+  const now = new Date("2026-11-29T18:00:00Z");
+  const label = "Bilan minceur complet + séance découverte d’environ 20 minutes offerts";
+  const supabase = mockCenterClient({
+    whatsappAgentEnabled: true,
+    autoMessageOnNewLead: true,
+    offerMaps: [
+      { match: "Soin minceur", label, template: "seya_minceur_jerome" },
+      { match: "minceur", label, template: "seya_minceur_jerome" },
+    ],
+    conversations: [
+      {
+        leadId: "lead-minceur",
+        phone: "0612345678",
+        firstName: "La",
+        campaign: "Minceur",
+        treatment: "Soin minceur",
+        offerLabel: "un soin minceur",
+        status: "À envoyer",
+        welcomeSendAt: now.toISOString(),
+        messages: [{ author: "seya", text: "ancien texte" }],
+      },
+    ],
+  });
+  const extras = {};
+  await sendDueWelcomes(
+    supabase,
+    { id: "center-gaillard", name: "JFG Clinic Gaillard" },
+    async (phone, _text, options) => {
+      extras[phone] = options;
+      return { sent: true, via: "template", template: options.templateName, text: "nouveau" };
+    },
+    now,
+  );
+  assert.equal(extras["0612345678"].templateName, "seya_minceur_jerome");
+  assert.equal(extras["0612345678"].offerLabel, label);
+  assert.equal(extras["0612345678"].preferTemplate, true);
+});

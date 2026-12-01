@@ -361,12 +361,12 @@ function OfferMapCheck({
       ? !found
         ? {
             ok: false,
-            text: `« ${wanted} » introuvable chez Meta${auto ? ` : ${auto.name} partira à la place` : ""}.`,
+            text: `« ${wanted} » introuvable chez Meta. L’ancien modèle ne part pas à la place.`,
           }
         : found.status !== "APPROVED"
           ? {
               ok: false,
-              text: `« ${wanted} » ${WA_STATUS_LABELS[found.status] || found.status.toLowerCase()}${auto ? ` : ${auto.name} partira en attendant` : ""}.`,
+              text: `« ${wanted} » ${WA_STATUS_LABELS[found.status] || found.status.toLowerCase()}. Le 1er WhatsApp attend ce modèle.`,
             }
           : { ok: true, text: `1er WhatsApp : ${wanted} (approuvé)` }
       : auto

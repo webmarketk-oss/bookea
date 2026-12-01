@@ -314,6 +314,16 @@ function isGenericWelcomeTemplate(name) {
   );
 }
 
+function isLegacyWelcomeTemplate(name) {
+  const value = String(name || "").trim().toLowerCase();
+  return (
+    value.startsWith("seya_accueil") ||
+    value.startsWith("seya_acceuil") ||
+    value.startsWith("seya_visage_accueil") ||
+    value.startsWith("seya_visage_acceuil")
+  );
+}
+
 function templateFitsFamily(name, family) {
   const needle = normalizeCare(name);
   if (!family || /relance/.test(needle)) {
@@ -337,10 +347,14 @@ function pickApprovedTemplate(templates, family, templateName = "") {
   );
   const wanted = String(templateName || "").trim();
   if (wanted) {
-    const chosen = approved.find((item) => item.name === wanted);
-    if (chosen) {
-      return chosen;
-    }
+    return approved.find((item) => item.name === wanted) || null;
+  }
+  const specific = approved.find(
+    (item) =>
+      templateFitsFamily(item.name, family) && !isLegacyWelcomeTemplate(item.name),
+  );
+  if (specific) {
+    return specific;
   }
   const preferred = welcomeTemplateNames(family);
   for (const name of preferred) {
