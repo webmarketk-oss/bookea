@@ -1038,7 +1038,7 @@ export function PublicBooking() {
     return centers.map((center) => ({
       name: center.name,
       city: center.city,
-      services: center.services.map((service) => ({
+      services: (center.services ?? []).map((service) => ({
         name: service.name,
         category: categoryForPublicService(service.name),
         price: service.price,
