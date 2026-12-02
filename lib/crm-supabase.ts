@@ -326,6 +326,7 @@ export function saveCrmLeadsSnapshot(snapshot: CrmLeadsSnapshot) {
 const LIST_EVENT_TYPES = [
   "status",
   "system",
+  "call_consent",
   IMPORT_ORIGIN_EVENT,
   OFFER_EVENT,
   RDV_DATE_EVENT,
