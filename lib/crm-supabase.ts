@@ -10,6 +10,7 @@ import {
 } from "@/lib/crm-stats";
 import { belongsOnClientFiche, isHiddenAgendaBlockClient } from "@/lib/appointment-position-status";
 import { sanitizePersonName } from "@/lib/seya-person-name";
+import { callConsentFromNotes } from "@/lib/call-consent";
 import {
   joinOfferLabels,
   leadImportToolFromEvents,
@@ -2809,6 +2810,20 @@ function toLead(row: LeadRow): Lead {
     depositReminderNotes,
     ...(depositTracked ? { depositTracked: true } : {}),
     latestComment: latestComment || undefined,
+    ...(() => {
+      const callConsent = callConsentFromNotes([
+        ...events.map((event) => ({
+          event_type: event.event_type,
+          to_value: event.to_value,
+          note: event.note,
+        })),
+        latestComment,
+        storedComment,
+      ]);
+      return callConsent === "oui" || callConsent === "non"
+        ? { callConsent }
+        : {};
+    })(),
     activityLog,
   };
 }

@@ -45,6 +45,8 @@ import {
   ChevronUp,
   Globe,
   PanelRightOpen,
+  Phone,
+  PhoneOff,
 } from "lucide-react";
 
 interface ProspectsTableProps {
@@ -386,6 +388,7 @@ export default function ProspectsTable({
                         phone={lead.phone}
                         name={`${lead.firstName} ${lead.lastName}`.trim()}
                       />
+                      <CallConsentMark consent={lead.callConsent} />
                     </p>
                     <p className="text-sm text-slate-500">{lead.phone}</p>
                     {lead.email ? (
@@ -809,6 +812,50 @@ function TablePager({
         </select>
       </label>
     </nav>
+  );
+}
+
+function CallConsentMark({ consent }: { consent?: "oui" | "non" }) {
+  const [open, setOpen] = useState(false);
+  if (consent !== "oui" && consent !== "non") {
+    return null;
+  }
+  const accepted = consent === "oui";
+  return (
+    <span className="relative inline-flex">
+      <button
+        type="button"
+        aria-label={
+          accepted
+            ? "Consentement d'appel : oui"
+            : "Consentement d'appel : non"
+        }
+        aria-expanded={open}
+        title={accepted ? "Accepte d'être appelé" : "Ne souhaite pas être appelé"}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((current) => !current);
+        }}
+        className={cn(
+          "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2",
+          accepted
+            ? "text-emerald-600 hover:bg-emerald-50 focus-visible:ring-emerald-400"
+            : "text-red-600 hover:bg-red-50 focus-visible:ring-red-400",
+        )}
+      >
+        {accepted ? (
+          <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+        ) : (
+          <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+      </button>
+      {open ? (
+        <span className="absolute left-1/2 top-5 z-20 -translate-x-1/2 whitespace-nowrap rounded-md bg-white px-2 py-1 text-xs font-semibold text-slate-800 shadow-md ring-1 ring-slate-200">
+          {accepted ? "Oui" : "Non"}
+        </span>
+      ) : null}
+    </span>
   );
 }
 

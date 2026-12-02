@@ -33,6 +33,7 @@ module.exports = async function handler(req, res) {
         "Name = champ Bookea, Value = champ Facebook (First name, Last name, Phone number, Email ou user_email, Form name).",
         "Mapper email ← Email / user_email. C’est le mail du prospect Facebook, pas celui du compte.",
         "Ne pas envoyer le mail du compte SaveMyLeads / Facebook dans email.",
+        "Consentement d'appel : un champ nommé consentement, valeur Oui ou Non. Ça alimente l'icône, pas le commentaire à droite.",
       ],
     });
   }
@@ -640,6 +641,7 @@ function mapIncomingLead(payload, query) {
     ]),
     postalCode: pickPostalCode(fields),
     comment: pickLeadComment(fields),
+    callConsent: consentAnswerFromFields(fields),
     treatment,
     campaign:
       offer ||
@@ -942,6 +944,15 @@ async function importPostedLead(supabase, centerId, mapped, options = {}) {
       lead_id: crmLead.id,
       event_type: "comment",
       note: String(mapped.comment).trim(),
+    });
+  }
+  if (mapped.callConsent === "oui" || mapped.callConsent === "non") {
+    events.push({
+      center_id: centerId,
+      lead_id: crmLead.id,
+      event_type: "call_consent",
+      to_value: mapped.callConsent,
+      note: `Consentement téléphone : ${mapped.callConsent}`,
     });
   }
   if (options.fileImport) {
@@ -1781,19 +1792,22 @@ function consentAnswerLabel(value) {
   return String(value || "").trim();
 }
 
-function pickConsentComment(fields) {
+function isConsentFieldKey(key) {
+  const name = String(key || "").toLowerCase();
+  return /(^|[._])(adresse|address|street|rue|consent\w*|opt_?in|optin|recontact|accepte\w*|appel\w*|message_opt\w*|oui_ou_non|oui_non)([._]|$)/.test(
+    name,
+  );
+}
+
+function consentAnswerFromFields(fields) {
   for (const [key, value] of Object.entries(fields || {})) {
-    if (!looksLikeConsentValue(value)) {
+    if (!isConsentFieldKey(key) || !looksLikeConsentValue(value)) {
       continue;
     }
-    if (
-      !/(^|_)(adresse|address|street|rue|consent|opt_?in|recontact|accepte)(_|$)/.test(
-        String(key || ""),
-      )
-    ) {
-      continue;
+    const label = consentAnswerLabel(value);
+    if (label === "oui" || label === "non") {
+      return label;
     }
-    return `Consentement téléphone : ${consentAnswerLabel(value)}`;
   }
   return "";
 }
@@ -1837,16 +1851,12 @@ function pickLeadComment(fields) {
     looksLikeConsentValue(postalCode || peeled.postalCode)
       ? ""
       : postalCode || peeled.postalCode;
-  const consent = pickConsentComment(fields);
   const parts = [];
   if (zoneText) {
     parts.push(/^zone\s*:/i.test(zoneText) ? zoneText : `Zone : ${zoneText}`);
   }
   if (code && !parts.join(" ").includes(code)) {
     parts.push(`Code postal : ${code}`);
-  }
-  if (consent) {
-    parts.push(consent);
   }
   return parts.join("\n").trim();
 }

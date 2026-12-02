@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { mapIncomingLead, payloadFromBody } = require("./saveleads");
+const { callConsentFromNotes } = require("../../lib/call-consent");
 
 test("la campagne prend le champ offre plutôt que Meta Lead Ads", () => {
   const mapped = mapIncomingLead({
@@ -390,6 +391,59 @@ test("SaveMyLeads : code postal et zone remplissent le commentaire", () => {
   assert.equal(mapped.postalCode, "64320");
 });
 
+test("SaveMyLeads : le commentaire reste à droite, le champ consentement va sur l'icône", () => {
+  const commentOnly = mapIncomingLead({
+    first_name: "Léa",
+    phone: "0611111111",
+    email: "lea@test.fr",
+    commentaire: "Rappeler après 18h",
+    consentement: "Oui",
+  });
+  assert.equal(commentOnly.callConsent, "oui");
+  assert.match(commentOnly.comment, /Rappeler après 18h/);
+  assert.doesNotMatch(commentOnly.comment, /Consentement|Oui/);
+
+  const non = mapIncomingLead({
+    first_name: "Léa",
+    phone: "0611111111",
+    consentement: "Non",
+  });
+  assert.equal(non.callConsent, "non");
+  assert.equal(non.comment, "");
+});
+
+test("Systeme.io : le champ consentement Oui ou Non remonte sur l'icône", () => {
+  const mapped = mapIncomingLead({
+    contact: {
+      email: "lea.martin@example.fr",
+      fields: [
+        { slug: "first_name", value: "Léa" },
+        { slug: "phone_number", value: "0611111111" },
+        { slug: "commentaire", value: "Rappeler demain" },
+        { slug: "consentement", value: "Non" },
+      ],
+    },
+  });
+  assert.equal(mapped.callConsent, "non");
+  assert.match(mapped.comment, /Rappeler demain/);
+  assert.doesNotMatch(mapped.comment, /Consentement|Non/);
+});
+
+test("l'icône lit le oui ou le non déjà enregistré sur la fiche", () => {
+  assert.equal(
+    callConsentFromNotes(["Zone : ventre\nConsentement téléphone : oui"]),
+    "oui",
+  );
+  assert.equal(
+    callConsentFromNotes([
+      { event_type: "call_consent", to_value: "non", note: "autre" },
+      "Consentement téléphone : oui",
+    ]),
+    "non",
+  );
+  assert.equal(callConsentFromNotes(["Rappeler après 18h"]), "");
+});
+
 test("Systeme.io Bruz : le champ Adresse OUI/NON remonte en consentement, pas en adresse", () => {
   const oui = mapIncomingLead({
     contact: {
@@ -403,7 +457,8 @@ test("Systeme.io Bruz : le champ Adresse OUI/NON remonte en consentement, pas en
       ],
     },
   });
-  assert.match(oui.comment, /Consentement téléphone : oui/i);
+  assert.equal(oui.callConsent, "oui");
+  assert.doesNotMatch(oui.comment, /Consentement|Oui/);
   assert.doesNotMatch(oui.comment, /Zone :/i);
   assert.equal(oui.postalCode || "", "");
 
@@ -417,14 +472,16 @@ test("Systeme.io Bruz : le champ Adresse OUI/NON remonte en consentement, pas en
       ],
     },
   });
-  assert.match(nested.comment, /Consentement téléphone : non/i);
+  assert.equal(nested.callConsent, "non");
+  assert.doesNotMatch(nested.comment, /Consentement|Non/);
 
   const placeholder = mapIncomingLead({
     first_name: "Léa",
     phone: "0611111111",
     adresse: "OUI/NON",
   });
-  assert.match(placeholder.comment, /Consentement téléphone : OUI\/NON/);
+  assert.equal(placeholder.callConsent, "");
+  assert.doesNotMatch(placeholder.comment, /Consentement|OUI/);
 
   const realAddress = mapIncomingLead({
     first_name: "Léa",
@@ -440,7 +497,8 @@ test("Systeme.io Bruz : le champ Adresse OUI/NON remonte en consentement, pas en
     adresse: { address: "OUI", zip: "OUI/NON", country: "France" },
   });
   assert.equal(zipNoise.postalCode || "", "");
-  assert.match(zipNoise.comment, /Consentement téléphone : oui/i);
+  assert.equal(zipNoise.callConsent, "oui");
+  assert.doesNotMatch(zipNoise.comment, /Consentement|Oui/);
   assert.doesNotMatch(zipNoise.comment, /Code postal/i);
 
   const broken = mapIncomingLead(
@@ -450,5 +508,6 @@ test("Systeme.io Bruz : le champ Adresse OUI/NON remonte en consentement, pas en
   );
   assert.equal(broken.firstName, "Léa");
   assert.match(broken.phone.replace(/\D/g, ""), /611111111/);
-  assert.match(broken.comment, /Consentement/i);
+  assert.equal(broken.callConsent, "");
+  assert.doesNotMatch(broken.comment, /Consentement/);
 });

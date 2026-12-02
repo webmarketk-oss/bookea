@@ -96,6 +96,8 @@ export interface Lead {
   /** Passé par « Acompte envoyé » : reste visible dans Gestion des acomptes. */
   depositTracked?: boolean;
   latestComment?: string;
+  /** Consentement d'être appelé, remonté de SaveMyLeads ou Systeme.io. */
+  callConsent?: "oui" | "non";
   activityLog: LeadActivity[];
   appointments?: LeadAppointment[];
 }
