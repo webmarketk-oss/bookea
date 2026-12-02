@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { PublicBooking } from "@/components/public/public-booking";
+import { PublicBookingPage } from "@/components/public/public-booking-page";
 
 export const metadata: Metadata = {
   title: "Fiche centre | Bookea",
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function CentresIndexPage() {
-  return <PublicBooking />;
+  return <PublicBookingPage />;
 }

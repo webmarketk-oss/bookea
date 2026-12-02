@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { PublicBooking } from "@/components/public/public-booking";
+import { PublicBookingPage } from "@/components/public/public-booking-page";
 
 export const metadata: Metadata = {
   title: "Trouvez un soin, réservez, brillez",
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function ClientPage() {
-  return <PublicBooking />;
+  return <PublicBookingPage />;
 }

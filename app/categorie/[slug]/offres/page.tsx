@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { PublicBooking } from "@/components/public/public-booking";
+import { PublicBookingPage } from "@/components/public/public-booking-page";
 import { marketplaceCategories } from "@/lib/marketplace-catalog";
 
 export function generateStaticParams() {
@@ -16,5 +16,5 @@ export function generateMetadata(): Metadata {
 }
 
 export default function CategoryOffersPage() {
-  return <PublicBooking />;
+  return <PublicBookingPage />;
 }
