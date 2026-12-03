@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { mapIncomingLead, payloadFromBody } = require("./saveleads");
+const { mapIncomingLead, payloadFromBody, seyaWelcomeSkip } = require("./saveleads");
 const { callConsentByLead, callConsentFromNotes } = require("../../lib/call-consent");
 
 test("la campagne prend le champ offre plutôt que Meta Lead Ads", () => {
@@ -410,6 +410,9 @@ test("SaveMyLeads : le commentaire reste à droite, le champ consentement va sur
   });
   assert.equal(non.callConsent, "non");
   assert.equal(non.comment, "");
+  assert.equal(seyaWelcomeSkip(non, false), "call_refused");
+  assert.equal(seyaWelcomeSkip(commentOnly, false), "");
+  assert.equal(seyaWelcomeSkip({ phone: "0611111111", callConsent: "" }, false), "");
 });
 
 test("Systeme.io : le champ consentement Oui ou Non remonte sur l'icône", () => {

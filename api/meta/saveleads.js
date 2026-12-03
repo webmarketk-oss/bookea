@@ -195,8 +195,9 @@ module.exports = async function handler(req, res) {
         });
 
     let whatsapp = { sent: false, skipped: "no_phone" };
-    if (imported.phone && welcomeOff) {
-      whatsapp = { sent: false, skipped: "welcome_disabled" };
+    const welcomeSkip = seyaWelcomeSkip(imported, welcomeOff);
+    if (welcomeSkip) {
+      whatsapp = { sent: false, skipped: welcomeSkip };
     } else if (imported.phone) {
       whatsapp = await welcomeNewLead(supabase, center, {
         leadId,
@@ -1426,6 +1427,20 @@ function flattenFields(raw, prefix = "") {
   return result;
 }
 
+/** Non au téléphone : Seya n'envoie pas son message d'accueil. */
+function seyaWelcomeSkip(lead, welcomeOff) {
+  if (!lead?.phone) {
+    return "no_phone";
+  }
+  if (welcomeOff) {
+    return "welcome_disabled";
+  }
+  if (lead.callConsent === "non") {
+    return "call_refused";
+  }
+  return "";
+}
+
 // ?welcome=0 : aucun WhatsApp d'accueil Seya (ajout manuel d'anciens prospects).
 function isNoFlag(value) {
   return ["0", "false", "non", "no", "off"].includes(String(value ?? "").trim().toLowerCase());
@@ -2019,6 +2034,7 @@ function firstValue(...values) {
   return "";
 }
 
+module.exports.seyaWelcomeSkip = seyaWelcomeSkip;
 module.exports.mapIncomingLead = mapIncomingLead;
 module.exports.resolveIncomingSource = resolveIncomingSource;
 module.exports.leadOrigin = leadOrigin;
