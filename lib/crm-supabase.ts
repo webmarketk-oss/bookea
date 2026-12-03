@@ -10,7 +10,7 @@ import {
 } from "@/lib/crm-stats";
 import { belongsOnClientFiche, isHiddenAgendaBlockClient } from "@/lib/appointment-position-status";
 import { sanitizePersonName } from "@/lib/seya-person-name";
-import { callConsentFromNotes } from "@/lib/call-consent";
+import { callConsentByLead, callConsentFromNotes } from "@/lib/call-consent";
 import {
   joinOfferLabels,
   leadImportToolFromEvents,
@@ -416,16 +416,55 @@ async function readCrmLeads(): Promise<CrmLeadsResult> {
     await appointmentsQuery,
     rows,
   );
+  const consentByLead = await loadStoredCallConsents(
+    supabase,
+    context.centerId,
+    rows.map((row) => row.id),
+  );
 
   return {
     center: context,
-    leads: rows.map(
-      (row): Lead => ({
-        ...toLead(row),
+    leads: rows.map((row): Lead => {
+      const lead = toLead(row);
+      const callConsent = lead.callConsent || consentByLead.get(row.id);
+      return {
+        ...lead,
+        ...(callConsent ? { callConsent } : {}),
         appointments: appointmentsByLead.get(row.id) ?? [],
-      }),
-    ),
+      };
+    }),
   };
+}
+
+/** Le oui/non peut être dans un ancien commentaire, pas seulement dans le dernier. */
+async function loadStoredCallConsents(
+  supabase: SupabaseClient,
+  centerId: string,
+  leadIds: string[],
+) {
+  const rows: Array<{
+    lead_id: string;
+    event_type: string;
+    to_value: string | null;
+    note: string | null;
+  }> = [];
+  for (let index = 0; index < leadIds.length; index += 80) {
+    const slice = leadIds.slice(index, index + 80);
+    if (slice.length === 0) {
+      continue;
+    }
+    const { data, error } = await supabase
+      .from("lead_events")
+      .select("lead_id,event_type,to_value,note")
+      .eq("center_id", centerId)
+      .in("lead_id", slice)
+      .or("event_type.eq.call_consent,note.ilike.%Consentement téléphone%");
+    if (error) {
+      throw new Error(error.message);
+    }
+    rows.push(...((data ?? []) as typeof rows));
+  }
+  return callConsentByLead(rows);
 }
 
 /** Historique complet d’un prospect (commentaires compris), lu à l’ouverture de sa fiche. */

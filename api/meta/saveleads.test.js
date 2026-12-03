@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { mapIncomingLead, payloadFromBody } = require("./saveleads");
-const { callConsentFromNotes } = require("../../lib/call-consent");
+const { callConsentByLead, callConsentFromNotes } = require("../../lib/call-consent");
 
 test("la campagne prend le champ offre plutôt que Meta Lead Ads", () => {
   const mapped = mapIncomingLead({
@@ -442,6 +442,14 @@ test("l'icône lit le oui ou le non déjà enregistré sur la fiche", () => {
     "non",
   );
   assert.equal(callConsentFromNotes(["Rappeler après 18h"]), "");
+  const byLead = callConsentByLead([
+    { lead_id: "a", event_type: "comment", note: "Zone : ventre\nConsentement téléphone : oui" },
+    { lead_id: "b", event_type: "call_consent", to_value: "non", note: "autre" },
+    { lead_id: "c", event_type: "comment", note: "Rappeler demain" },
+  ]);
+  assert.equal(byLead.get("a"), "oui");
+  assert.equal(byLead.get("b"), "non");
+  assert.equal(byLead.get("c"), undefined);
 });
 
 test("Systeme.io Bruz : le champ Adresse OUI/NON remonte en consentement, pas en adresse", () => {

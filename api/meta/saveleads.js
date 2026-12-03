@@ -115,6 +115,7 @@ module.exports = async function handler(req, res) {
     const newOffer = incomingHasNewOffer(imported, existingOffer);
 
     if (existingId && newOffer) {
+      await rememberCallConsent(supabase, center.id, existingId, imported.callConsent);
       await attachOfferToExistingLead(supabase, center.id, existingOffer, imported, {
         sourceName,
         importTool: origin.importTool,
@@ -143,6 +144,7 @@ module.exports = async function handler(req, res) {
     }
 
     if (recentId) {
+      await rememberCallConsent(supabase, center.id, recentId, imported.callConsent);
       await supabase.from("lead_events").insert({
         center_id: center.id,
         lead_id: recentId,
@@ -159,6 +161,7 @@ module.exports = async function handler(req, res) {
       });
     }
     if (existingId && isYesFlag(firstValue(req.query?.doublon, payload?.doublon))) {
+      await rememberCallConsent(supabase, center.id, existingId, imported.callConsent);
       return res.status(200).json({
         ok: true,
         duplicate: true,
@@ -990,6 +993,22 @@ async function findCenter(supabase, slug) {
 const SAME_SUBMISSION_MINUTES = 30;
 
 // Un même formulaire relayé par deux webhooks (Systeme.io + Make…) : même email, même centre, quelques minutes d’écart.
+async function rememberCallConsent(supabase, centerId, leadId, consent) {
+  if ((consent !== "oui" && consent !== "non") || !leadId) {
+    return;
+  }
+  const { error } = await supabase.from("lead_events").insert({
+    center_id: centerId,
+    lead_id: leadId,
+    event_type: "call_consent",
+    to_value: consent,
+    note: `Consentement téléphone : ${consent}`,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
 async function findRecentSameSubmission(supabase, centerId, incoming, now = new Date()) {
   const email = String(incoming?.email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
