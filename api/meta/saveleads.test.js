@@ -455,6 +455,55 @@ test("l'icône lit le oui ou le non déjà enregistré sur la fiche", () => {
   assert.equal(byLead.get("c"), undefined);
 });
 
+test("Systeme.io et formulaire : le oui ou non remonte quel que soit le nom du champ", () => {
+  const question = mapIncomingLead({
+    contact: {
+      email: "lea.martin@example.fr",
+      sourceURL: "https://jfg-la-ferte-bernard.systeme.io/optin",
+      fields: [
+        { slug: "first_name", value: "Léa" },
+        { slug: "phone_number", value: "0611111111" },
+        { slug: "souhaitez_vous_etre_rappele", value: "Oui, je souhaite être rappelé" },
+      ],
+    },
+  });
+  assert.equal(question.callConsent, "oui");
+  assert.doesNotMatch(question.comment, /Consentement|Oui/);
+
+  const checkbox = mapIncomingLead({
+    first_name: "Léa",
+    phone: "0611111111",
+    email: "lea@test.fr",
+    adresse: true,
+  });
+  assert.equal(checkbox.callConsent, "oui");
+
+  const form = mapIncomingLead({
+    full_name: "Léa Martin",
+    phone_number: "0611111111",
+    email: "lea@test.fr",
+    form_name: "Offre découverte",
+    acceptez_vous_d_etre_recontacte: "Non",
+  });
+  assert.equal(form.callConsent, "non");
+  assert.doesNotMatch(form.comment, /Non/);
+
+  const otherField = mapIncomingLead({
+    first_name: "Léa",
+    phone: "0611111111",
+    question_1: "Non",
+  });
+  assert.equal(otherField.callConsent, "non");
+
+  const commentStays = mapIncomingLead({
+    first_name: "Léa",
+    phone: "0611111111",
+    commentaire: "Non",
+  });
+  assert.equal(commentStays.callConsent, "");
+  assert.match(commentStays.comment, /Non/);
+});
+
 test("Systeme.io Bruz : le champ Adresse OUI/NON remonte en consentement, pas en adresse", () => {
   const oui = mapIncomingLead({
     contact: {

@@ -1800,7 +1800,9 @@ function consentNeedle(value) {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\s+/g, " ");
+    .replace(/[.,;:!?]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /** OUI / NON / OUI/NON : le champ Adresse Systeme.io sert au consentement, pas à une rue. */
@@ -1814,36 +1816,74 @@ function looksLikeConsentValue(value) {
 
 function consentAnswerLabel(value) {
   const needle = consentNeedle(value);
-  if (/^oui\s*\/\s*non$/.test(needle) || /^oui[ /_.-]+non$/.test(needle)) {
+  if (!needle || needle.length > 80) {
+    return "";
+  }
+  if (
+    /^oui\s*\/\s*non$/.test(needle) ||
+    /^oui[ /_.-]+non$/.test(needle) ||
+    /^non[ /_.-]+oui$/.test(needle)
+  ) {
     return "OUI/NON";
   }
-  if (/^(oui|yes|ok)$/.test(needle)) {
+  if (
+    /^(oui|yes|ok|true|1|on)\b/.test(needle) ||
+    /^(j accepte|jaccepte|accepte)\b/.test(needle)
+  ) {
+    return "oui";
+  }
+  if (
+    /^(non|no|false|0|off)\b/.test(needle) ||
+    /^(je refuse|refuse|pas d accord)\b/.test(needle)
+  ) {
+    return "non";
+  }
+  return "";
+}
+
+function exactYesNo(value) {
+  const needle = consentNeedle(value);
+  if (/^(oui|yes)$/.test(needle)) {
     return "oui";
   }
   if (/^(non|no)$/.test(needle)) {
     return "non";
   }
-  return String(value || "").trim();
+  return "";
 }
 
 function isConsentFieldKey(key) {
   const name = String(key || "").toLowerCase();
-  return /(^|[._])(adresse|address|street|rue|consent\w*|opt_?in|optin|recontact|accepte\w*|appel\w*|message_opt\w*|oui_ou_non|oui_non)([._]|$)/.test(
+  return /(^|[._])(adresse|address|street|rue|consent\w*|opt_?in|optin|recontact\w*|rappel\w*|accepte\w*|appel\w*|message_opt\w*|oui_ou_non|oui_non)([._]|$)/.test(
+    name,
+  );
+}
+
+function isConsentCarrierKey(key) {
+  const name = String(key || "").toLowerCase();
+  if (isConsentFieldKey(name)) {
+    return false;
+  }
+  return /(email|e_mail|mail|phone|telephone|tel|mobile|prenom|nom|name|first|last|surname|fullname|ville|city|zip|postal|postcode|country|pays|offre|offer|campaign|campagne|source|form|page|comment|note|message|zone|tag|url|date)/.test(
     name,
   );
 }
 
 function consentAnswerFromFields(fields) {
+  let exactOnOtherField = "";
   for (const [key, value] of Object.entries(fields || {})) {
-    if (!isConsentFieldKey(key) || !looksLikeConsentValue(value)) {
+    const label = consentAnswerLabel(value);
+    if (label !== "oui" && label !== "non") {
       continue;
     }
-    const label = consentAnswerLabel(value);
-    if (label === "oui" || label === "non") {
+    if (isConsentFieldKey(key)) {
       return label;
     }
+    if (!exactOnOtherField && !isConsentCarrierKey(key)) {
+      exactOnOtherField = exactYesNo(value);
+    }
   }
-  return "";
+  return exactOnOtherField;
 }
 
 function humanizeLeadText(value) {
@@ -1879,13 +1919,17 @@ function pickLeadComment(fields) {
     "cp",
   ]);
   const peeled = peelPostalCode(direct);
-  const zoneSource = zone || peeled.text;
+  const commentWord = looksLikeConsentValue(direct) ? humanizeLeadText(direct) : "";
+  const zoneSource = zone || (commentWord ? "" : peeled.text);
   const zoneText = looksLikeConsentValue(zoneSource) ? "" : humanizeLeadText(zoneSource);
   const code =
     looksLikeConsentValue(postalCode || peeled.postalCode)
       ? ""
       : postalCode || peeled.postalCode;
   const parts = [];
+  if (commentWord) {
+    parts.push(commentWord);
+  }
   if (zoneText) {
     parts.push(/^zone\s*:/i.test(zoneText) ? zoneText : `Zone : ${zoneText}`);
   }
