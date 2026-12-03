@@ -412,7 +412,13 @@ function nextSessionReply(policy, options = {}) {
     return `Je comprends, vous souhaitez connaître le prix des séances si vous poursuivez après ${analysis}. Je n’ai pas de tarif à annoncer ici : une conseillère du centre peut vous donner une fourchette. Je peux lui demander de vous rappeler.`;
   }
   if (policy.package) {
-    return `Je n’ai pas de tarif fixe à la séance. ${packageSentence(policy.package)} Le détail dépend du protocole proposé après ${analysis}.`;
+    return [
+      "Je n’ai pas de tarif fixe à la séance.",
+      packageSentence(policy.package),
+      `Le détail dépend du protocole proposé après ${analysis}.`,
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
   return `Vous parlez du tarif des séances après ${analysis}, c’est bien ça. Il dépend du protocole conseillé après ${analysis}. Je n’ai pas de prix fiable à vous donner avant ce bilan, mais je peux demander au centre s’il peut vous communiquer une fourchette.`;
 }
@@ -420,7 +426,9 @@ function nextSessionReply(policy, options = {}) {
 function packageReply(policy, options = {}) {
   const after = analysisPhrase(options.family);
   if (policy.package) {
-    return `${packageSentence(policy.package)} Le devis précis se fait après ${after}.`;
+    return [packageSentence(policy.package), `Le devis précis se fait après ${after}.`]
+      .filter(Boolean)
+      .join(" ");
   }
   if (options.family === "epilation") {
     return "Je n’ai pas le tarif du forfait en fiche pour cette zone. Il se précise après le bilan pilaire. Je peux demander au centre une fourchette.";
@@ -461,7 +469,9 @@ function genericPriceReply(policy, options = {}) {
       parts.push(announceSession(policy));
     } else if (policy.package) {
       parts.push(
-        `Je n’ai pas de tarif fixe à la séance. ${packageSentence(policy.package)}`,
+        ["Je n’ai pas de tarif fixe à la séance.", packageSentence(policy.package)]
+          .filter(Boolean)
+          .join(" "),
       );
     } else {
       parts.push(
@@ -494,7 +504,9 @@ function genericPriceReply(policy, options = {}) {
   } else if (family === "visage") {
     parts.push(
       policy.package
-        ? `Le tarif du soin dépend du protocole proposé lors du diagnostic. ${packageSentence(policy.package)}`
+        ? ["Le tarif du soin dépend du protocole proposé lors du diagnostic.", packageSentence(policy.package)]
+            .filter(Boolean)
+            .join(" ")
         : "Le tarif du soin dépend du protocole adapté à votre peau, il vous est précisé lors du diagnostic.",
     );
   } else {
@@ -532,17 +544,43 @@ function looksLikeInternalBrief(value) {
   return text.length > 700 && /prospect|ne pas |phototype/.test(normalized);
 }
 
+function isProsePackage(text) {
+  const body = String(text || "").trim();
+  if (!body) {
+    return false;
+  }
+  if (/le client|la cliente|possibilite de paiement|offre exceptionnelle|devis personnalise etabli/i.test(normalize(body))) {
+    return true;
+  }
+  const sentences = body.split(/[.!?]/).filter((part) => part.trim().length > 15);
+  return sentences.length >= 3 || body.length > 220;
+}
+
+function spokenDiscount(text) {
+  const match = String(text || "").match(/jusqu['’]?\s*à\s*-?\s*(\d+)\s*%/i);
+  if (!match) {
+    return "";
+  }
+  return `En ce moment, la remise peut aller jusqu’à ${match[1]} % selon les zones.`;
+}
+
 function packageSentence(value) {
   const text = String(value || "").trim();
   if (!text || looksLikeInternalBrief(text)) {
     return "";
   }
+  if (isProsePackage(text)) {
+    return spokenDiscount(text);
+  }
   if (
-    /^nos cures|^les cures|^cures|^programme|séance|seance|forfait|grille|zone|aisselle/i.test(
+    /^(nos cures|les cures|cures|programme|s[ée]ances?|forfait|grille|zones?|aisselles?)\b/i.test(
       text,
     )
   ) {
     return text.endsWith(".") ? text : `${text}.`;
+  }
+  if (text.length > 90) {
+    return spokenDiscount(text);
   }
   return `Nos cures commencent ${/à partir|a partir/i.test(text) ? text : `à partir de ${text}`}.`.replace(
     /à partir de à partir/i,

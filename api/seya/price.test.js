@@ -398,6 +398,30 @@ test("Vichy laser : les briefs minceur 500€ ne fuient pas sur les aisselles", 
   assert.match(before, /fourchette|avant de venir|rappeler|bilan pilaire/i);
 });
 
+test("un paragraphe d’offre collé dans le forfait n’est pas récité", () => {
+  const { buildPriceReply } = require("./price");
+  const text = buildPriceReply("Je voudrai savoir le prix pour 6 séances", {
+    treatmentBriefs: [
+      {
+        name: "Épilation laser",
+        pricing: {
+          sessionPolicy: "after_bilan",
+          package:
+            "Offre exceptionnelle en cours : jusqu'à -40 % de remise sur l'épilation laser. Plus le client choisit de zones à traiter, plus la remise est importante. Possibilité de paiement jusqu'en 10 fois. Devis personnalisé établi par une experte du centre.",
+        },
+      },
+    ],
+  }, {
+    treatment: "Épilation laser",
+    qualification: { need: "Épilation laser", zone: "jambes" },
+    messages: [],
+  });
+  assert.match(text, /pas de tarif fixe à la séance/i);
+  assert.match(text, /40 %/);
+  assert.match(text, /bilan pilaire/i);
+  assert.doesNotMatch(text, /le client|offre exceptionnelle|paiement jusqu/i);
+});
+
 test("une consigne collée dans le forfait n'est pas récitée au prospect", () => {
   const { buildPriceReply } = require("./price");
   const { checkAgainstCenter } = require("./center-knowledge");
