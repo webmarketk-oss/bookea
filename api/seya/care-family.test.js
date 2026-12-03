@@ -138,8 +138,49 @@ test("un centre multi-axes ne verrouille pas tous les prospects sur un seul soin
   assert.match(axisClarifyQuestion(seya), /minceur.*visage.*épilation/i);
 });
 
-test("aisselles, c’est du laser, pas de la minceur", () => {
+test("les jambes sur un lead minceur restent le soin réglé", () => {
+  const thread = understandThread(
+    {
+      treatment: "Soin minceur",
+      campaign: "Minceur",
+      offerLabel: "Bilan minceur complet + séance découverte de 20 minutes",
+      qualification: { need: "Soin minceur" },
+      messages: [
+        {
+          author: "seya",
+          text: "Vous avez fait une demande pour notre offre Bilan minceur complet + séance découverte de 20 minutes.",
+        },
+      ],
+    },
+    "Les jambes",
+  );
+  assert.equal(thread.family, "minceur");
+  assert.equal(thread.need, "Soin minceur");
+});
+
+test("les jambes sur un lead laser restent l’épilation réglée", () => {
+  const thread = understandThread(
+    {
+      treatment: "Épilation laser",
+      campaign: "Laser",
+      qualification: { need: "Épilation laser" },
+    },
+    "Les jambes",
+  );
+  assert.equal(thread.family, "epilation");
+});
+
+test("aisselles sans soin réglé, c’est du laser", () => {
   assert.equal(inferCareFamily("C’est combien pour les aisselles"), "epilation");
+  assert.equal(
+    activeCareFamily({
+      messages: [{ author: "lead", text: "C’est combien pour les aisselles" }],
+    }),
+    "epilation",
+  );
+});
+
+test("aisselles sur un lead minceur ne quittent pas le soin réglé", () => {
   assert.equal(
     activeCareFamily({
       treatment: "Soin minceur",
@@ -147,7 +188,7 @@ test("aisselles, c’est du laser, pas de la minceur", () => {
       qualification: { need: "Soin minceur" },
       messages: [{ author: "lead", text: "C’est combien pour les aisselles" }],
     }),
-    "epilation",
+    "minceur",
   );
 });
 

@@ -76,6 +76,39 @@ function inferCareFamily(text) {
   return "";
 }
 
+const ZONE_WORD =
+  /^(?:aisselle|maillot|bikini|ventre|jambe|bras|cuisse|hanche|fesse|dos|menton|levre|sourcil)$/;
+
+/** Soin demandé clairement. Une zone seule (jambes, aisselles, ventre) ne change pas le soin réglé. */
+function requestedCareFamily(text) {
+  const needle = normalizeCare(text);
+  if (!needle) {
+    return "";
+  }
+  const wanted = needle.match(
+    /(?:(?:^| )(?:plutot|cest pour|je (?:veux|voudrais|cherche)|faire)|(?:^| )non pour)(?:\s+\w+){0,4}?\s+(?:pour |du |de la |des |le |la |un |une )?(?:le |la |l[' ]|les )?(visage|hydrafacial|minceur|cryo|laser|epilation|epiler|aisselle|maillot|peau)/,
+  );
+  if (wanted && !ZONE_WORD.test(wanted[1])) {
+    return familyFromToken(wanted[1]) || "";
+  }
+  const mention = new RegExp(
+    `(?:(pas|plus|sans)\\s+(?:du |de la |des |le |la |d[' ]?)?)?(${FAMILY_TOKEN})`,
+    "g",
+  );
+  const kept = [];
+  let hit = mention.exec(needle);
+  while (hit) {
+    if (!hit[1] && !ZONE_WORD.test(hit[2])) {
+      const family = familyFromToken(hit[2]);
+      if (family) {
+        kept.push(family);
+      }
+    }
+    hit = mention.exec(needle);
+  }
+  return kept.length ? kept[kept.length - 1] : "";
+}
+
 function understandThread(conversation, extraText) {
   const lines = (Array.isArray(conversation?.messages) ? conversation.messages : [])
     .map((item) => ({
@@ -104,15 +137,19 @@ function understandThread(conversation, extraText) {
     newestFirst.map((text, index) => (sideQuestion(text, index) ? "" : inferCareFamily(text))).find(Boolean) ||
     newestFirst.map((text) => inferCareFamily(text)).find(Boolean) ||
     "";
-  if (spokenFamily) {
+  const storedFamily = inferCareFamily(
+    `${conversation?.qualification?.need || ""} ${conversation?.treatment || ""} ${conversation?.campaign || ""} ${conversation?.offerLabel || ""}`,
+  );
+  // Le soin vient des réglages du lead. Une zone ne le remplace pas.
+  const requestedFamily = newestFirst
+    .map((text, index) => (sideQuestion(text, index) ? "" : requestedCareFamily(text)))
+    .find(Boolean);
+  if (storedFamily) {
+    family = requestedFamily && requestedFamily !== storedFamily ? requestedFamily : storedFamily;
+    need = careLabelForFamily(family);
+  } else if (spokenFamily) {
     family = spokenFamily;
     need = careLabelForFamily(spokenFamily);
-  }
-  if (!family) {
-    family = inferCareFamily(
-      `${conversation?.qualification?.need || ""} ${conversation?.treatment || ""} ${conversation?.campaign || ""} ${conversation?.offerLabel || ""}`,
-    );
-    need = family ? careLabelForFamily(family) : "";
   }
 
   const lastLead = leadTexts[leadTexts.length - 1] || latest;
