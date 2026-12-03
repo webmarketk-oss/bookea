@@ -7,14 +7,12 @@ const { missionForcesWelcome } = require("./mission");
 const { periodConversationCount } = require("../billing/_renewal");
 const { asRecord, patchCenterSeya } = require("./settings-write");
 const { withConversationSource } = require("./conversation-source");
-const { isSeyaLiveCenter } = require("./live-centers");
-
 function isExplicitFalse(value) {
   return value === false || value === "false" || value === 0 || value === "0";
 }
 
 function isSeyaOff(seya, centerName) {
-  if (centerName !== undefined && !isSeyaLiveCenter(centerName)) {
+  if (centerName !== undefined && !String(centerName || "").trim()) {
     return true;
   }
   return isExplicitFalse(asRecord(seya).whatsappAgentEnabled);
@@ -87,7 +85,7 @@ function conversationLimitFromSettings(settings) {
 }
 
 function isNewSeyaConversationBlocked(settings, conversations, existing, centerName) {
-  if (centerName !== undefined && !isSeyaLiveCenter(centerName)) {
+  if (centerName !== undefined && !String(centerName || "").trim()) {
     return true;
   }
   if (existing) {
@@ -123,7 +121,6 @@ module.exports = {
   asRecord,
   conversationLimitFromSettings,
   isNewSeyaConversationBlocked,
-  isSeyaLiveCenter,
   isSeyaOff,
   isSeyaWelcomeOff,
   isolateSeyaFromRemote,

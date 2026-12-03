@@ -99,23 +99,31 @@ test("Off sur Gap reste Off, On sur Clermont reste On", () => {
   assert.equal(isSeyaWelcomeOff(clermont), false);
 });
 
-test("Seya ne parle que pour Gaillard, Sallanches et Clermont, même en illimité", () => {
+test("le plafond et l’interrupteur du centre décident, pas le nom du centre", () => {
   const on = { whatsappAgentEnabled: true, autoMessageOnNewLead: true };
   assert.equal(isSeyaOff(on, "JFG Clinic Gaillard"), false);
   assert.equal(isSeyaOff(on, "JFG Clinic Sallanches"), false);
   assert.equal(isSeyaOff(on, "JFG Clinic Clermont-Ferrand"), false);
-  assert.equal(isSeyaOff(on, "JFG Clinique Clermont"), false);
-  assert.equal(isSeyaWelcomeOff(on, "JFG Clinic Gaillard"), false);
-  assert.equal(isSeyaOff(on, "DEPIL TECH VICHY"), true);
-  assert.equal(isSeyaOff(on, "JFG Clinic Tarbes"), true);
-  assert.equal(isSeyaWelcomeOff(on, "JFG Clinic Tarbes"), true);
+  assert.equal(isSeyaOff(on, "JFG Clinic Tarbes"), false);
+  assert.equal(isSeyaOff(on, "DEPIL TECH VICHY"), false);
+  assert.equal(isSeyaWelcomeOff(on, "JFG Clinic Tarbes"), false);
   assert.equal(isSeyaOff({ whatsappAgentEnabled: false }, "JFG Clinic Gaillard"), true);
+  assert.equal(isSeyaOff({ whatsappAgentEnabled: false }, "DEPIL TECH VICHY"), true);
   assert.equal(
     isNewSeyaConversationBlocked(
       { seyaQuota: { conversationLimit: null } },
       [],
       null,
       "JFG Clinic Tarbes",
+    ),
+    false,
+  );
+  assert.equal(
+    isNewSeyaConversationBlocked(
+      { seyaQuota: { conversationLimit: 0 } },
+      [],
+      null,
+      "DEPIL TECH VICHY",
     ),
     true,
   );
@@ -146,7 +154,7 @@ test("Seya ne parle que pour Gaillard, Sallanches et Clermont, même en illimit�
       { id: "deja-ouverte" },
       "JFG Clinic Tarbes",
     ),
-    true,
+    false,
   );
 });
 

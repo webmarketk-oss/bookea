@@ -8,7 +8,6 @@ const { applySettingsPatch, keepFilledSeya } = require("./settings-patch");
 const { mutateCenterSettings } = require("./settings-write");
 const { staffCanUseCenter } = require("./_staff-auth");
 const { loadSeyaFicheColumns } = require("./fiche-select");
-const { isSeyaLiveCenter } = require("./live-centers");
 
 const ALLOWED_ORIGINS = new Set([
   "https://www.bookeai.fr",
@@ -151,9 +150,6 @@ function applyAgentSettings(currentSettings, payload, center) {
     ...merged,
   });
   void _omit;
-  if (!isSeyaLiveCenter(center?.name)) {
-    seya.whatsappAgentEnabled = false;
-  }
   return { ...currentSettings, seya };
 }
 

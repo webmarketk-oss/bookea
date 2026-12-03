@@ -5,18 +5,11 @@ function foldCenterName(value) {
     .replace(/[\u0300-\u036f]/g, "");
 }
 
-// Aujourd’hui Seya ne parle que pour ces trois centres.
-// Un autre nom, même avec l’agent coché ou un plafond illimité, reste coupé.
+// Le plafond Admin et l’interrupteur du centre décident.
+// Cette liste n’empêche plus un centre d’utiliser Seya.
 function isSeyaLiveCenter(name) {
   const value = foldCenterName(name);
-  if (!value.includes("jfg")) {
-    return false;
-  }
-  return (
-    value.includes("gaillard") ||
-    value.includes("sallanches") ||
-    value.includes("clermont")
-  );
+  return Boolean(value.trim());
 }
 
 module.exports = {

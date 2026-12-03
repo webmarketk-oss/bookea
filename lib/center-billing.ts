@@ -82,8 +82,14 @@ export async function setCenterSeyaQuota(
     updatedAt: new Date().toISOString(),
   };
 
+  const seya = {
+    ...asRecord(center.settings.seya),
+    whatsappAgentEnabled: conversationLimit !== 0,
+  };
+
   await persistCenterSettings(center.supabase, center.id, {
     ...center.settings,
+    seya,
     seyaQuota: nextQuota,
   });
 

@@ -76,7 +76,6 @@ import {
   newTextsFromAuthor,
 } from "@/lib/seya-whatsapp";
 import { displayPersonName } from "@/lib/seya-person-name";
-import { isSeyaLiveCenter } from "@/api/seya/live-centers";
 import { SeyaInbox } from "@/components/seya/seya-inbox";
 import { staffAuthHeaders } from "@/lib/send-whatsapp";
 import type { Appointment } from "@/types/agenda";
@@ -1474,8 +1473,7 @@ export default function SeyaCrmPage() {
           appointments={appointments}
           settings={{
             ...agentSettings,
-            whatsappAgentEnabled:
-              isSeyaLiveCenter(centerName) && agentSettings.whatsappAgentEnabled,
+            whatsappAgentEnabled: agentSettings.whatsappAgentEnabled,
           }}
           reply={reply}
           feedback={agentFeedback}
@@ -1664,15 +1662,9 @@ export default function SeyaCrmPage() {
         <div className="mt-5 grid gap-3">
           <ToggleRow
             title="WhatsApp Seya activé"
-            hint={
-              isSeyaLiveCenter(centerName)
-                ? "Si c’est off, aucun WhatsApp aux nouveaux leads (Meta, SaveMyLeads, relances)."
-                : "Seya est coupée sur ce centre. Elle ne parle que pour JFG Clinic Gaillard, Sallanches et Clermont-Ferrand."
-            }
-            enabled={
-              isSeyaLiveCenter(centerName) && agentSettings.whatsappAgentEnabled
-            }
-            locked={!isSeyaLiveCenter(centerName)}
+            hint="Si c’est off, aucun WhatsApp aux nouveaux leads (Meta, SaveMyLeads, relances)."
+            enabled={agentSettings.whatsappAgentEnabled}
+            locked={false}
             onToggle={() =>
               void persistAgentSettings({
                 ...agentSettings,
@@ -1687,13 +1679,8 @@ export default function SeyaCrmPage() {
                 ? "Seya ouvre la conversation dès qu’un prospect avec téléphone entre dans le CRM."
                 : "Inclus dans la mission choisie."
             }
-            enabled={
-              isSeyaLiveCenter(centerName) && agentSettings.autoMessageOnNewLead
-            }
-            locked={
-              !isSeyaLiveCenter(centerName) ||
-              resolveSeyaMission(agentSettings) !== "book"
-            }
+            enabled={agentSettings.autoMessageOnNewLead}
+            locked={resolveSeyaMission(agentSettings) !== "book"}
             onToggle={() =>
               void persistAgentSettings({
                 ...agentSettings,
