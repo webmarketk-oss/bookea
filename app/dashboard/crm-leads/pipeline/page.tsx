@@ -40,6 +40,7 @@ const stages: PipelineStage[] = [
       "Appel 11",
       "Appel 12",
       "Appel 12+",
+      "Appel fixe",
       "Reviendra vers nous",
       "En réflexion",
       "Message WhatsApp envoyé",

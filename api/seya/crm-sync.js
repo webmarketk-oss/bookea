@@ -139,6 +139,7 @@ const BEFORE_BOOKING_STATUSES = new Set([
   "Appel 11",
   "Appel 12",
   "Appel 12+",
+  "Appel fixe",
   "Message WhatsApp envoyé",
   "SMS envoyé",
   "Message vocal envoyé",

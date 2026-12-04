@@ -14,6 +14,7 @@ export type LeadStatus =
   | "Appel 11"
   | "Appel 12"
   | "Appel 12+"
+  | "Appel fixe"
   | "Pas intéressé"
   | "Reviendra vers nous"
   | "En réflexion"
