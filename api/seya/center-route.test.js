@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   exactPhoneRows,
   filterOwnedConversations,
+  loadOwnedPhones,
   ownershipFromRows,
   phoneThreadFilter,
   pickPhoneHome,
@@ -198,4 +199,48 @@ test("déplacer un fil ne remet pas les anciens réglages Seya du centre", async
   assert.deepEqual(rows.get(gaillard).seya.relances, typed);
   assert.equal(rows.get(gaillard).seya.conversations.length, 0);
   assert.equal(rows.get(clermont).seya.conversations.length, 1);
+});
+
+test("les numéros au-delà des 1000 premières fiches restent visibles dans Seya", async () => {
+  const clients = Array.from({ length: 1001 }, (_, index) => ({
+    id: `c${index}`,
+    phone: `060000${String(index).padStart(4, "0")}`,
+  }));
+  const late = clients[1000].phone;
+  function table(rows) {
+    const filters = [];
+    const builder = {
+      select() {
+        return builder;
+      },
+      eq(column, value) {
+        filters.push([column, value]);
+        return builder;
+      },
+      is() {
+        return builder;
+      },
+      order() {
+        return builder;
+      },
+      range(from, to) {
+        return Promise.resolve({ data: rows.slice(from, to + 1), error: null });
+      },
+    };
+    return builder;
+  }
+  const supabase = {
+    from(name) {
+      return table(name === "clients" ? clients : []);
+    },
+  };
+  const owned = await loadOwnedPhones(supabase, gaillard);
+  assert.equal(owned.has(late.replace(/\D/g, "").slice(-9)), true);
+  const kept = filterOwnedConversations(
+    [{ phone: late, centerId: gaillard, firstName: "Arrue" }],
+    gaillard,
+    owned,
+  );
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].firstName, "Arrue");
 });

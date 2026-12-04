@@ -85,14 +85,47 @@ function filterOwnedConversations(list, centerId, ownedPhones) {
   });
 }
 
+const OWNED_PHONE_PAGE = 1000;
+
+// PostgREST ne renvoie que 1000 lignes sans pagination : au-delà, un vrai prospect
+// du centre disparaissait de Seya alors que sa fiche et son WhatsApp étaient là.
+async function readAllRows(makeQuery) {
+  const rows = [];
+  for (let from = 0; ; from += OWNED_PHONE_PAGE) {
+    const query = makeQuery();
+    if (!query) {
+      return null;
+    }
+    const paged = typeof query.range === "function" && typeof query.order === "function";
+    const { data, error } = await (paged
+      ? query.order("id").range(from, from + OWNED_PHONE_PAGE - 1)
+      : query);
+    if (error) {
+      return null;
+    }
+    const page = data || [];
+    rows.push(...page);
+    if (!paged || page.length < OWNED_PHONE_PAGE) {
+      return rows;
+    }
+  }
+}
+
 async function loadOwnedPhones(supabase, centerId) {
-  const [{ data: clients }, { data: leads }] = await Promise.all([
-    supabase
-      .from("clients")
-      .select("phone")
-      .eq("center_id", centerId)
-      .is("merged_into_client_id", null),
-    supabase.from("leads").select("client_id,clients(phone)").eq("center_id", centerId),
+  const [clients, leads] = await Promise.all([
+    readAllRows(() =>
+      supabase
+        .from("clients")
+        .select("id,phone")
+        .eq("center_id", centerId)
+        .is("merged_into_client_id", null),
+    ),
+    readAllRows(() =>
+      supabase
+        .from("leads")
+        .select("id,client_id,clients(phone)")
+        .eq("center_id", centerId),
+    ),
   ]);
   const owned = new Set();
   for (const row of [...(clients || []), ...withClientPhone(leads, [])]) {
