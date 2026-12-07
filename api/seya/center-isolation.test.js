@@ -107,6 +107,31 @@ test("le plafond et l’interrupteur du centre décident, pas le nom du centre",
   assert.equal(isSeyaOff(on, "JFG Clinic Tarbes"), false);
   assert.equal(isSeyaOff(on, "DEPIL TECH VICHY"), false);
   assert.equal(isSeyaWelcomeOff(on, "JFG Clinic Tarbes"), false);
+  assert.equal(
+    isSeyaOff(
+      { whatsappAgentEnabled: true, autoMessageOnNewLead: true },
+      "AM CLINIC Torcy",
+      { seyaQuota: { conversationLimit: 0 } },
+    ),
+    true,
+  );
+  assert.equal(
+    isSeyaWelcomeOff(
+      { whatsappAgentEnabled: true, autoMessageOnNewLead: true, seyaMission: "qualify_callback" },
+      "AM CLINIC Torcy",
+      { seyaQuota: { conversationLimit: 0 } },
+    ),
+    true,
+  );
+  assert.equal(
+    isNewSeyaConversationBlocked(
+      { seyaQuota: { conversationLimit: 0 } },
+      [],
+      { id: "ancien-fil" },
+      "AM CLINIC Torcy",
+    ),
+    true,
+  );
   assert.equal(isSeyaOff({ whatsappAgentEnabled: false }, "JFG Clinic Gaillard"), true);
   assert.equal(isSeyaOff({ whatsappAgentEnabled: false }, "DEPIL TECH VICHY"), true);
   assert.equal(

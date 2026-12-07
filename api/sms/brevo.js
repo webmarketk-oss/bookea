@@ -565,6 +565,19 @@ function nextBirthdaySendAt(birthDate) {
   return sendAt;
 }
 
+async function commitCenterSmsSettings(supabase, centerId, smsPatch) {
+  const data = await loadCenterSmsQuotaRow(supabase, centerId);
+  const { error } = await supabase
+    .from("centers")
+    .update({
+      settings: mergeCenterSmsSettings(data.settings, smsPatch),
+    })
+    .eq("id", centerId);
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
 function mergeCenterSmsSettings(currentSettings, smsPatch) {
   const current =
     currentSettings && typeof currentSettings === "object" ? currentSettings : {};
@@ -856,6 +869,7 @@ module.exports = {
   isBirthdayToday,
   isAppointmentReminderKind,
   isCancelledStatus,
+  commitCenterSmsSettings,
   mergeCenterSmsSettings,
   nextBirthdaySendAt,
   normalizePhone,

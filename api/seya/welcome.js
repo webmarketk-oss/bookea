@@ -33,8 +33,11 @@ async function welcomeNewLead(
 
   const latest = await readCenterSeya(supabase, center.id);
   const seya = latest.seya;
-  if (isSeyaWelcomeOff(seya, center?.name)) {
-    return { sent: false, skipped: isSeyaOff(seya, center?.name) ? "disabled" : "auto_off" };
+  if (isSeyaWelcomeOff(seya, center?.name, latest.settings)) {
+    return {
+      sent: false,
+      skipped: isSeyaOff(seya, center?.name, latest.settings) ? "disabled" : "auto_off",
+    };
   }
 
   const conversations = Array.isArray(seya.conversations) ? seya.conversations : [];
@@ -129,7 +132,7 @@ async function sendDueWelcomes(
   }
 
   const latest = preloaded || (await readCenterSeya(supabase, center.id));
-  if (isSeyaWelcomeOff(latest.seya, center?.name)) {
+  if (isSeyaWelcomeOff(latest.seya, center?.name, latest.settings)) {
     return [];
   }
 
@@ -162,7 +165,7 @@ async function sendDueWelcomes(
     }
 
     const again = await readCenterSeya(supabase, center.id);
-    if (isSeyaWelcomeOff(again.seya, center?.name)) {
+    if (isSeyaWelcomeOff(again.seya, center?.name, again.settings)) {
       nextConversations.push(updated);
       continue;
     }

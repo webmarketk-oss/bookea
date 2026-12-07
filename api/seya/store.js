@@ -11,16 +11,20 @@ function isExplicitFalse(value) {
   return value === false || value === "false" || value === 0 || value === "0";
 }
 
-function isSeyaOff(seya, centerName) {
+function isSeyaOff(seya, centerName, settings) {
   if (centerName !== undefined && !String(centerName || "").trim()) {
+    return true;
+  }
+  // Bloqué = plafond 0. Un vieux réglage peut rallumer le flag sans rouvrir Seya.
+  if (conversationLimitFromSettings(settings) === 0) {
     return true;
   }
   return isExplicitFalse(asRecord(seya).whatsappAgentEnabled);
 }
 
-function isSeyaWelcomeOff(seya, centerName) {
+function isSeyaWelcomeOff(seya, centerName, settings) {
   const record = asRecord(seya);
-  if (isSeyaOff(record, centerName)) {
+  if (isSeyaOff(record, centerName, settings)) {
     return true;
   }
   if (missionForcesWelcome(record)) {
@@ -88,10 +92,14 @@ function isNewSeyaConversationBlocked(settings, conversations, existing, centerN
   if (centerName !== undefined && !String(centerName || "").trim()) {
     return true;
   }
+  const limit = conversationLimitFromSettings(settings);
+  // 0 bloque aussi un ancien fil : sinon l’accueil le rallume tout seul.
+  if (limit === 0) {
+    return true;
+  }
   if (existing) {
     return false;
   }
-  const limit = conversationLimitFromSettings(settings);
   if (limit == null) {
     return false;
   }

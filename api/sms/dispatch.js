@@ -1,11 +1,11 @@
 const {
   birthdayYear,
+  commitCenterSmsSettings,
   createServiceClient,
   defaultSender,
   getBirthdayTemplate,
   isBirthdayToday,
   isCancelledStatus,
-  mergeCenterSmsSettings,
   nextBirthdaySendAt,
   normalizePhone,
   parseCenterSmsSettings,
@@ -16,6 +16,7 @@ const {
   storeIncomingSms,
   withConfirmationLink,
 } = require("./brevo");
+const { ensureSeyaQuotaProtection } = require("../seya/protect-quota");
 
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;
@@ -83,6 +84,8 @@ module.exports = async function handler(req, res) {
   if (!isAuthorized(req)) {
     return res.status(401).json({ ok: false, error: "unauthorized" });
   }
+
+  await ensureSeyaQuotaProtection();
 
   try {
     const supabase = createServiceClient();
@@ -412,20 +415,15 @@ module.exports = async function handler(req, res) {
         return Date.now() - new Date(stamp).getTime() < 400 * 24 * 60 * 60 * 1000;
       });
 
-      await supabase
-        .from("centers")
-        .update({
-          settings: mergeCenterSmsSettings(center.settings, {
-            jobs: [...otherJobs, ...keptBirthdayJobs],
-            quota: {
-              remaining: quotaState.remaining,
-              lastGrantMonth: quotaState.lastGrantMonth,
-              monthlyGrant: quotaState.monthlyGrant,
-              usedThisMonth: quotaState.usedThisMonth,
-            },
-          }),
-        })
-        .eq("id", center.id);
+      await commitCenterSmsSettings(supabase, center.id, {
+        jobs: [...otherJobs, ...keptBirthdayJobs],
+        quota: {
+          remaining: quotaState.remaining,
+          lastGrantMonth: quotaState.lastGrantMonth,
+          monthlyGrant: quotaState.monthlyGrant,
+          usedThisMonth: quotaState.usedThisMonth,
+        },
+      });
     }
 
     return res.status(200).json({

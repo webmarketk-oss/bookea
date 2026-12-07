@@ -6,6 +6,7 @@ const {
 const { mergeSeyaConversationLists } = require("./conversation-key");
 const { loadTableConversationRows, readsFromTable } = require("./conversation-source");
 const { keepFilledSeya } = require("./settings-patch");
+const { applySeyaBlockProtection } = require("./protect-quota");
 
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -326,18 +327,16 @@ function withQuota(settings, quota, present) {
  */
 async function keepUnchangedQuota(supabase, id, snapshot, nextSettings) {
   const next = asRecord(nextSettings);
-  if (!quotaUntouched(snapshot, next)) {
-    return next;
-  }
   const latest = await readSettings(supabase, id);
-  if (quotaUntouched(snapshot, latest)) {
-    return next;
-  }
-  return withQuota(
-    next,
-    latest.seyaQuota,
-    Object.prototype.hasOwnProperty.call(latest, "seyaQuota"),
-  );
+  const resolved =
+    quotaUntouched(snapshot, next) && !quotaUntouched(snapshot, latest)
+      ? withQuota(
+          next,
+          latest.seyaQuota,
+          Object.prototype.hasOwnProperty.call(latest, "seyaQuota"),
+        )
+      : next;
+  return applySeyaBlockProtection(latest, resolved);
 }
 
 async function writeSettingsById(supabase, id, nextSettings, snapshot) {

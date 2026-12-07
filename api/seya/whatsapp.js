@@ -48,6 +48,7 @@ const { activeLeadPause, stripBookingPush } = require("./lead-pause");
 const { claimInboundMessage, settleInboundClaim } = require("./inbound-claim");
 const { latestThreadForPhone, withConversationSource } = require("./conversation-source");
 const { staffCanUseCenter } = require("./_staff-auth");
+const { ensureSeyaQuotaProtection } = require("./protect-quota");
 
 const GRAPH_VERSION = "v21.0";
 const inboundLocks = new Map();
@@ -120,6 +121,8 @@ async function handler(req, res) {
     res.setHeader("Allow", "GET, POST, OPTIONS");
     return res.status(405).json({ error: "Method not allowed" });
   }
+
+  await ensureSeyaQuotaProtection();
 
   try {
     const payload = parseBody(req.body);
@@ -794,7 +797,7 @@ async function handleIncoming(
       : [],
     centerName: center.name,
   };
-  if (isSeyaOff(seya, center.name)) {
+  if (isSeyaOff(seya, center.name, center.settings)) {
     // Seya éteinte : pas de réponse automatique, mais le message est gardé pour l'équipe (Seya CRM).
     const recorded = await recordInboundWithoutReply(supabase, center, seya, context, incoming);
     return {

@@ -31,6 +31,7 @@ const {
   parseLaterIso,
 } = require("./conversation");
 const { isSeyaOff, readCenterSeya, writeSeyaConversations } = require("./store");
+const { ensureSeyaQuotaProtection } = require("./protect-quota");
 const { isSameSeyaConversation } = require("./conversation-key");
 const { activeLeadPause, withLeadPause } = require("./lead-pause");
 const { sendCallbackHandoff, teamHandoffRetryDue } = require("./center-notify");
@@ -59,6 +60,8 @@ module.exports = async function handler(req, res) {
   if (!isAuthorized(req)) {
     return res.status(401).json({ error: "unauthorized" });
   }
+
+  await ensureSeyaQuotaProtection();
 
   try {
     const supabase = createServiceClient();
@@ -148,7 +151,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     now,
   );
   const conversations = recovered.conversations;
-  if (!agent.relanceEnabled || isSeyaOff(seya, center?.name)) {
+  if (!agent.relanceEnabled || isSeyaOff(seya, center?.name, latest.settings)) {
     await syncCrmStatusOnly(supabase, center.id, conversations, now, retried.changed || recovered.changed);
     return [];
   }
@@ -207,7 +210,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     }
 
     const current = await readCenterSeya(supabase, center.id);
-    if (isSeyaOff(current.seya, center?.name) || !stillDueForRelance(current.seya, conversation, crmHold)) {
+    if (isSeyaOff(current.seya, center?.name, current.settings) || !stillDueForRelance(current.seya, conversation, crmHold)) {
       nextConversations.push(updated);
       continue;
     }

@@ -8,6 +8,7 @@ const { applySettingsPatch, keepFilledSeya } = require("./settings-patch");
 const { mutateCenterSettings } = require("./settings-write");
 const { staffCanUseCenter } = require("./_staff-auth");
 const { loadSeyaFicheColumns } = require("./fiche-select");
+const { ensureSeyaQuotaProtection } = require("./protect-quota");
 
 const ALLOWED_ORIGINS = new Set([
   "https://www.bookeai.fr",
@@ -189,6 +190,7 @@ async function ensureSchema() {
   }
   try {
     await runSql(ENSURE_SQL);
+    await ensureSeyaQuotaProtection();
     schemaReady = true;
   } catch (error) {
     console.error("[seya/agent-settings] schema", error instanceof Error ? error.message : error);

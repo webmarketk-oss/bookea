@@ -363,6 +363,61 @@ test("plafond Seya : une nouvelle conversation est bloquée", async () => {
   assert.equal(supabase.stored().seya.conversations.length, 2);
 });
 
+test("plafond 0 : un ancien fil ne redémarre pas même si l’agent est encore allumé", async () => {
+  const supabase = mockCenterClient(
+    {
+      whatsappAgentEnabled: true,
+      autoMessageOnNewLead: true,
+      seyaMission: "qualify_callback",
+      conversations: [
+        { leadId: "lead-1", phone: "0612345678", status: "Terminé" },
+      ],
+    },
+    { seyaQuota: { conversationLimit: 0 } },
+  );
+  const result = await welcomeNewLead(
+    supabase,
+    { id: "center-1", name: "AM CLINIC Torcy" },
+    { leadId: "lead-1", phone: "0612345678", firstName: "Léa" },
+  );
+  assert.equal(result.skipped, "disabled");
+  assert.equal(supabase.stored().seya.conversations.length, 1);
+  assert.equal(supabase.stored().seya.conversations[0].status, "Terminé");
+});
+
+test("plafond 0 : un accueil déjà programmé ne part pas", async () => {
+  const { sendDueWelcomes } = require("./welcome");
+  const now = new Date("2026-09-29T08:00:00Z");
+  const supabase = mockCenterClient(
+    {
+      whatsappAgentEnabled: true,
+      autoMessageOnNewLead: true,
+      conversations: [
+        {
+          leadId: "lead-1",
+          phone: "0612345678",
+          status: "À envoyer",
+          welcomeSendAt: now.toISOString(),
+          messages: [{ author: "seya", text: "Bonjour" }],
+        },
+      ],
+    },
+    { seyaQuota: { conversationLimit: 0 } },
+  );
+  let sent = 0;
+  const result = await sendDueWelcomes(
+    supabase,
+    { id: "center-1", name: "AM CLINIC Torcy" },
+    async () => {
+      sent += 1;
+      return { sent: true, via: "text" };
+    },
+    now,
+  );
+  assert.deepEqual(result, []);
+  assert.equal(sent, 0);
+});
+
 test("plafond Seya : un fil existant continue", async () => {
   const supabase = mockCenterClient(
     {
