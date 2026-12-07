@@ -125,6 +125,7 @@ import {
   formatWeekRange,
   hoursForWeek,
   isPractitionerWorkingOnDate,
+  resolvedHoursForDate,
   isWeekPeriod,
   loadTeamPlanning,
   mondayIso,
@@ -169,7 +170,7 @@ import {
   X,
 } from "lucide-react";
 
-const timeOptions = createTimeSlots(7, 19, 15);
+const timeOptions = createTimeSlots(7, 22, 15);
 const VISIBLE_AGENDA_HOURS = 3;
 const SLOT_STEP_MINUTES = 15;
 const VISIBLE_SLOT_COUNT = (VISIBLE_AGENDA_HOURS * 60) / SLOT_STEP_MINUTES;
@@ -384,6 +385,12 @@ export default function AgendaBoard() {
     null,
   );
   const windowScrolledDateRef = useRef("");
+  const hoursRevisionRef = useRef(0);
+  const hoursSavedAtRef = useRef(0);
+  const hoursModalOpenRef = useRef(false);
+  const scrollToStartRef = useRef(false);
+  const [hoursScrollNonce, setHoursScrollNonce] = useState(0);
+  const [hoursError, setHoursError] = useState("");
   const [appointmentForm, setAppointmentForm] = useState(() =>
     applyClientPositionStatus({
       ...emptyAppointment,
@@ -448,6 +455,8 @@ export default function AgendaBoard() {
     }
 
     const epoch = agendaEpochRef.current;
+    const hoursRevision = hoursRevisionRef.current;
+    const hoursFetchStartedAt = Date.now();
     setAgendaError("");
 
     try {
@@ -478,7 +487,12 @@ export default function AgendaBoard() {
       }
       centerIdRef.current = center.centerId;
       setBalanceDueIndex(nextBalanceDueIndex);
-      if (nextHours) {
+      if (
+        nextHours &&
+        hoursRevision === hoursRevisionRef.current &&
+        hoursFetchStartedAt > hoursSavedAtRef.current &&
+        !hoursModalOpenRef.current
+      ) {
         setCenterDayHours(nextHours);
       }
       const teamIsCurrent = !teamLoadedRef.current
@@ -819,7 +833,8 @@ export default function AgendaBoard() {
       return;
     }
 
-    if (windowScrolledDateRef.current === selectedDate) {
+    const forceStart = scrollToStartRef.current;
+    if (!forceStart && windowScrolledDateRef.current === selectedDate) {
       return;
     }
 
@@ -829,8 +844,9 @@ export default function AgendaBoard() {
     }
 
     const now = new Date();
-    const nowMinutes =
-      selectedDate === todayIso()
+    const nowMinutes = forceStart
+      ? timeToMinutes(centerStartTime)
+      : selectedDate === todayIso()
         ? now.getHours() * 60 + now.getMinutes()
         : timeToMinutes(centerStartTime);
     const dayStart = timeToMinutes(centerStartTime);
@@ -868,6 +884,9 @@ export default function AgendaBoard() {
       left: board.scrollLeft,
     });
     windowScrolledDateRef.current = selectedDate;
+    if (forceStart) {
+      scrollToStartRef.current = false;
+    }
   }, [
     activeTab,
     agendaFocus?.appointmentId,
@@ -876,6 +895,7 @@ export default function AgendaBoard() {
     agendaView,
     centerEndTime,
     centerStartTime,
+    hoursScrollNonce,
     isSelectedDayClosed,
     selectedDate,
     slotRowHeightPx,
@@ -1078,6 +1098,32 @@ export default function AgendaBoard() {
         day.weekday === weekday ? { ...day, ...updates } : day
       )
     );
+  }
+
+  async function validateCenterHours() {
+    setHoursError("");
+    const revision = ++hoursRevisionRef.current;
+
+    try {
+      const nextHours = await saveCenterHours(centerDayHours);
+      if (revision !== hoursRevisionRef.current) {
+        return;
+      }
+      hoursSavedAtRef.current = Date.now();
+      setCenterDayHours(nextHours);
+      scrollToStartRef.current = true;
+      windowScrolledDateRef.current = "";
+      setHoursScrollNonce((value) => value + 1);
+      hoursModalOpenRef.current = false;
+      setIsHoursModalOpen(false);
+      setAgendaNotice("Horaires validés");
+    } catch (error) {
+      setHoursError(
+        error instanceof Error
+          ? error.message
+          : "Les horaires n'ont pas été enregistrés.",
+      );
+    }
   }
 
   const appointmentsToConfirm = useMemo(() => {
@@ -2343,7 +2389,11 @@ export default function AgendaBoard() {
             </div>
             <button
               type="button"
-              onClick={() => setIsHoursModalOpen(true)}
+              onClick={() => {
+                hoursModalOpenRef.current = true;
+                setHoursError("");
+                setIsHoursModalOpen(true);
+              }}
               className="inline-flex h-11 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-700 transition hover:bg-blue-50 hover:text-blue-700"
             >
               Modifier les horaires
@@ -2547,7 +2597,15 @@ export default function AgendaBoard() {
               <p className="mr-2 text-xs font-medium text-slate-500">
                 Praticiennes du jour
               </p>
-              {practitionersOfDay.map((practitioner) => (
+              {practitionersOfDay.map((practitioner) => {
+                const schedule = teamSchedules.find(
+                  (item) => item.practitionerId === practitioner.id,
+                );
+                const range = schedule
+                  ? practitionerDayRange(schedule, selectedDate)
+                  : "";
+
+                return (
                 <div
                   key={practitioner.id}
                   className="flex items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-1"
@@ -2559,9 +2617,15 @@ export default function AgendaBoard() {
                     <p className="text-sm font-bold text-slate-900">
                       {practitioner.name}
                     </p>
+                    {range ? (
+                      <p className="text-[11px] font-semibold text-slate-500">
+                        {range}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
-              ))}
+                );
+              })}
               {practitionersOfDay.length === 0 && (
                 <p className="text-sm font-semibold text-slate-400">
                   Aucune praticienne planifiée ce jour.
@@ -2616,6 +2680,12 @@ export default function AgendaBoard() {
         >
           <div className="mx-auto flex h-full w-full min-w-0 max-w-[1800px] flex-col">
           <div className="mb-1 flex shrink-0 flex-wrap items-center gap-2">
+            <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 shadow-sm">
+              {selectedDayHours.label} ·{" "}
+              {isSelectedDayClosed
+                ? "Centre fermé"
+                : `${centerStartTime} – ${centerEndTime}`}
+            </p>
             <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
               <button
                 type="button"
@@ -2901,7 +2971,10 @@ export default function AgendaBoard() {
               </div>
               <button
                 type="button"
-                onClick={() => setIsHoursModalOpen(false)}
+                onClick={() => {
+                  hoursModalOpenRef.current = false;
+                  setIsHoursModalOpen(false);
+                }}
                 className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-500 transition hover:bg-slate-50"
                 aria-label="Fermer"
               >
@@ -2982,14 +3055,16 @@ export default function AgendaBoard() {
               ))}
             </div>
 
-            <div className="mt-5 flex justify-end">
+            <div className="mt-5 flex items-center justify-end gap-3">
+              {hoursError ? (
+                <p className="mr-auto text-sm font-semibold text-red-600">
+                  {hoursError}
+                </p>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
-                  void saveCenterHours(centerDayHours)
-                    .then((nextHours) => setCenterDayHours(nextHours))
-                    .catch(() => null)
-                    .finally(() => setIsHoursModalOpen(false));
+                  void validateCenterHours();
                 }}
                 className="rounded-2xl bg-slate-950 px-5 py-3 font-semibold text-white"
               >
@@ -4043,7 +4118,7 @@ function TeamPlanning({
   ) => void;
   onValidateHours: () => void;
 }) {
-  const teamTimeOptions = timeOptions.filter((hour) => hour !== "19:00");
+  const teamTimeOptions = timeOptions.slice(0, -1);
   const defaultWeekStart = mondayIso(selectedDate);
 
   return (
@@ -5132,6 +5207,14 @@ function getWeekdayFromIso(date: string) {
   const [year, month, day] = date.split("-").map(Number);
 
   return new Date(year, month - 1, day).getDay();
+}
+
+function practitionerDayRange(schedule: TeamSchedule, date: string) {
+  const hours = dayHoursForWeekHours(
+    resolvedHoursForDate(schedule, date),
+    getWeekdayFromIso(date),
+  );
+  return `${hours.startTime} – ${hours.endTime}`;
 }
 
 function isCenterDayClosed(centerDayHours: CenterDayHours[], date: string) {

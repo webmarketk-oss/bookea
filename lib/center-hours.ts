@@ -134,6 +134,34 @@ export async function loadCenterHours() {
   return readCenterHoursFromSettings(data?.settings);
 }
 
+const rememberedAgendaHours = new Map<string, CenterDayHours[]>();
+
+export function rememberAgendaHours(centerId: string, hours: CenterDayHours[]) {
+  if (!centerId) {
+    return;
+  }
+  rememberedAgendaHours.set(centerId, normalizeCenterDayHours(hours));
+}
+
+export function settingsWithRememberedHours(
+  centerId: string,
+  settings: Record<string, unknown>,
+) {
+  const hours = rememberedAgendaHours.get(centerId);
+  if (!hours) {
+    return settings;
+  }
+
+  const agenda = asRecord(settings.agenda);
+  return {
+    ...settings,
+    agenda: {
+      ...agenda,
+      hours,
+    },
+  };
+}
+
 export async function saveCenterHours(hours: CenterDayHours[]) {
   const context = await getActiveCenterContext();
   const nextHours = normalizeCenterDayHours(hours);
@@ -150,7 +178,7 @@ export async function saveCenterHours(hours: CenterDayHours[]) {
 
   const currentSettings = asRecord(data?.settings);
   const currentAgenda = asRecord(currentSettings.agenda);
-  const { error: updateError } = await supabase
+  const { data: updated, error: updateError } = await supabase
     .from("centers")
     .update({
       settings: {
@@ -161,11 +189,18 @@ export async function saveCenterHours(hours: CenterDayHours[]) {
         },
       },
     })
-    .eq("id", context.centerId);
+    .eq("id", context.centerId)
+    .select("id")
+    .maybeSingle();
 
   if (updateError) {
     throw new Error(updateError.message);
   }
 
+  if (!updated) {
+    throw new Error("Les horaires n'ont pas été enregistrés.");
+  }
+
+  rememberAgendaHours(context.centerId, nextHours);
   return nextHours;
 }

@@ -11,6 +11,7 @@ import {
 } from "@/lib/appointment-position-status";
 import { markPastAppointmentsPresent } from "@/lib/appointment-presence";
 import { getActiveCenterContext } from "@/lib/center-access";
+import { settingsWithRememberedHours } from "@/lib/center-hours";
 import { leadStatusAfterAgendaBooking } from "@/lib/appointment-lead-status";
 import { normalizeLeadStatus } from "@/lib/lead-statuses";
 import { closeSeyaThreadsForBookedLead } from "@/lib/seya-close-booking";
@@ -1237,7 +1238,7 @@ async function patchRoomEquipment(
   const { error: updateError } = await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: settingsWithRememberedHours(centerId, {
         ...currentSettings,
         agenda: {
           ...currentAgenda,
@@ -1246,7 +1247,7 @@ async function patchRoomEquipment(
             ...patch,
           },
         },
-      },
+      }),
     })
     .eq("id", centerId);
 

@@ -1,4 +1,5 @@
 import { getActiveCenterContext } from "@/lib/center-access";
+import { settingsWithRememberedHours } from "@/lib/center-hours";
 import { practitioners as defaultPractitioners } from "@/lib/agenda-data";
 import {
   isPlaceholderTeam,
@@ -618,7 +619,7 @@ async function flushRemoteTeamSave() {
   const { error } = await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: settingsWithRememberedHours(job.centerId, {
         ...currentSettings,
         agenda: {
           ...currentAgenda,
@@ -628,7 +629,7 @@ async function flushRemoteTeamSave() {
             updatedAt: job.snapshot.updatedAt,
           },
         },
-      },
+      }),
     })
     .eq("id", job.centerId);
 
