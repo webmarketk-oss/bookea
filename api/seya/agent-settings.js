@@ -8,7 +8,7 @@ const { applySettingsPatch, keepFilledSeya } = require("./settings-patch");
 const { mutateCenterSettings } = require("./settings-write");
 const { staffCanUseCenter } = require("./_staff-auth");
 const { loadSeyaFicheColumns } = require("./fiche-select");
-const { ensureSeyaQuotaProtection } = require("./protect-quota");
+const { ensureSeyaQuotaProtection } = require("./protect-quota-install");
 
 const ALLOWED_ORIGINS = new Set([
   "https://www.bookeai.fr",

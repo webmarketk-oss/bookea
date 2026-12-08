@@ -49,7 +49,7 @@ const { activeLeadPause, stripBookingPush } = require("./lead-pause");
 const { claimInboundMessage, settleInboundClaim } = require("./inbound-claim");
 const { latestThreadForPhone, withConversationSource } = require("./conversation-source");
 const { staffCanUseCenter } = require("./_staff-auth");
-const { ensureSeyaQuotaProtection } = require("./protect-quota");
+const { ensureSeyaQuotaProtection } = require("./protect-quota-install");
 
 const GRAPH_VERSION = "v21.0";
 const inboundLocks = new Map();

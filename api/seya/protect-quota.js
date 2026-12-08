@@ -1,99 +1,8 @@
 /**
- * Un centre Bloqué a conversationLimit 0.
- * Illimité, c’est l’absence de plafond (null).
- *
- * Deux écritures faisaient repartir Seya toute seule :
- * - une fiche ou un vieux réglage remet whatsappAgentEnabled à true
- *   sans toucher au plafond, et l’accueil / la relance ne regardaient que ce flag ;
- * - un enregistrement plus ancien (SMS, agenda, fiche) réécrit tout settings
- *   et efface le 0, ce qui réaffiche Illimité.
- *
- * Le trigger empêche ces deux retours. Le JS applique la même règle
- * aux écritures Seya qui relisent le plafond au moment d’écrire.
+ * Règle JS appliquée aux écritures Seya : un centre Bloqué
+ * (conversationLimit 0) ne redevient pas Illimité, et Seya reste coupée.
+ * Pas de client Postgres ici : ce fichier est aussi importé par le tableau de bord.
  */
-
-const PROTECT_SQL = `
-create or replace function public.protect_seya_block()
-returns trigger
-language plpgsql
-set search_path = public
-as $protect$
-declare
-  old_limit text;
-  new_limit text;
-  old_updated text;
-  new_updated text;
-begin
-  if tg_op <> 'UPDATE'
-     or new.settings is null
-     or jsonb_typeof(new.settings) <> 'object' then
-    return new;
-  end if;
-
-  if old.settings is not null and jsonb_typeof(old.settings) = 'object' then
-    old_limit := old.settings #>> '{seyaQuota,conversationLimit}';
-    old_updated := coalesce(old.settings #>> '{seyaQuota,updatedAt}', '');
-  end if;
-  new_limit := new.settings #>> '{seyaQuota,conversationLimit}';
-  new_updated := coalesce(new.settings #>> '{seyaQuota,updatedAt}', '');
-
-  if old_limit is not null
-     and old_limit <> ''
-     and (new_limit is null or new_limit = '')
-     and new_updated <= old_updated
-     and old.settings ? 'seyaQuota' then
-    new.settings := jsonb_set(
-      new.settings,
-      '{seyaQuota}',
-      old.settings->'seyaQuota',
-      true
-    );
-  end if;
-
-  if coalesce(new.settings #>> '{seyaQuota,conversationLimit}', '') = '0'
-     and coalesce(new.settings #>> '{seya,whatsappAgentEnabled}', '')
-         is distinct from 'false' then
-    new.settings := jsonb_set(
-      new.settings,
-      '{seya,whatsappAgentEnabled}',
-      'false'::jsonb,
-      true
-    );
-  end if;
-
-  return new;
-end;
-$protect$;
-
-drop trigger if exists protect_seya_block on public.centers;
-create trigger protect_seya_block
-before update of settings on public.centers
-for each row
-execute function public.protect_seya_block();
-`;
-
-let pending = null;
-let installed = false;
-
-function isTestProcess() {
-  return Boolean(
-    process.env.NODE_TEST_CONTEXT ||
-      process.execArgv.includes("--test"),
-  );
-}
-
-function postgresUrl() {
-  if (isTestProcess()) {
-    return "";
-  }
-  return (
-    process.env.POSTGRES_URL_NON_POOLING ||
-    process.env.SUPABASE_DB_URL ||
-    process.env.DATABASE_URL ||
-    process.env.POSTGRES_URL ||
-    ""
-  );
-}
 
 function quotaRecord(settings) {
   const quota = settings && typeof settings === "object" ? settings.seyaQuota : null;
@@ -150,55 +59,6 @@ function applySeyaBlockProtection(stored, next) {
   return draft;
 }
 
-async function installProtection(connectionString) {
-  let Client;
-  try {
-    ({ Client } = require("pg"));
-  } catch {
-    return false;
-  }
-  const client = new Client({
-    connectionString,
-    ssl: { rejectUnauthorized: false },
-    connectionTimeoutMillis: 4000,
-  });
-  await client.connect();
-  try {
-    await client.query(PROTECT_SQL);
-    return true;
-  } finally {
-    await client.end().catch(() => null);
-  }
-}
-
-function ensureSeyaQuotaProtection() {
-  if (installed || isTestProcess()) {
-    return Promise.resolve(installed);
-  }
-  const connectionString = postgresUrl();
-  if (!connectionString) {
-    return Promise.resolve(false);
-  }
-  if (!pending) {
-    pending = installProtection(connectionString)
-      .then((ok) => {
-        installed = Boolean(ok);
-        pending = null;
-        return installed;
-      })
-      .catch((error) => {
-        pending = null;
-        console.error(
-          "[seya/protect-quota]",
-          error instanceof Error ? error.message : error,
-        );
-        return false;
-      });
-  }
-  return pending;
-}
-
 module.exports = {
   applySeyaBlockProtection,
-  ensureSeyaQuotaProtection,
 };

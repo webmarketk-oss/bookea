@@ -16,7 +16,7 @@ const {
   storeIncomingSms,
   withConfirmationLink,
 } = require("./brevo");
-const { ensureSeyaQuotaProtection } = require("../seya/protect-quota");
+const { ensureSeyaQuotaProtection } = require("../seya/protect-quota-install");
 
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;

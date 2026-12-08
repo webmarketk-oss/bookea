@@ -31,7 +31,7 @@ const {
   parseLaterIso,
 } = require("./conversation");
 const { isSeyaOff, readCenterSeya, writeSeyaConversations } = require("./store");
-const { ensureSeyaQuotaProtection } = require("./protect-quota");
+const { ensureSeyaQuotaProtection } = require("./protect-quota-install");
 const { isSameSeyaConversation } = require("./conversation-key");
 const { activeLeadPause, withLeadPause } = require("./lead-pause");
 const { sendCallbackHandoff, teamHandoffRetryDue } = require("./center-notify");
