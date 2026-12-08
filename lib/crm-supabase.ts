@@ -10,6 +10,10 @@ import {
 } from "@/lib/crm-stats";
 import { belongsOnClientFiche, isHiddenAgendaBlockClient } from "@/lib/appointment-position-status";
 import { sanitizePersonName } from "@/lib/seya-person-name";
+import {
+  formatCenterLeadDateTime,
+  timezoneForCenter,
+} from "@/lib/center-timezone";
 import { callConsentByLead, callConsentFromNotes } from "@/lib/call-consent";
 import {
   joinOfferLabels,
@@ -80,6 +84,7 @@ type SupabaseClient = ReturnType<typeof createClient>;
 type CrmCenterContext = {
   centerId: string;
   centerName: string;
+  centerSlug: string;
 };
 
 type LeadSource = Lead["source"];
@@ -425,7 +430,7 @@ async function readCrmLeads(): Promise<CrmLeadsResult> {
   return {
     center: context,
     leads: rows.map((row): Lead => {
-      const lead = toLead(row);
+      const lead = toLead(row, { name: context.centerName, slug: context.centerSlug });
       const callConsent = lead.callConsent || consentByLead.get(row.id);
       return {
         ...lead,
@@ -489,7 +494,11 @@ export async function loadCrmLeadHistory(leadId: string): Promise<LeadActivity[]
   if (!data) {
     return [];
   }
-  return toLead(data as unknown as LeadRow).activityLog;
+  const context = await getCrmCenterContext(supabase);
+  return toLead(data as unknown as LeadRow, {
+    name: context.centerName,
+    slug: context.centerSlug,
+  }).activityLog;
 }
 
 /**
@@ -2290,6 +2299,7 @@ async function getCrmCenterContext(supabase: SupabaseClient): Promise<CrmCenterC
   return {
     centerId: context.centerId,
     centerName: context.centerName,
+    centerSlug: context.centerSlug,
   };
 }
 
@@ -2718,7 +2728,10 @@ async function ensureService(
   throw new Error(message);
 }
 
-function toLead(row: LeadRow): Lead {
+function toLead(
+  row: LeadRow,
+  center?: { name?: string | null; slug?: string | null },
+): Lead {
   const client = relationObject(row.clients);
   const leadSource = relationObject(row.lead_sources);
   const campaign = relationObject(row.campaigns);
@@ -2726,6 +2739,10 @@ function toLead(row: LeadRow): Lead {
   const assignee = relationObject(row.profiles);
   const source = readLeadSource(leadSource?.name);
   const events = row.lead_events ?? [];
+  const timeZone = timezoneForCenter({
+    name: center?.name || relationObject(row.centers)?.name,
+    slug: center?.slug,
+  });
   const importTool = leadImportToolFromEvents(
     leadSource?.name,
     events.filter((event) => event.event_type === "system").map((event) => event.note),
@@ -2771,7 +2788,7 @@ function toLead(row: LeadRow): Lead {
         author: isCommercial
           ? commercialName
           : statusAuthor || authorFromEvent(event.event_type),
-        date: formatLeadDateTime(event.created_at),
+        date: formatLeadDateTime(event.created_at, timeZone),
         text: type === "status" ? visibleStatusChangeText(rawText) : visibleReceptionNote(rawText),
         type: isComment ? ("comment" as const) : type,
         occurredAt: event.created_at,
@@ -2790,7 +2807,7 @@ function toLead(row: LeadRow): Lead {
     activityLog.unshift({
       id: `${row.id}-latest-comment`,
       author: "Équipe",
-      date: formatLeadDateTime(row.updated_at || row.created_at),
+      date: formatLeadDateTime(row.updated_at || row.created_at, timeZone),
       text: latestComment,
       type: "comment",
     });
@@ -2800,7 +2817,7 @@ function toLead(row: LeadRow): Lead {
     activityLog.push({
       id: `${row.id}-created`,
       author: "Système",
-      date: formatLeadDateTime(row.created_at),
+      date: formatLeadDateTime(row.created_at, timeZone),
       text: `Lead reçu via ${source}.`,
       type: "system",
     });
@@ -2835,7 +2852,7 @@ function toLead(row: LeadRow): Lead {
     status: normalizeLeadStatus(row.status),
     dealAmount: Number(row.amount_cure_ttc ?? 0),
     commercial: assignedName || assignee?.full_name || "Équipe",
-    createdAt: formatLeadDateTime(row.created_at),
+    createdAt: formatLeadDateTime(row.created_at, timeZone),
     createdDate: toLocalIsoDate(row.created_at),
     lastActivityAt: row.last_activity_at,
     updatedDate: row.updated_at?.slice(0, 10),
@@ -3259,19 +3276,8 @@ function authorFromEvent(value: string) {
   return "Système";
 }
 
-function formatLeadDateTime(value: string) {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat("fr-FR", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+function formatLeadDateTime(value: string, timeZone = "") {
+  return formatCenterLeadDateTime(value, timeZone);
 }
 
 function slugify(value: string) {

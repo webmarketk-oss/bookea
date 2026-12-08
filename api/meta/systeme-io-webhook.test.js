@@ -51,6 +51,20 @@ test("Systeme.io officiel : chaque contact garde son propre téléphone, prénom
   assert.notEqual(sylvie.mapped.firstName, "minceur");
 });
 
+test("Systeme.io : l'heure du formulaire reste distincte de l'heure de réception", () => {
+  const query = { center: "clinifit", source: "systeme.io" };
+  const zoned = read(
+    systemeIoOptIn("Sylvie", "Vellard", "sylvievellard@sfr.fr", "0612345678"),
+    query,
+  );
+  assert.equal(zoned.mapped.submittedAt, "2026-10-13T10:00:00.000Z");
+
+  const body = systemeIoOptIn("Sylvie", "Vellard", "sylvievellard@sfr.fr", "0612345678");
+  body.contact.registeredAt = "2026-10-13T10:00:00";
+  const naive = read(body, query);
+  assert.equal(naive.mapped.submittedAt, undefined);
+});
+
 test("Systeme.io sans source dans l’URL : provenance Systeme.io, pas Facebook", () => {
   const body = systemeIoOptIn("Sylvie", "Vellard", "sylvievellard@sfr.fr", "0612345678");
   const { payload, fields } = read(body, { center: "jfg-clinic-clermont" });

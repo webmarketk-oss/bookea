@@ -212,6 +212,50 @@ test("pas de relance entre 20 h et 7 h, même si elle est due", () => {
   assert.equal(pickRelanceRound(due, daytime), 1);
 });
 
+test("Clinifit : 15h part à 15h à La Réunion, un délai de 24 h reste un délai", () => {
+  const at15 = new Date("2026-12-06T11:00:00.000Z");
+  assert.equal(isRelanceQuietHours(at15, "Indian/Reunion"), false);
+  const due = conversation({
+    messages: [
+      {
+        id: "m1",
+        author: "seya",
+        text: "Bonjour Léa",
+        at: new Date(at15.getTime() - 24 * 3600000).toISOString(),
+      },
+    ],
+  });
+  assert.equal(pickRelanceRound(due, at15, { timeZone: "Indian/Reunion" }), 1);
+
+  const tooSoon = conversation({
+    messages: [
+      {
+        id: "m1",
+        author: "seya",
+        text: "Bonjour Léa",
+        at: new Date(at15.getTime() - 23 * 3600000).toISOString(),
+      },
+    ],
+  });
+  assert.equal(pickRelanceRound(tooSoon, at15, { timeZone: "Indian/Reunion" }), 0);
+
+  const reunionEvening = new Date("2026-12-06T16:00:00.000Z");
+  const ready = conversation({
+    messages: [
+      {
+        id: "m1",
+        author: "seya",
+        text: "Bonjour Léa",
+        at: new Date(reunionEvening.getTime() - 24 * 3600000).toISOString(),
+      },
+    ],
+  });
+  assert.equal(isRelanceQuietHours(reunionEvening, "Indian/Reunion"), true);
+  assert.equal(isRelanceQuietHours(reunionEvening), false);
+  assert.equal(pickRelanceRound(ready, reunionEvening, { timeZone: "Indian/Reunion" }), 0);
+  assert.equal(pickRelanceRound(ready, reunionEvening), 1);
+});
+
 test("une réponse du lead remet le compteur à zéro", () => {
   const item = conversation({
     relanceCount: 1,

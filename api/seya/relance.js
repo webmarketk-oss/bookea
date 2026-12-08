@@ -32,6 +32,7 @@ const {
 } = require("./conversation");
 const { isSeyaOff, readCenterSeya, writeSeyaConversations } = require("./store");
 const { ensureSeyaQuotaProtection } = require("./protect-quota-install");
+const { clockHour, timezoneForCenter } = require("../../lib/center-timezone");
 const { isSameSeyaConversation } = require("./conversation-key");
 const { activeLeadPause, withLeadPause } = require("./lead-pause");
 const { sendCallbackHandoff, teamHandoffRetryDue } = require("./center-notify");
@@ -67,7 +68,7 @@ module.exports = async function handler(req, res) {
     const supabase = createServiceClient();
     const { data: centers, error } = await supabase
       .from("centers")
-      .select("id,name,email");
+      .select("id,name,slug,email");
     if (error) {
       throw new Error(error.message);
     }
@@ -203,6 +204,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     const round = pickRelanceRound(conversation, now, {
       crmHold,
       relances: agent.relances,
+      timeZone: timezoneForCenter(center),
     });
     if (!round) {
       nextConversations.push(updated);
@@ -540,16 +542,11 @@ function relanceAfterDays(extras = {}) {
 }
 
 function parisHour(now = new Date()) {
-  const parts = new Intl.DateTimeFormat("fr-FR", {
-    timeZone: "Europe/Paris",
-    hour: "numeric",
-    hourCycle: "h23",
-  }).formatToParts(now);
-  return Number(parts.find((item) => item.type === "hour")?.value || 0);
+  return clockHour(now, "Europe/Paris");
 }
 
-function isRelanceQuietHours(now = new Date()) {
-  const hour = parisHour(now);
+function isRelanceQuietHours(now = new Date(), timeZone = "") {
+  const hour = clockHour(now, timeZone || "Europe/Paris");
   return hour >= RELANCE_QUIET_START_HOUR || hour < RELANCE_QUIET_END_HOUR;
 }
 
@@ -578,7 +575,7 @@ function laterHoldStart(conversation) {
 }
 
 function pickRelanceRound(conversation, now = new Date(), extras = {}) {
-  if (isRelanceQuietHours(now) || shouldSkipRelance(conversation, extras)) {
+  if (isRelanceQuietHours(now, extras.timeZone) || shouldSkipRelance(conversation, extras)) {
     return 0;
   }
 

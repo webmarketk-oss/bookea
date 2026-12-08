@@ -3,6 +3,7 @@ const { createClient } = require("@supabase/supabase-js");
 const { careLabelForFamily, inferCareFamily } = require("../seya/care-family");
 const { welcomeNewLead } = require("../seya/welcome");
 const { resolvePersonName } = require("../../lib/seya-person-name");
+const { explicitZonedInstant, leadWriteTimes } = require("../../lib/center-timezone");
 const { findCenterBySlug } = require("./center-slug");
 const { notifyNewLead } = require("../center/_lead-notify");
 
@@ -658,7 +659,19 @@ function mapIncomingLead(payload, query) {
     pageName,
     offer,
   };
-  return recoverIncomingLead(mapped, fields);
+  const submittedAt = explicitZonedInstant(
+    pickUseful(fields, [
+      "registeredat",
+      "registered_at",
+      "submitted_at",
+      "submittedat",
+      "date_inscription",
+    ]),
+  );
+  return recoverIncomingLead(
+    submittedAt ? { ...mapped, submittedAt } : mapped,
+    fields,
+  );
 }
 
 function isPlaceholderValue(value) {
@@ -901,7 +914,11 @@ async function importPostedLead(supabase, centerId, mapped, options = {}) {
     sourceId,
     campaignId,
   );
-  const now = new Date().toISOString();
+  const times = leadWriteTimes({
+    now: new Date().toISOString(),
+    submittedAt: mapped.submittedAt,
+  });
+  const now = times.receivedAt;
   const importComment = mapped.pageName
     ? `Lead importé depuis ${mapped.pageName}.`
     : `Lead importé depuis ${mapped.formName || sourceName}${importTool ? ` via ${importTool}` : ""}.`;
