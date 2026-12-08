@@ -25,6 +25,7 @@ const {
 const { dbStatusWhenSlotPositioned } = require("./booking-state");
 const { isSameSeyaConversation } = require("./conversation-key");
 const {
+  loadPhoneHomes,
   resolveCenterFromPhone,
   rehomePhoneThread,
 } = require("./center-route");
@@ -644,17 +645,36 @@ function threadContext(best, phone) {
 }
 
 async function resolveInboundContext(supabase, phone) {
+  let homes = [];
   try {
-    const context = await resolveCenterFromPhone(supabase, phone);
-    if (context) {
-      return { context, route: "crm" };
-    }
+    homes = await loadPhoneHomes(supabase, phone);
   } catch (error) {
     console.error("[seya/inbound] crm route failed", error);
   }
-  const fromThread = await contextFromSeyaThread(supabase, phone);
-  return fromThread
-    ? { context: fromThread, route: "thread" }
+  let thread = null;
+  try {
+    thread = await contextFromSeyaThread(supabase, phone);
+  } catch (error) {
+    console.error("[seya/inbound] thread route failed", error);
+  }
+  const threadCenter = thread?.centerId || "";
+  const threadOwned = Boolean(
+    threadCenter && homes.some((home) => home.centerId === threadCenter),
+  );
+  if (homes.length || threadOwned) {
+    try {
+      const context = await resolveCenterFromPhone(supabase, phone, {
+        preferCenterId: threadOwned ? threadCenter : undefined,
+      });
+      if (context) {
+        return { context, route: "crm" };
+      }
+    } catch (error) {
+      console.error("[seya/inbound] crm route failed", error);
+    }
+  }
+  return thread
+    ? { context: thread, route: "thread" }
     : { context: null, route: "none" };
 }
 

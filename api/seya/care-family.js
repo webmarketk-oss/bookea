@@ -109,6 +109,67 @@ function requestedCareFamily(text) {
   return kept.length ? kept[kept.length - 1] : "";
 }
 
+function axisFamilyFromPill(value) {
+  const needle = normalizeCare(value).replace(/\s+/g, " ").trim();
+  if (!needle || /a preciser|non precise|inconnu/.test(needle)) {
+    return "";
+  }
+  if (/^(epilation definitive|epilation laser)$/.test(needle)) {
+    return "epilation";
+  }
+  if (/^(soin visage|hydrafacial)$/.test(needle)) {
+    return "visage";
+  }
+  if (/^(soin minceur|cryolipolyse)$/.test(needle)) {
+    return "minceur";
+  }
+  if (/^(laser|epilation|laser definitif)$/.test(needle)) {
+    return "epilation";
+  }
+  if (needle === "visage") {
+    return "visage";
+  }
+  if (/^(minceur|cryo)$/.test(needle)) {
+    return "minceur";
+  }
+  return "";
+}
+
+function dominantAxisFamily(...parts) {
+  const values = parts.map((part) => String(part || "").trim()).filter(Boolean);
+  for (const value of values) {
+    const needle = normalizeCare(value);
+    if (
+      /^(epilation definitive|epilation laser|soin visage|soin minceur|hydrafacial|cryolipolyse)$/.test(
+        needle,
+      )
+    ) {
+      return axisFamilyFromPill(value);
+    }
+  }
+  for (const value of values) {
+    const family = axisFamilyFromPill(value);
+    if (family) {
+      return family;
+    }
+  }
+  return "";
+}
+
+// La pastille du lead (Épilation définitive, Soin visage, Soin minceur) fixe l'axe.
+// Le libellé d'offre, même collé ou vide, ne le remplace pas.
+function storedAxisFamily(conversation) {
+  const pill =
+    axisFamilyFromPill(conversation?.treatment) ||
+    axisFamilyFromPill(conversation?.qualification?.need);
+  if (pill) {
+    return pill;
+  }
+  return inferCareFamily(
+    `${conversation?.qualification?.need || ""} ${conversation?.treatment || ""} ${conversation?.campaign || ""} ${conversation?.offerLabel || ""}`,
+  );
+}
+
 function understandThread(conversation, extraText) {
   const lines = (Array.isArray(conversation?.messages) ? conversation.messages : [])
     .map((item) => ({
@@ -137,9 +198,7 @@ function understandThread(conversation, extraText) {
     newestFirst.map((text, index) => (sideQuestion(text, index) ? "" : inferCareFamily(text))).find(Boolean) ||
     newestFirst.map((text) => inferCareFamily(text)).find(Boolean) ||
     "";
-  const storedFamily = inferCareFamily(
-    `${conversation?.qualification?.need || ""} ${conversation?.treatment || ""} ${conversation?.campaign || ""} ${conversation?.offerLabel || ""}`,
-  );
+  const storedFamily = storedAxisFamily(conversation);
   // Le soin vient des réglages du lead. Une zone ne le remplace pas.
   const requestedFamily = newestFirst
     .map((text, index) => (sideQuestion(text, index) ? "" : requestedCareFamily(text)))
@@ -216,9 +275,8 @@ function resolveActiveFamily(seya, conversation, extraText) {
   }
   return (
     lockedCenterFamily(seya, conversation) ||
-    inferCareFamily(
-      `${conversation?.qualification?.need || ""} ${conversation?.treatment || ""} ${conversation?.campaign || ""} ${conversation?.offerLabel || ""} ${extraText || ""}`,
-    )
+    storedAxisFamily(conversation) ||
+    inferCareFamily(extraText || "")
   );
 }
 
@@ -463,7 +521,10 @@ function findOfferMap(seya, ...parts) {
   const campaignNeedle = normalizeCare(campaign);
   const compactCampaign = compactOfferKey(campaign);
   const family =
-    inferCareFamily(campaign) || inferCareFamily(treatment) || inferCareFamily(hay);
+    dominantAxisFamily(...parts) ||
+    inferCareFamily(campaign) ||
+    inferCareFamily(treatment) ||
+    inferCareFamily(hay);
   if (!needle) {
     return null;
   }
@@ -793,6 +854,8 @@ module.exports = {
   careLabelForFamily,
   findOfferMap,
   humanizeOfferTitle,
+  axisFamilyFromPill,
+  dominantAxisFamily,
   inferCareFamily,
   isGenericWelcomeTemplate,
   naturalOfferPhrase,

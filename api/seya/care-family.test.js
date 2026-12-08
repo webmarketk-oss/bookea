@@ -289,3 +289,60 @@ test("un titre de soin se dit naturellement, sans copier l’enseigne", () => {
   );
   assert.equal(phraseFromCareTitle(""), "");
 });
+
+test("la pastille du lead prime sur le libellé d’offre, même collé ou d’un autre axe", () => {
+  const { findOfferMap } = require("./care-family");
+  const laser = understandThread({
+    treatment: "Épilation définitive",
+    campaign: "LaserAofferte",
+    offerLabel: "bilan visage + ventre offert",
+    qualification: { need: "Épilation définitive" },
+    messages: [{ author: "lead", text: "Bonjour" }],
+  });
+  assert.equal(laser.family, "epilation");
+  assert.match(laser.need, /épilation/i);
+
+  assert.equal(
+    understandThread({
+      treatment: "Soin visage",
+      campaign: "LaserAofferte",
+      offerLabel: "bilan minceur",
+      qualification: { need: "Soin visage" },
+    }).family,
+    "visage",
+  );
+  assert.equal(
+    understandThread({
+      treatment: "Soin minceur",
+      campaign: "LaserAofferte",
+      offerLabel: "bilan laser offert",
+      qualification: { need: "Soin minceur" },
+    }).family,
+    "minceur",
+  );
+  assert.equal(
+    activeCareFamily({
+      treatment: "Épilation définitive",
+      campaign: "",
+      offerLabel: "bilan",
+      qualification: { need: "Épilation définitive" },
+    }),
+    "epilation",
+  );
+
+  const mapped = findOfferMap(
+    {
+      offerMaps: [
+        { match: "Laser", label: "bilan laser + test offerts", template: "seya_laser_jerome" },
+        { match: "Soin minceur", label: "bilan minceur complet" },
+        { match: "Visage", label: "bilan visage offert" },
+      ],
+    },
+    "LaserAofferte",
+    "Épilation définitive",
+    "bilan visage + ventre offert",
+  );
+  assert.equal(mapped.match, "Laser");
+  assert.equal(mapped.template, "seya_laser_jerome");
+  assert.match(mapped.label, /bilan laser/i);
+});

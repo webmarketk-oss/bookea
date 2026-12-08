@@ -34,11 +34,14 @@ function addHome(index, last9, home) {
       existing.at = home.at;
     }
     existing.clientId = existing.clientId || home.clientId;
-    existing.leadId = existing.leadId || home.leadId;
+    if (!existing.leadId && home.leadId) {
+      existing.leadId = home.leadId;
+      existing.arrivalRow = home.row || existing.arrivalRow;
+    }
     existing.row = home.row || existing.row;
     return;
   }
-  list.push(home);
+  list.push(home.leadId ? { ...home, arrivalRow: home.row } : home);
   index.set(key, list);
 }
 
@@ -279,13 +282,30 @@ function withClientPhone(leads, clients) {
   }));
 }
 
-async function resolveCenterFromPhone(supabase, phone) {
+function pickArrivalHome(homes) {
+  const list = (homes || []).filter((item) => item?.centerId);
+  if (!list.length) {
+    return null;
+  }
+  return [...list].sort((a, b) =>
+    currentLeadFirst(a.arrivalRow || a.row, b.arrivalRow || b.row),
+  )[0];
+}
+
+async function resolveCenterFromPhone(supabase, phone, { preferCenterId } = {}) {
   const last9 = last9Phone(phone);
   if (last9.length < 9) {
     return null;
   }
   const homes = await loadPhoneHomes(supabase, phone);
-  const home = pickPhoneHome(homes);
+  const preferred =
+    preferCenterId && homes.some((item) => item.centerId === preferCenterId)
+      ? pickPhoneHome(homes, { preferCenterId })
+      : null;
+  // Sans fil déjà en cours dans un centre qui possède le numéro, l'arrivée
+  // suit le lead de CE centre (Doublon déjà écarté), pas la fiche jumelle
+  // mise à jour le plus récemment.
+  const home = preferred || pickArrivalHome(homes);
   if (!home) {
     return null;
   }
@@ -470,11 +490,15 @@ async function rehomePhoneThread(supabase, phone, targetCenterId) {
     last9,
     targetCenterId,
   });
+  // Propriété réelle (client ou lead). Un fil qui vit dans un centre qui possède
+  // le numéro n'est jamais déplacé vers l'autre, même si la cible est forcée.
+  // Un fil orphelin (le centre où il est assis ne possède pas le numéro) peut
+  // encore rejoindre le centre qui, lui, possède le numéro.
+  const homes = await loadPhoneHomes(supabase, phone);
   const ownership = new Map();
-  addHome(ownership, last9, {
-    centerId: targetCenterId,
-    at: new Date().toISOString(),
-  });
+  for (const home of homes) {
+    addHome(ownership, last9, home);
+  }
   const planned = planRehome(lists, ownership);
   if (!planned.moved.length && !planned.updates.length) {
     return planned;
@@ -490,6 +514,7 @@ module.exports = {
   loadPhoneHomes,
   ownershipFromRows,
   phoneThreadFilter,
+  pickArrivalHome,
   pickPhoneHome,
   planRehome,
   rehomeMisplacedConversations,

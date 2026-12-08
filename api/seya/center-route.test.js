@@ -6,13 +6,16 @@ const {
   loadOwnedPhones,
   ownershipFromRows,
   phoneThreadFilter,
+  pickArrivalHome,
   pickPhoneHome,
   planRehome,
   rehomePhoneThread,
 } = require("./center-route");
+const { isSameSeyaConversation, mergeSeyaConversationLists } = require("./conversation-key");
 
 const clermont = "center-clermont";
 const gaillard = "center-gaillard";
+const ilot = "center-ilot";
 
 test("un numéro approchant ne sert pas de fiche", () => {
   const rows = [
@@ -160,9 +163,43 @@ test("déplacer un fil ne remet pas les anciens réglages Seya du centre", async
     [clermont, { seya: { conversations: [] } }],
   ]);
   const supabase = {
-    from() {
+    from(table) {
       return {
         select(columns) {
+          if (table === "clients") {
+            const payload = Promise.resolve({
+              data: [
+                {
+                  id: "cli-clermont",
+                  center_id: clermont,
+                  first_name: "Camille",
+                  last_name: "Martin",
+                  phone: "0611223344",
+                  updated_at: "2026-10-01T10:00:00.000Z",
+                },
+              ],
+              error: null,
+            });
+            const chain = {
+              is() { return chain; },
+              or() { return chain; },
+              in() { return chain; },
+              eq() { return chain; },
+              limit() { return payload; },
+            };
+            return chain;
+          }
+          if (table === "leads") {
+            const payload = Promise.resolve({ data: [], error: null });
+            const chain = {
+              is() { return chain; },
+              or() { return chain; },
+              in() { return chain; },
+              eq() { return chain; },
+              limit() { return payload; },
+            };
+            return chain;
+          }
           if (columns === "id,settings") {
             const snapshot = [...rows].map(([id, settings]) => ({
               id,
@@ -243,4 +280,156 @@ test("les numéros au-delà des 1000 premières fiches restent visibles dans Sey
   );
   assert.equal(kept.length, 1);
   assert.equal(kept[0].firstName, "Arrue");
+});
+
+test("un numéro possédé par Gaillard et L'Îlot n'est pas déplacé et les historiques ne se mélangent pas", async () => {
+  const phone = "0611223344";
+  const gaillardThread = {
+    phone,
+    centerId: gaillard,
+    firstName: "Camille",
+    messages: [
+      { author: "lead", text: "Bonjour, je viens de JFG Clinic Gaillard", at: "2026-12-01T10:00:00.000Z" },
+      { author: "seya", text: "Bienvenue à JFG Clinic Gaillard", at: "2026-12-01T10:01:00.000Z" },
+    ],
+  };
+  const ilotThread = {
+    phone,
+    centerId: ilot,
+    firstName: "Camille",
+    messages: [
+      { author: "lead", text: "Bonjour, je viens de L'Îlot du bien-être", at: "2026-12-02T10:00:00.000Z" },
+      { author: "seya", text: "Bienvenue à L'Îlot du bien-être", at: "2026-12-02T10:01:00.000Z" },
+    ],
+  };
+  const ownership = ownershipFromRows({
+    clients: [
+      { id: "cli-gaillard", center_id: gaillard, phone, updated_at: "2026-12-01T09:00:00.000Z" },
+      { id: "cli-ilot", center_id: ilot, phone, updated_at: "2026-12-08T09:00:00.000Z" },
+    ],
+    leads: [
+      { id: "lead-gaillard", center_id: gaillard, client_id: "cli-gaillard", phone, status: "Nouveau", created_at: "2026-12-01T09:00:00.000Z" },
+      { id: "lead-ilot", center_id: ilot, client_id: "cli-ilot", phone, status: "Nouveau", created_at: "2026-12-02T09:00:00.000Z", last_activity_at: "2026-12-08T09:00:00.000Z" },
+    ],
+  });
+  const planned = planRehome(
+    new Map([
+      [gaillard, [gaillardThread]],
+      [ilot, [ilotThread]],
+    ]),
+    ownership,
+  );
+  assert.equal(planned.moved.length, 0);
+  const merged = mergeSeyaConversationLists([gaillardThread], [ilotThread]);
+  assert.equal(merged.length, 2);
+  assert.equal(isSameSeyaConversation(gaillardThread, ilotThread), false);
+  const gaillardTexts = merged.find((item) => item.centerId === gaillard).messages.map((item) => item.text).join(" ");
+  const ilotTexts = merged.find((item) => item.centerId === ilot).messages.map((item) => item.text).join(" ");
+  assert.match(gaillardTexts, /JFG Clinic Gaillard/);
+  assert.doesNotMatch(gaillardTexts, /Îlot/);
+  assert.match(ilotTexts, /Îlot/);
+  assert.doesNotMatch(ilotTexts, /JFG Clinic Gaillard/);
+
+  const rows = new Map([
+    [gaillard, { seya: { conversations: [structuredClone(gaillardThread)] } }],
+    [ilot, { seya: { conversations: [structuredClone(ilotThread)] } }],
+  ]);
+  const owners = [
+    { id: "cli-gaillard", center_id: gaillard, first_name: "Camille", last_name: "Martin", phone, updated_at: "2026-12-01T09:00:00.000Z" },
+    { id: "cli-ilot", center_id: ilot, first_name: "Camille", last_name: "Martin", phone, updated_at: "2026-12-08T09:00:00.000Z" },
+  ];
+  const supabase = {
+    from(table) {
+      return {
+        select(columns) {
+          if (table === "clients") {
+            const payload = Promise.resolve({ data: owners, error: null });
+            const chain = {
+              is() { return chain; },
+              or() { return chain; },
+              in() { return chain; },
+              eq() { return chain; },
+              limit() { return payload; },
+            };
+            return chain;
+          }
+          if (table === "leads") {
+            const payload = Promise.resolve({ data: [], error: null });
+            const chain = {
+              is() { return chain; },
+              or() { return chain; },
+              in() { return chain; },
+              eq() { return chain; },
+              limit() { return payload; },
+            };
+            return chain;
+          }
+          if (columns === "id,settings") {
+            const snapshot = [...rows].map(([id, settings]) => ({
+              id,
+              settings: structuredClone(settings),
+            }));
+            const result = Promise.resolve({ data: snapshot, error: null });
+            return Object.assign(result, { or: () => result });
+          }
+          return {
+            eq() {
+              return { maybeSingle: async () => ({ data: null, error: null }) };
+            },
+          };
+        },
+        update(patch) {
+          return {
+            eq: async (_column, id) => {
+              rows.set(id, patch.settings);
+              return { error: null };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const moved = await rehomePhoneThread(supabase, phone, ilot);
+  assert.equal(moved.moved.length, 0);
+  const keptGaillard = rows.get(gaillard).seya.conversations[0].messages.map((item) => item.text).join(" ");
+  const keptIlot = rows.get(ilot).seya.conversations[0].messages.map((item) => item.text).join(" ");
+  assert.match(keptGaillard, /JFG Clinic Gaillard/);
+  assert.doesNotMatch(keptGaillard, /Îlot/);
+  assert.match(keptIlot, /Îlot/);
+  assert.doesNotMatch(keptIlot, /JFG Clinic Gaillard/);
+  assert.equal(rows.get(gaillard).seya.conversations.length, 1);
+  assert.equal(rows.get(ilot).seya.conversations.length, 1);
+});
+
+test("une arrivée nouvelle reste sur le lead du centre, pas sur le doublon le plus récent", () => {
+  const homes = ownershipFromRows({
+    clients: [
+      { id: "g", center_id: gaillard, phone: "0611223344", updated_at: "2026-10-01T00:00:00.000Z" },
+      { id: "i", center_id: ilot, phone: "0611223344", updated_at: "2026-12-01T00:00:00.000Z" },
+    ],
+    leads: [
+      {
+        id: "lg",
+        center_id: gaillard,
+        client_id: "g",
+        phone: "0611223344",
+        status: "Nouveau",
+        created_at: "2026-12-08T00:00:00.000Z",
+        last_activity_at: "2026-12-08T00:00:00.000Z",
+      },
+      {
+        id: "li",
+        center_id: ilot,
+        client_id: "i",
+        phone: "0611223344",
+        status: "Doublon",
+        created_at: "2026-12-07T00:00:00.000Z",
+        last_activity_at: "2026-12-08T02:00:00.000Z",
+      },
+    ],
+  });
+  const list = homes.get("611223344");
+  assert.equal(pickPhoneHome(list).centerId, ilot);
+  assert.equal(pickArrivalHome(list).centerId, gaillard);
 });

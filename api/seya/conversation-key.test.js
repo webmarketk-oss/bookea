@@ -183,3 +183,35 @@ test("un message plus récent n’efface pas un RDV déjà confirmé", () => {
   assert.equal(merged[0].bookingState.appointmentStatus, "confirmed");
   assert.equal(merged[0].messages.length, 2);
 });
+
+test("un numéro possédé par Gaillard et L'Îlot ne fusionne pas les historiques", () => {
+  const gaillard = {
+    phone: "0611223344",
+    centerId: "center-gaillard",
+    leadId: "lead-gaillard",
+    firstName: "Camille",
+    messages: [
+      { author: "lead", text: "Bonjour, je viens de JFG Clinic Gaillard", at: "2026-12-01T10:00:00.000Z" },
+      { author: "seya", text: "Bienvenue à JFG Clinic Gaillard", at: "2026-12-01T10:01:00.000Z" },
+    ],
+  };
+  const ilot = {
+    phone: "33611223344",
+    centerId: "center-ilot",
+    leadId: "lead-ilot",
+    firstName: "Camille",
+    messages: [
+      { author: "lead", text: "Bonjour, je viens de L'Îlot du bien-être", at: "2026-12-02T10:00:00.000Z" },
+      { author: "seya", text: "Bienvenue à L'Îlot du bien-être", at: "2026-12-02T10:01:00.000Z" },
+    ],
+  };
+  assert.equal(isSameSeyaConversation(gaillard, ilot), false);
+  const merged = mergeSeyaConversationLists([gaillard], [ilot]);
+  assert.equal(merged.length, 2);
+  const gaillardTexts = merged.find((item) => item.centerId === "center-gaillard").messages.map((item) => item.text).join("\n");
+  const ilotTexts = merged.find((item) => item.centerId === "center-ilot").messages.map((item) => item.text).join("\n");
+  assert.match(gaillardTexts, /JFG Clinic Gaillard/);
+  assert.doesNotMatch(gaillardTexts, /Îlot/);
+  assert.match(ilotTexts, /Îlot/);
+  assert.doesNotMatch(ilotTexts, /JFG Clinic Gaillard/);
+});

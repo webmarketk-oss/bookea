@@ -117,6 +117,7 @@ const {
 } = require("./path");
 const {
   axisClarifyQuestion,
+  axisFamilyFromPill,
   briefsForFamily,
   careLabelForFamily,
   findOfferMap,
@@ -956,6 +957,14 @@ function briefClosing(seya, conversation, extraText = "") {
 }
 
 function inferFamily(seya, campaign, treatment) {
+  const pill = axisFamilyFromPill(treatment) || axisFamilyFromPill(campaign);
+  if (pill) {
+    return pill;
+  }
+  const fromTreatment = familyFromTreatment(treatment);
+  if (fromTreatment) {
+    return fromTreatment;
+  }
   const fromCampaign = familyFromTreatment(campaign);
   if (fromCampaign) {
     return fromCampaign;
@@ -967,7 +976,7 @@ function inferFamily(seya, campaign, treatment) {
   if (fromOffer) {
     return fromOffer;
   }
-  return familyFromTreatment(treatment);
+  return "";
 }
 
 function resolveOpeningOffer(seya, campaign, treatment) {
@@ -1214,9 +1223,9 @@ function extractConcern(text) {
 
 function applyCareSwitch(conversation, qualification) {
   const nextFamily = inferCareFamily(qualification?.need || "");
-  const prevFamily = inferCareFamily(
-    `${conversation?.treatment || ""} ${conversation?.offerLabel || ""} ${conversation?.campaign || ""}`,
-  );
+  const prevFamily =
+    axisFamilyFromPill(conversation?.treatment) ||
+    inferCareFamily(conversation?.treatment || "");
   if (!nextFamily || nextFamily === prevFamily) {
     return conversation;
   }

@@ -78,13 +78,17 @@ function seyaConversationKey(item) {
   return "";
 }
 
+function centersConflict(item, other) {
+  const centerA = String(item?.centerId || "").trim();
+  const centerB = String(other?.centerId || "").trim();
+  return Boolean(centerA && centerB && centerA !== centerB);
+}
+
 function isSameSeyaConversation(item, other) {
   if (!item || !other) {
     return false;
   }
-  const centerA = String(item.centerId || "").trim();
-  const centerB = String(other.centerId || "").trim();
-  if (centerA && centerB && centerA !== centerB) {
+  if (centersConflict(item, other)) {
     return false;
   }
   const leadA = String(item.leadId || "").trim();
@@ -244,10 +248,15 @@ function mergeSeyaConversationLists(...lists) {
       }
       let index = -1;
       for (const key of keys) {
-        if (indexByKey.has(key)) {
-          index = indexByKey.get(key);
-          break;
+        if (!indexByKey.has(key)) {
+          continue;
         }
+        const candidate = indexByKey.get(key);
+        if (centersConflict(merged[candidate], item)) {
+          continue;
+        }
+        index = candidate;
+        break;
       }
       if (index === -1) {
         index = merged.length;
