@@ -43,6 +43,7 @@ const stages: PipelineStage[] = [
       "Appel fixe",
       "Reviendra vers nous",
       "En réflexion",
+      "Prospect froid",
       "Message WhatsApp envoyé",
       "SMS envoyé",
       "Message vocal envoyé",
