@@ -533,7 +533,9 @@ export async function loadNotificationLeads(sinceIso: string, today: string): Pr
   if (error) {
     throw new Error(error.message);
   }
-  return ((data ?? []) as unknown as LeadRow[]).map(toLead);
+  return ((data ?? []) as unknown as LeadRow[]).map((row) =>
+    toLead(row, { name: context.centerName, slug: context.centerSlug }),
+  );
 }
 
 const LEAD_LIST_SELECT = `
