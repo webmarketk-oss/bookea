@@ -101,6 +101,8 @@ const CRM_LEAD_STATUSES = [
   "Pas intéressé",
   "Reviendra vers nous",
   "En réflexion",
+  "Prospect froid",
+  "Demande de renseignement",
   "À relancer",
   "RDV pris",
   "RDV confirmé",

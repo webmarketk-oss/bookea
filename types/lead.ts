@@ -19,6 +19,7 @@ export type LeadStatus =
   | "Reviendra vers nous"
   | "En réflexion"
   | "Prospect froid"
+  | "Demande de renseignement"
   | "À relancer"
   | "RDV pris"
   | "RDV confirmé"
