@@ -167,20 +167,16 @@ function isMissingScheduleColumn(error) {
 }
 
 async function writeConversationRows(supabase, centerId, versions, changed, options = {}) {
+  const decorate = typeof options.decorate === "function" ? options.decorate : null;
   const built = changed.map((item) => {
     const row = toMirrorRow(centerId, item);
-    if (!options.schedule) {
+    if (!decorate) {
       return row;
     }
-    const { scheduleColumns } = require("./due-schedule");
-    return {
-      ...row,
-      ...scheduleColumns(item, options.now || new Date(), options.extras || {}),
-      claimed_until: null,
-    };
+    return { ...row, ...decorate(item) };
   });
   const rows = uniqueRows(built);
-  let scheduled = Boolean(options.schedule);
+  let scheduled = Boolean(decorate);
   for (const row of rows) {
     const known = versions.get(row.conversation_key);
     if (known) {

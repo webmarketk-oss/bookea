@@ -190,9 +190,10 @@ async function writePilotConversations(supabase, center, conversations, now = ne
   }
   const extras = await require("./center-schedule").loadScheduleExtras(supabase, center);
   const wrote = await writeConversationRows(supabase, center.id, versions, conversations, {
-    schedule: true,
-    now,
-    extras,
+    decorate: (item) => ({
+      ...scheduleColumns(item, now, extras),
+      claimed_until: null,
+    }),
   });
   if (wrote?.ok) {
     await touchSchedule(supabase, center, conversations, now, extras);
