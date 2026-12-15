@@ -79,6 +79,14 @@ interface ProspectsTableProps {
   onVisitTimeChange?: (leadId: string, time: string) => void;
   /** Change quand la recherche, les filtres ou l'onglet changent : on revient alors à la page 1. */
   resetKey?: string;
+  /** Page déjà découpée par le serveur. Absent : l'ancien découpage local. */
+  remotePage?: {
+    total: number;
+    page: number;
+    pageSize: number;
+    onPage: (page: number) => void;
+    onPageSize: (size: number) => void;
+  };
 }
 
 const PAGE_SIZES = [20, 50, 100] as const;
@@ -120,6 +128,7 @@ export default function ProspectsTable({
   onVisitDateChange,
   onVisitTimeChange,
   resetKey = "",
+  remotePage,
 }: ProspectsTableProps) {
   const [commentsOpen, setCommentsOpen] = useState(true);
   const [dateSort, setDateSort] = useState<"desc" | "asc">("desc");
@@ -214,25 +223,42 @@ export default function ProspectsTable({
 
   const pageKey = `${resetKey}|${sortBy}|${dateSort}|${pageSize}`;
   const [pageState, setPageState] = useState({ key: pageKey, page: 0 });
-  const pageCount = Math.max(1, Math.ceil(sortedLeads.length / pageSize));
-  const page = Math.min(pageState.key === pageKey ? pageState.page : 0, pageCount - 1);
-  const pageStart = page * pageSize;
-  const visibleLeads = sortedLeads.slice(pageStart, pageStart + pageSize);
-  const goToPage = (next: number) =>
-    setPageState({ key: pageKey, page: Math.max(0, Math.min(next, pageCount - 1)) });
+  const usingRemote = Boolean(remotePage);
+  const activePageSize = usingRemote ? remotePage?.pageSize || pageSize : pageSize;
+  const pagerTotal = usingRemote ? remotePage?.total || 0 : sortedLeads.length;
+  const pageCount = Math.max(1, Math.ceil(pagerTotal / activePageSize));
+  const localPage = Math.min(pageState.key === pageKey ? pageState.page : 0, pageCount - 1);
+  const page = usingRemote
+    ? Math.min(remotePage?.page || 0, pageCount - 1)
+    : localPage;
+  const pageStart = page * activePageSize;
+  const visibleLeads = usingRemote
+    ? sortedLeads
+    : sortedLeads.slice(pageStart, pageStart + activePageSize);
+  const goToPage = (next: number) => {
+    const target = Math.max(0, Math.min(next, pageCount - 1));
+    if (usingRemote) {
+      remotePage?.onPage(target);
+      return;
+    }
+    setPageState({ key: pageKey, page: target });
+  };
 
   // Fiche ouverte depuis un lien, la recherche ou WhatsApp : afficher la page où se trouve ce prospect.
   const selectedIndex = isLeadDetailsOpen
     ? sortedLeads.findIndex((lead) => lead.id === selectedLead?.id)
     : -1;
-  const selectedPage = selectedIndex >= 0 ? Math.floor(selectedIndex / pageSize) : -1;
+  const selectedPage = selectedIndex >= 0 ? Math.floor(selectedIndex / activePageSize) : -1;
   useEffect(() => {
+    if (usingRemote) {
+      return;
+    }
     if (selectedPage >= 0 && selectedPage !== page) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setPageState({ key: pageKey, page: selectedPage });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedLead?.id, isLeadDetailsOpen]);
+  }, [selectedLead?.id, isLeadDetailsOpen, usingRemote]);
 
   return (
     <>
@@ -621,16 +647,17 @@ export default function ProspectsTable({
         </TableBody>
       </Table>
     </div>
-    {sortedLeads.length > PAGE_SIZES[0] ? (
+    {pagerTotal > PAGE_SIZES[0] ? (
       <TablePager
         page={page}
         pageCount={pageCount}
-        pageSize={pageSize}
-        total={sortedLeads.length}
+        pageSize={activePageSize}
+        total={pagerTotal}
         onPage={goToPage}
         onPageSize={(size) => {
           setPageSize(size);
           window.localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(size));
+          remotePage?.onPageSize(size);
         }}
       />
     ) : null}

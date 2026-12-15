@@ -88,7 +88,7 @@ function conversationLimitFromSettings(settings) {
   return Math.max(0, Math.floor(limit));
 }
 
-function isNewSeyaConversationBlocked(settings, conversations, existing, centerName) {
+function isNewSeyaConversationBlocked(settings, conversations, existing, centerName, periodCount) {
   if (centerName !== undefined && !String(centerName || "").trim()) {
     return true;
   }
@@ -103,9 +103,10 @@ function isNewSeyaConversationBlocked(settings, conversations, existing, centerN
   if (limit == null) {
     return false;
   }
-  return (
-    periodConversationCount(conversations, asRecord(settings).seyaQuota) >= limit
-  );
+  const count = Number.isFinite(periodCount)
+    ? periodCount
+    : periodConversationCount(conversations, asRecord(settings).seyaQuota);
+  return count >= limit;
 }
 
 async function writeSeyaConversations(supabase, centerId, conversations) {

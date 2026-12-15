@@ -51,6 +51,8 @@ import {
   defaultSeyaAgentSettings,
   emptySeyaCenterProfile,
   loadSeyaAgentSettings,
+  loadSeyaConversationBody,
+  mergeInboxRefresh,
   refreshSeyaConversations,
   resolveSeyaMission,
   SEYA_MISSION_OPTIONS,
@@ -706,7 +708,7 @@ export default function SeyaCrmPage() {
         }
         const next = seya.conversations || [];
         writeLocalSeyaConversations(seya.centerId, next, { notify: false });
-        setConversations(next);
+        setConversations((current) => mergeInboxRefresh(current, next));
       } catch {
         return;
       } finally {
@@ -1481,6 +1483,25 @@ export default function SeyaCrmPage() {
           onSelect={(id) => {
             setSelectedConversationId(id);
             setReply("");
+            const conversation = conversations.find((item) => item.id === id);
+            const known = conversation?.messageCount ?? conversation?.messages.length ?? 0;
+            if (!conversation || known <= (conversation.messages?.length || 0)) {
+              return;
+            }
+            void loadSeyaConversationBody(conversation)
+              .then((full) => {
+                if (!full?.messages?.length) {
+                  return;
+                }
+                setConversations((current) =>
+                  current.map((item) =>
+                    item.id === id || item.id === full.id
+                      ? { ...item, ...full, messages: full.messages }
+                      : item,
+                  ),
+                );
+              })
+              .catch(() => undefined);
           }}
           onReplyChange={setReply}
           onSendReply={() => void sendCentreReply()}

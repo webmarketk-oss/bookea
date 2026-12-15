@@ -22,7 +22,8 @@ import {
 } from "@/api/seya/mission";
 import { mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch } from "@/api/seya/settings-patch";
 import { mutateCenterSettings } from "@/api/seya/settings-write";
-import { withConversationSource } from "@/api/seya/conversation-source";
+import { loadConversationList, withConversationSource } from "@/api/seya/conversation-source";
+import { readCenterEgressFlags } from "@/lib/center-egress";
 import { ficheFromRow, SEYA_FICHE_SELECT } from "@/api/seya/fiche-select";
 import { repairGaillardLaserSettings } from "@/api/seya/gaillard-laser-pricing";
 import {
@@ -255,6 +256,7 @@ export type SeyaConversation = {
   healthReview?: SeyaHealthReview;
   healthTask?: SeyaHealthTask;
   messages: SeyaAgentMessage[];
+  messageCount?: number;
   updatedAt: string;
   lastRelanceAt?: string | null;
   relanceCount?: number;
@@ -1213,10 +1215,92 @@ async function ownedPhonesFor(
   return phones;
 }
 
+/** Garde le fil ouvert en entier quand le rafraîchissement ne ramène que l'aperçu. */
+export function mergeInboxRefresh(
+  current: SeyaConversation[],
+  incoming: SeyaConversation[],
+) {
+  const previous = new Map(current.map((item) => [item.id, item]));
+  return incoming.map((item) => {
+    const prior = previous.get(item.id);
+    if (!prior) {
+      return item;
+    }
+    const priorMessages = prior.messages || [];
+    const nextMessages = item.messages || [];
+    if (priorMessages.length <= nextMessages.length) {
+      return item;
+    }
+    const seen = new Set(
+      priorMessages.map((message) => `${message.at || ""}|${message.text || ""}|${message.author || ""}`),
+    );
+    const extras = nextMessages.filter(
+      (message) => !seen.has(`${message.at || ""}|${message.text || ""}|${message.author || ""}`),
+    );
+    const messages = extras.length ? [...priorMessages, ...extras] : priorMessages;
+    return {
+      ...item,
+      messages,
+      messageCount: Math.max(item.messageCount ?? messages.length, messages.length),
+    };
+  });
+}
+
+/** Une conversation complète, au clic. */
+export async function loadSeyaConversationBody(conversation: Pick<SeyaConversation, "id" | "leadId" | "phone">) {
+  const context = await getActiveCenterContext();
+  const supabase = createClient();
+  const digits = String(conversation.phone || "").replace(/\D/g, "").slice(-9);
+  const filters = [
+    conversation.leadId ? `lead_id.eq.${conversation.leadId}` : "",
+    digits.length === 9 ? `phone_last9.eq.${digits}` : "",
+  ].filter(Boolean);
+  if (!filters.length || !context.centerId) {
+    return null;
+  }
+  const { data, error } = await supabase
+    .from("seya_conversations")
+    .select("data")
+    .eq("center_id", context.centerId)
+    .or(filters.join(","))
+    .order("last_activity_at", { ascending: false })
+    .limit(8);
+  if (error) {
+    throw new Error(error.message);
+  }
+  const threads = (data || [])
+    .map((row) => (row as { data?: SeyaConversation }).data)
+    .filter((item): item is SeyaConversation => Boolean(item));
+  return (
+    threads.find((item) => item.id === conversation.id) ||
+    threads[0] ||
+    null
+  );
+}
+
 /** Rafraîchissement de la boîte Seya : seulement les conversations, pas toute la fiche de réglages. */
 export async function refreshSeyaConversations() {
   const context = await getActiveCenterContext();
   const supabase = createClient();
+  const flags = await readCenterEgressFlags(context.centerId);
+  if (flags.inboxList) {
+    const { count, error: uncheckedError } = await supabase
+      .from("seya_conversations")
+      .select("id", { count: "exact", head: true })
+      .eq("center_id", context.centerId)
+      .is("schedule_checked_at", null);
+    if (!uncheckedError && count === 0) {
+      const list = await loadConversationList(supabase, context.centerId);
+      if (list) {
+        const preview = list as SeyaConversation[];
+        const ownedPhones = await ownedPhonesFor(supabase, context.centerId, preview);
+        return {
+          centerId: context.centerId,
+          conversations: filterOwnedConversations(preview, context.centerId, ownedPhones),
+        };
+      }
+    }
+  }
   const { data, error } = await supabase
     .from("centers")
     .select("conversations:settings->seya->conversations")

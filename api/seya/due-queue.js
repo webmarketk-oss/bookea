@@ -1,0 +1,365 @@
+/**
+ * File des accueils et relances arrivés à échéance.
+ * Un centre n'y entre que si son interrupteur dueQueue est allumé, que l'index
+ * est complet, et qu'il n'y a pas plus de deux pilotes. Sinon l'ancien cron
+ * continue. Une erreur après une prise en charge ne relance pas l'ancien
+ * parcours dans la même minute : cela enverrait deux fois.
+ */
+const { scheduleColumns, selectDue } = require("./due-schedule");
+const { writeConversationRows } = require("./conversation-mirror");
+
+const TABLE = "seya_conversations";
+const METRICS = "seya_job_metrics";
+const INDEX_BATCH = 80;
+const DUE_LIMIT = 100;
+const CLAIM_MS = 2 * 60 * 1000;
+
+let metricsDownUntil = 0;
+
+function isMissingColumn(error) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    code === "42P01" ||
+    code === "PGRST205" ||
+    /column .* does not exist|could not find the|does not exist|schema cache/i.test(message)
+  );
+}
+
+function passVolume(rows, dueRows) {
+  return {
+    legacyRows: Array.isArray(rows) ? rows.length : 0,
+    pilotRows: Array.isArray(dueRows) ? dueRows.length : 0,
+  };
+}
+
+async function columnsReady(supabase) {
+  try {
+    const { error } = await supabase.from(TABLE).select("welcome_due_at").limit(1);
+    if (!error) {
+      return true;
+    }
+    return !isMissingColumn(error);
+  } catch {
+    return false;
+  }
+}
+
+async function centerIndexReady(supabase, centerId) {
+  try {
+    const { count, error } = await supabase
+      .from(TABLE)
+      .select("id", { count: "exact", head: true })
+      .eq("center_id", String(centerId))
+      .is("schedule_checked_at", null);
+    if (error) {
+      return false;
+    }
+    return count === 0;
+  } catch {
+    return false;
+  }
+}
+
+async function indexCenterBatch(supabase, center, now) {
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select("id,center_id,data")
+    .eq("center_id", String(center.id))
+    .is("schedule_checked_at", null)
+    .limit(INDEX_BATCH);
+  if (error) {
+    if (!isMissingColumn(error)) {
+      console.error("[seya/due] index", error.message);
+    }
+    return false;
+  }
+  const { loadScheduleExtras } = require("./center-schedule");
+  const extras = await loadScheduleExtras(supabase, center);
+  for (const row of data || []) {
+    if (String(row.center_id) !== String(center.id)) {
+      continue;
+    }
+    const patch = scheduleColumns(row.data || {}, now, extras);
+    const { error: writeError } = await supabase
+      .from(TABLE)
+      .update(patch)
+      .eq("id", row.id)
+      .eq("center_id", String(center.id));
+    if (writeError) {
+      if (!isMissingColumn(writeError)) {
+        console.error("[seya/due] index write", writeError.message);
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Tant que l'index n'est pas fini, le centre reste sur l'ancien cron. */
+async function preparePilotCenters(supabase, centers, now = new Date()) {
+  const ready = [];
+  if (!(await columnsReady(supabase))) {
+    return { ready, columns: false };
+  }
+  for (const center of centers || []) {
+    if (!center?.id) {
+      continue;
+    }
+    if (await centerIndexReady(supabase, center.id)) {
+      ready.push(String(center.id));
+      continue;
+    }
+    await indexCenterBatch(supabase, center, now);
+  }
+  return { ready, columns: true };
+}
+
+async function claimRow(supabase, row, now = new Date()) {
+  const lease = new Date(now.getTime() + CLAIM_MS).toISOString();
+  const nowIso = now.toISOString();
+  const { data, error } = await supabase
+    .from(TABLE)
+    .update({ claimed_until: lease })
+    .eq("id", row.id)
+    .eq("center_id", String(row.center_id))
+    .or(`claimed_until.is.null,claimed_until.lt.${nowIso}`)
+    .select("id");
+  if (error || !Array.isArray(data) || data.length === 0) {
+    return false;
+  }
+  return true;
+}
+
+async function releaseClaims(supabase, rows) {
+  for (const row of rows || []) {
+    if (!row?.id || !row?.center_id) {
+      continue;
+    }
+    await supabase
+      .from(TABLE)
+      .update({ claimed_until: null })
+      .eq("id", row.id)
+      .eq("center_id", String(row.center_id));
+  }
+}
+
+async function touchSchedule(supabase, center, conversations, now, extras) {
+  const resolved =
+    extras || (await require("./center-schedule").loadScheduleExtras(supabase, center));
+  for (const conversation of conversations || []) {
+    const patch = {
+      ...scheduleColumns(conversation, now, resolved),
+      claimed_until: null,
+    };
+    const phone = String(conversation?.phone || "").replace(/\D/g, "").slice(-9);
+    let query = supabase.from(TABLE).update(patch).eq("center_id", String(center.id));
+    if (phone.length >= 9) {
+      query = query.eq("phone_last9", phone);
+    } else if (conversation?.leadId) {
+      query = query.eq("lead_id", String(conversation.leadId));
+    } else {
+      continue;
+    }
+    const { error } = await query;
+    if (error && !isMissingColumn(error)) {
+      console.error("[seya/due] schedule", error.message);
+    }
+  }
+}
+
+async function writePilotConversations(supabase, center, conversations, now = new Date()) {
+  const { mirrorConversationKey } = require("./conversation-mirror");
+  const versions = new Map();
+  for (const item of conversations || []) {
+    const key = mirrorConversationKey(item);
+    if (!key) {
+      continue;
+    }
+    const { data } = await supabase
+      .from(TABLE)
+      .select("updated_at")
+      .eq("center_id", String(center.id))
+      .eq("conversation_key", key)
+      .maybeSingle();
+    if (data?.updated_at) {
+      versions.set(key, String(data.updated_at));
+    }
+  }
+  const extras = await require("./center-schedule").loadScheduleExtras(supabase, center);
+  const wrote = await writeConversationRows(supabase, center.id, versions, conversations, {
+    schedule: true,
+    now,
+    extras,
+  });
+  if (wrote?.ok) {
+    await touchSchedule(supabase, center, conversations, now, extras);
+  }
+  return wrote;
+}
+
+async function loadDueRows(supabase, centerIds, now, fullPass) {
+  const iso = now.toISOString();
+  const filter = fullPass
+    ? `welcome_due_at.lte.${iso},relance_due_at.lte.${iso}`
+    : `welcome_due_at.lte.${iso}`;
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select("id,center_id,conversation_key,data,welcome_due_at,relance_due_at,claimed_until")
+    .in("center_id", centerIds.map((id) => String(id)))
+    .or(filter)
+    .limit(DUE_LIMIT);
+  if (error) {
+    if (isMissingColumn(error)) {
+      return { rows: [], missing: true };
+    }
+    throw new Error(error.message);
+  }
+  const allowed = new Set(centerIds.map((id) => String(id)));
+  return {
+    rows: selectDue(data || [], now, allowed),
+    missing: false,
+  };
+}
+
+async function readHead(supabase, centerId) {
+  const { data, error } = await supabase
+    .from("centers")
+    .select("settings")
+    .eq("id", centerId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
+  const settings = data?.settings && typeof data.settings === "object" ? data.settings : {};
+  const seya = settings.seya && typeof settings.seya === "object" ? settings.seya : {};
+  return { settings, seya };
+}
+
+async function runPilotDuePass(supabase, centers, now = new Date(), req) {
+  const ids = (centers || []).map((center) => String(center.id)).filter(Boolean);
+  if (!ids.length) {
+    return { handled: false, sent: [], failed: 0, rowsRead: 0 };
+  }
+  const { isFullRelancePass, relanceCenter } = require("./relance");
+  const { sendDueWelcomes } = require("./welcome");
+  const fullPass = isFullRelancePass(now, req);
+  const loaded = await loadDueRows(supabase, ids, now, fullPass);
+  if (loaded.missing) {
+    return { handled: false, sent: [], failed: 0, rowsRead: 0 };
+  }
+  const byCenter = new Map();
+  for (const row of loaded.rows) {
+    if (!ids.includes(String(row.center_id))) {
+      continue;
+    }
+    const list = byCenter.get(String(row.center_id)) || [];
+    list.push(row);
+    byCenter.set(String(row.center_id), list);
+  }
+  const sent = [];
+  let failed = 0;
+  let uncertain = 0;
+  let pending = 0;
+  for (const center of centers || []) {
+    const rows = byCenter.get(String(center.id)) || [];
+    if (!rows.length) {
+      continue;
+    }
+    const claimed = [];
+    for (const row of rows) {
+      if (await claimRow(supabase, row, now)) {
+        claimed.push(row);
+      }
+    }
+    if (!claimed.length) {
+      continue;
+    }
+    try {
+      const head = await readHead(supabase, center.id);
+      const conversations = claimed.map((row) => ({
+        ...(row.data && typeof row.data === "object" ? row.data : {}),
+        centerId: String(center.id),
+      }));
+      const preloaded = {
+        pilot: true,
+        settings: head.settings,
+        seya: { ...head.seya, conversations },
+      };
+      const welcomed = await sendDueWelcomes(
+        supabase,
+        { ...center, settings: head.settings },
+        undefined,
+        now,
+        preloaded,
+      );
+      uncertain += welcomed?.uncertain || 0;
+      pending += welcomed?.pending || 0;
+      sent.push(...(welcomed || []).map((item) => ({ ...item, kind: "welcome" })));
+      if (fullPass) {
+        const relanced = await relanceCenter(
+          supabase,
+          { ...center, settings: head.settings },
+          now,
+          preloaded,
+        );
+        uncertain += relanced?.uncertain || 0;
+        pending += relanced?.pending || 0;
+        sent.push(...(relanced || []));
+      } else {
+        await touchSchedule(supabase, center, preloaded.seya.conversations, now);
+      }
+    } catch (error) {
+      failed += 1;
+      console.error("[seya/due] center", center.id, error instanceof Error ? error.message : error);
+      await releaseClaims(supabase, claimed);
+    }
+  }
+  return { handled: true, sent, failed, rowsRead: loaded.rows.length, fullPass, uncertain, pending };
+}
+
+async function recordJobMetric(supabase, row) {
+  if (!supabase?.from || Date.now() < metricsDownUntil) {
+    return;
+  }
+  try {
+    const { error } = await supabase.from(METRICS).insert({
+      job: String(row?.job || "seya"),
+      path: String(row?.path || "legacy"),
+      finished_at: new Date().toISOString(),
+      centers: Number.isFinite(row?.centers) ? row.centers : null,
+      rows_read: Number.isFinite(row?.rowsRead) ? row.rowsRead : null,
+      bytes_read: Number.isFinite(row?.bytesRead) ? row.bytesRead : null,
+      sent: Number.isFinite(row?.sent) ? row.sent : null,
+      failed: Number.isFinite(row?.failed) ? row.failed : null,
+      note: String(row?.note || "").slice(0, 300) || null,
+    });
+    if (error && isMissingColumn(error)) {
+      metricsDownUntil = Date.now() + 10 * 60 * 1000;
+    }
+  } catch {
+    metricsDownUntil = Date.now() + 10 * 60 * 1000;
+  }
+}
+
+function resetMetricsBackoff() {
+  metricsDownUntil = 0;
+}
+
+module.exports = {
+  DUE_LIMIT,
+  centerIndexReady,
+  claimRow,
+  columnsReady,
+  indexCenterBatch,
+  passVolume,
+  preparePilotCenters,
+  recordJobMetric,
+  releaseClaims,
+  resetMetricsBackoff,
+  runPilotDuePass,
+  touchSchedule,
+  writePilotConversations,
+};

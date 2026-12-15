@@ -68,19 +68,68 @@ module.exports = async function handler(req, res) {
     const supabase = createServiceClient();
     const { data: centers, error } = await supabase
       .from("centers")
-      .select("id,name,slug,email");
+      .select("id,name,slug,email,egress:settings->seya->egress");
     if (error) {
       throw new Error(error.message);
     }
 
     const now = new Date();
     const fullPass = isFullRelancePass(now, req);
+    const startedAt = Date.now();
     const sent = [];
-    for (const row of centers || []) {
+    let uncertain = 0;
+    let pending = 0;
+    const { centersOnLegacy, pilotIdsForAxis } = require("./egress-flags");
+    const { preparePilotCenters, recordJobMetric, runPilotDuePass } = require("./due-queue");
+    const flagged = (centers || []).map((row) => ({
+      ...row,
+      settings: { seya: { egress: row.egress } },
+    }));
+    const duePilots = pilotIdsForAxis(flagged, "dueQueue");
+    let pilotIds = [];
+    let pilotRows = 0;
+    let pilotFailed = 0;
+    let pilotNote = duePilots.refused ? "refused_too_many_pilots" : "";
+    if (!duePilots.refused && duePilots.ids.length) {
+      const pilotCenters = flagged.filter((row) => duePilots.ids.includes(String(row.id)));
+      const prepared = await preparePilotCenters(supabase, pilotCenters, now);
+      if (!prepared.columns) {
+        pilotNote = "columns_missing";
+      } else {
+        pilotIds = prepared.ready;
+        const readyCenters = pilotCenters.filter((row) => pilotIds.includes(String(row.id)));
+        if (readyCenters.length) {
+          try {
+            const dueResult = await runPilotDuePass(supabase, readyCenters, now, req);
+            if (!dueResult.handled) {
+              pilotIds = [];
+              pilotNote = "due_unavailable";
+            } else {
+              uncertain += dueResult.uncertain || 0;
+              pending += dueResult.pending || 0;
+              sent.push(...dueResult.sent);
+              pilotRows = dueResult.rowsRead;
+              pilotFailed = dueResult.failed;
+            }
+          } catch (pilotError) {
+            pilotFailed += 1;
+            pilotNote = "pilot_error";
+            console.error(
+              "[seya/relance] pilot",
+              pilotError instanceof Error ? pilotError.message : pilotError,
+            );
+          }
+        }
+      }
+    }
+    let legacyRows = 0;
+    const legacyCenters = centersOnLegacy(centers || [], pilotIds);
+    for (const row of legacyCenters) {
       const latest = await readCenterSeya(supabase, row.id);
       const conversations = Array.isArray(latest.seya.conversations)
         ? latest.seya.conversations
         : [];
+      legacyRows += conversations.length;
       if (conversations.length === 0) {
         continue;
       }
@@ -90,14 +139,39 @@ module.exports = async function handler(req, res) {
       const welcomed = welcomeDue
         ? await sendDueWelcomes(supabase, center, undefined, now, latest)
         : [];
+      uncertain += welcomed.uncertain || 0;
+      pending += welcomed.pending || 0;
       sent.push(...welcomed.map((item) => ({ ...item, kind: "welcome" })));
       if (!fullPass) {
         continue;
       }
       // Les messages d’accueil ont pu réécrire les conversations : relecture seulement dans ce cas.
       const result = await relanceCenter(supabase, center, now, welcomeDue ? null : latest);
+      uncertain += result.uncertain || 0;
+      pending += result.pending || 0;
       sent.push(...result);
     }
+
+    await recordJobMetric(supabase, {
+      job: "seya_relance",
+      path: pilotIds.length ? "pilot+legacy" : "legacy",
+      centers: (centers || []).length,
+      rowsRead: legacyRows + pilotRows,
+      sent: sent.length,
+      failed: pilotFailed,
+      note: [
+        pilotNote,
+        `legacy_rows=${legacyRows}`,
+        `pilot_rows=${pilotRows}`,
+        `pilots=${pilotIds.length}`,
+        `uncertain=${uncertain}`,
+        `pending=${pending}`,
+        `errors=${pilotFailed}`,
+        `ms=${Date.now() - startedAt}`,
+      ]
+        .filter(Boolean)
+        .join(" "),
+    });
 
     return res
       .status(200)
@@ -160,8 +234,14 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
   await markMessagedNouveauLeads(supabase, center.id, conversations);
   const nextConversations = [];
   const sent = [];
+  let uncertain = 0;
+  let pending = 0;
   const bookedKeys = await loadBookedVisitKeys(supabase, center.id);
-  const crmHold = await loadRelanceHoldKeys(supabase, center.id, now);
+  const leadIds = conversations.map((item) => item?.leadId).filter(Boolean);
+  const crmHold =
+    preloaded?.pilot && leadIds.length === conversations.length
+      ? await loadRelanceHoldKeys(supabase, center.id, now, leadIds)
+      : await loadRelanceHoldKeys(supabase, center.id, now);
   await markSeyaBookedLeads(supabase, center.id, crmHold, now);
   let closed = retried.changed || recovered.changed;
 
@@ -201,31 +281,46 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
       nextConversations.push(sealed);
       continue;
     }
-    const round = pickRelanceRound(conversation, now, {
+    const roundPreview = pickRelanceRound(conversation, now, {
       crmHold,
       relances: agent.relances,
       timeZone: timezoneForCenter(center),
     });
-    if (!round) {
+    if (!roundPreview) {
       nextConversations.push(updated);
       continue;
     }
 
-    const current = await readCenterSeya(supabase, center.id);
-    if (isSeyaOff(current.seya, center?.name, current.settings) || !stillDueForRelance(current.seya, conversation, crmHold)) {
+    const current = await readSendContext(supabase, center, conversation, preloaded);
+    const listed = Array.isArray(current.seya?.conversations) ? current.seya.conversations : [];
+    const matched = listed.find((item) => isSameSeyaConversation(item, conversation));
+    const decision = currentRelanceDecision({
+      center,
+      seya: current.seya,
+      settings: current.settings,
+      queued: conversation,
+      fresh: matched || conversation,
+      now,
+      crmHold,
+    });
+    if (!decision.send) {
       nextConversations.push(updated);
       continue;
     }
-
-    const text = relanceCopy(conversation, round, center.name, current.seya);
-    const lastSeya = [...(conversation.messages || [])]
-      .reverse()
-      .find((item) => item.author === "seya")?.text;
-    if (!text || isNearDuplicate(text, lastSeya || "")) {
-      nextConversations.push(updated);
-      continue;
-    }
-    const result = await sendSharedWhatsApp(conversation.phone, text, {
+    const text = decision.text;
+    const round = decision.round;
+    const { confirmOutboundText, deliverOnce } = require("./outbound-receipt");
+    const { mirrorConversationKey } = require("./conversation-mirror");
+    const conversationKey =
+      mirrorConversationKey(conversation) || String(conversation.leadId || conversation.phone || "");
+    const result = await deliverOnce({
+      supabase,
+      centerId: center.id,
+      dedupeKey: `relance:${conversationKey}:${round}`,
+      purpose: "relance",
+      now,
+      confirm: () => confirmOutboundText(supabase, center.id, conversation, text),
+      send: () => sendSharedWhatsApp(conversation.phone, text, {
       firstName: conversation.firstName,
       centerName: center.name,
       treatment:
@@ -235,7 +330,21 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
         "",
       campaign: conversation.campaign || "",
       offerLabel: conversation.offerLabel || "",
+    }),
     });
+    if (result?.pending || result?.uncertain) {
+      if (result.uncertain) {
+        uncertain += 1;
+      } else {
+        pending += 1;
+      }
+      nextConversations.push(updated);
+      continue;
+    }
+    if (result?.alreadyStored) {
+      nextConversations.push(updated);
+      continue;
+    }
 
     if (result.sent) {
       updated.messages = [...(updated.messages || []), message("seya", text)];
@@ -266,7 +375,14 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     nextConversations.push(updated);
   }
 
-  if (sent.length > 0 || closed) {
+  if (preloaded?.pilot) {
+    const { touchSchedule, writePilotConversations } = require("./due-queue");
+    if (sent.length > 0 || closed) {
+      await writePilotConversations(supabase, center, nextConversations, now);
+    } else {
+      await touchSchedule(supabase, center, nextConversations, now);
+    }
+  } else if (sent.length > 0 || closed) {
     await writeSeyaConversations(
       supabase,
       center.id,
@@ -274,7 +390,80 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     );
   }
 
+  Object.defineProperty(sent, "uncertain", { value: uncertain });
+  Object.defineProperty(sent, "pending", { value: pending });
   return sent;
+}
+
+function currentRelanceDecision({ center, seya, settings, queued, fresh, now, crmHold }) {
+  const agent = agentSettings(seya);
+  const conversation = fresh || queued;
+  if (!agent.relanceEnabled || isSeyaOff(seya, center?.name, settings)) {
+    return { send: false, reason: "off" };
+  }
+  if (leadMessageCount(conversation) !== leadMessageCount(queued)) {
+    return { send: false, reason: "replied" };
+  }
+  if (shouldSkipRelance(conversation, { crmHold })) {
+    return { send: false, reason: "skip" };
+  }
+  const round = pickRelanceRound(conversation, now, {
+    crmHold,
+    relances: agent.relances,
+    timeZone: timezoneForCenter(center),
+  });
+  if (!round) {
+    return { send: false, reason: "not_due" };
+  }
+  const text = relanceCopy(conversation, round, center?.name, seya);
+  const lastSeya = [...(conversation.messages || [])]
+    .reverse()
+    .find((item) => item.author === "seya")?.text;
+  if (!text || isNearDuplicate(text, lastSeya || "")) {
+    return { send: false, reason: "duplicate" };
+  }
+  return { send: true, round, text };
+}
+
+async function readSendContext(supabase, center, conversation, preloaded) {
+  if (!preloaded?.pilot) {
+    return readCenterSeya(supabase, center.id);
+  }
+  const thread = await readPilotFresh(supabase, center.id, conversation, preloaded);
+  try {
+    const { readCenterSeyaHead } = require("./center-schedule");
+    const head = await readCenterSeyaHead(supabase, center.id);
+    if (!head?.seya) {
+      return thread;
+    }
+    return {
+      settings: head.settings || thread.settings,
+      seya: {
+        ...head.seya,
+        conversations: thread.seya?.conversations || [],
+      },
+    };
+  } catch {
+    return thread;
+  }
+}
+
+async function readPilotFresh(supabase, centerId, conversation, fallback) {
+  const { loadCenterThread } = require("./conversation-source");
+  const loaded = await loadCenterThread(supabase, centerId, {
+    leadId: conversation?.leadId,
+    phone: conversation?.phone,
+  });
+  if (!loaded || loaded.failed) {
+    return readCenterSeya(supabase, centerId);
+  }
+  return {
+    settings: fallback.settings,
+    seya: {
+      ...fallback.seya,
+      conversations: loaded.conversation ? [loaded.conversation] : fallback.seya.conversations,
+    },
+  };
 }
 
 function crmSnapshotChanged(next, previous) {
@@ -621,7 +810,10 @@ module.exports.isFullRelancePass = isFullRelancePass;
 module.exports.shouldSkipRelance = shouldSkipRelance;
 module.exports.relanceCenter = relanceCenter;
 module.exports.stillDueForRelance = stillDueForRelance;
+module.exports.currentRelanceDecision = currentRelanceDecision;
 module.exports.pickRelanceRound = pickRelanceRound;
+module.exports.relanceAfterDays = relanceAfterDays;
+module.exports.firstSeyaAt = firstSeyaAt;
 module.exports.hoursSince = hoursSince;
 module.exports.isRelanceQuietHours = isRelanceQuietHours;
 module.exports.parisHour = parisHour;

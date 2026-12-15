@@ -176,10 +176,111 @@ function clearConversationSourceCache() {
   modeCache.clear();
 }
 
+/** Une conversation du centre. failed = revenir à la lecture complète. */
+async function loadCenterThread(supabase, centerId, { leadId, phone } = {}) {
+  const phoneKey = String(phone || "").replace(/\D/g, "").slice(-9);
+  if (!centerId || typeof supabase?.from !== "function") {
+    return { failed: true, conversation: null };
+  }
+  try {
+    let row = null;
+    if (phoneKey.length >= 9) {
+      const { data, error } = await supabase
+        .from(TABLE)
+        .select("data")
+        .eq("center_id", String(centerId))
+        .eq("phone_last9", phoneKey)
+        .order("last_activity_at", { ascending: false, nullsFirst: false })
+        .limit(1);
+      if (error) {
+        return { failed: true, conversation: null };
+      }
+      row = data?.[0] || null;
+    }
+    if (!row && leadId) {
+      const { data, error } = await supabase
+        .from(TABLE)
+        .select("data")
+        .eq("center_id", String(centerId))
+        .eq("lead_id", String(leadId))
+        .order("last_activity_at", { ascending: false, nullsFirst: false })
+        .limit(1);
+      if (error) {
+        return { failed: true, conversation: null };
+      }
+      row = data?.[0] || null;
+    }
+    if (!row) {
+      return { failed: false, conversation: null };
+    }
+    return {
+      failed: false,
+      conversation: { ...asRecord(row.data), centerId: String(centerId) },
+    };
+  } catch {
+    return { failed: true, conversation: null };
+  }
+}
+
+/** Aperçu de la boîte. null = la colonne n'est pas prête, garder la lecture complète. */
+async function loadConversationList(supabase, centerId, { limit = TABLE_READ_LIMIT } = {}) {
+  try {
+    const { data, error } = await supabase
+      .from(TABLE)
+      .select("list_view,message_count")
+      .eq("center_id", String(centerId))
+      .order("last_activity_at", { ascending: false, nullsFirst: false })
+      .limit(limit);
+    if (error || !Array.isArray(data)) {
+      return null;
+    }
+    if (data.some((row) => !row?.list_view || typeof row.list_view !== "object")) {
+      return null;
+    }
+    return data.map((row) => {
+      const view = asRecord(row.list_view);
+      return {
+        ...view,
+        centerId: String(centerId),
+        messageCount: Number.isFinite(Number(view.messageCount))
+          ? Number(view.messageCount)
+          : Number(row.message_count) || 0,
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function countPeriodConversations(supabase, centerId, settings, now = new Date()) {
+  try {
+    const { currentPeriodStart } = require("../billing/_renewal");
+    const quota = asRecord(asRecord(settings).seyaQuota);
+    const start = currentPeriodStart(quota, now);
+    let query = supabase
+      .from(TABLE)
+      .select("id", { count: "exact", head: true })
+      .eq("center_id", String(centerId));
+    if (start != null) {
+      query = query.or(`started_at.is.null,started_at.gte.${new Date(start).toISOString()}`);
+    }
+    const { count, error } = await query;
+    if (error || typeof count !== "number") {
+      return null;
+    }
+    return count;
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
   centersWithPhoneThread,
   clearConversationSourceCache,
+  countPeriodConversations,
   latestThreadForPhone,
+  loadCenterThread,
+  loadConversationList,
   loadTableConversationRows,
   loadTableConversations,
   readsFromTable,

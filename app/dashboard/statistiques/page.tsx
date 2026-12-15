@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -33,8 +33,11 @@ import {
   loadCenterHours,
   type CenterDayHours,
 } from "@/lib/center-hours";
+import { getActiveCenterContext } from "@/lib/center-access";
+import { timezoneForCenter } from "@/lib/center-timezone";
+import { loadCenterStats, readCenterEgressFlags, type CenterStats } from "@/lib/center-egress";
 import { todayIso } from "@/lib/crm-stats";
-import { loadCrmLeads } from "@/lib/crm-supabase";
+import { loadCrmLeads, loadLeadIdentities } from "@/lib/crm-supabase";
 import { buildRequestedSlots } from "@/lib/requested-slots";
 import { buildSeyaKpi } from "@/lib/seya-kpi";
 import {
@@ -74,38 +77,85 @@ export default function StatisticsPage() {
   const [seyaConversations, setSeyaConversations] = useState<SeyaConversation[]>(
     [],
   );
+  const [summary, setSummary] = useState<CenterStats | null>(null);
+  const [identityRows, setIdentityRows] = useState<
+    Array<{ id: string; phone: string; email: string; createdAt: string }>
+  >([]);
+  const heavyTabLoaded = useRef({ practitioners: false, seya: false });
 
   useEffect(() => {
     let cancelled = false;
 
+    async function loadLegacy() {
+      const [leadData, appointmentData, team, hours, billing, seya] =
+        await Promise.all([
+          loadCrmLeads(),
+          loadCrmAppointments(),
+          loadTeamPlanning().catch(() => null),
+          loadCenterHours().catch(() => defaultCenterDayHours),
+          loadBillingInvoices().catch(() => []),
+          loadSeyaAgentSettings().catch(() => null),
+        ]);
+      if (cancelled) {
+        return;
+      }
+      setSummary(null);
+      setIdentityRows([]);
+      setLeads(leadData.leads);
+      setAppointments(appointmentData);
+      setCenterHours(hours);
+      setInvoices(billing);
+      setSeyaConversations(seya?.conversations || []);
+      if (team?.practitioners.length) {
+        setPractitionerList(team.practitioners);
+      }
+    }
+
     async function load() {
       try {
-        const [leadData, appointmentData, team, hours, billing, seya] =
-          await Promise.all([
-            loadCrmLeads(),
-            loadCrmAppointments(),
-            loadTeamPlanning().catch(() => null),
-            loadCenterHours().catch(() => defaultCenterDayHours),
-            loadBillingInvoices().catch(() => []),
-            loadSeyaAgentSettings().catch(() => null),
-          ]);
-
-        if (cancelled) {
+        const context = await getActiveCenterContext();
+        const flags = await readCenterEgressFlags(context.centerId);
+        if (flags.sqlStats) {
+          const zone =
+            timezoneForCenter({
+              name: context.centerName,
+              slug: context.centerSlug,
+            }) || "Europe/Paris";
+          const [stats, identities, appointmentData, team, hours, billing] =
+            await Promise.all([
+              loadCenterStats(context.centerId, todayIso(), zone),
+              loadLeadIdentities(context.centerId),
+              loadCrmAppointments(),
+              loadTeamPlanning().catch(() => null),
+              loadCenterHours().catch(() => defaultCenterDayHours),
+              loadBillingInvoices().catch(() => []),
+            ]);
+          if (cancelled) {
+            return;
+          }
+          setSummary(stats);
+          setIdentityRows(identities);
+          setLeads([]);
+          setAppointments(appointmentData);
+          setCenterHours(hours);
+          setInvoices(billing);
+          setSeyaConversations([]);
+          heavyTabLoaded.current = { practitioners: false, seya: false };
+          if (team?.practitioners.length) {
+            setPractitionerList(team.practitioners);
+          }
           return;
         }
-
-        setLeads(leadData.leads);
-        setAppointments(appointmentData);
-        setCenterHours(hours);
-        setInvoices(billing);
-        setSeyaConversations(seya?.conversations || []);
-        if (team?.practitioners.length) {
-          setPractitionerList(team.practitioners);
-        }
+        await loadLegacy();
       } catch {
-        if (!cancelled) {
-          setLeads([]);
-          setAppointments([]);
+        try {
+          await loadLegacy();
+        } catch {
+          if (!cancelled) {
+            setSummary(null);
+            setLeads([]);
+            setAppointments([]);
+          }
         }
       }
     }
@@ -116,6 +166,24 @@ export default function StatisticsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!summary) {
+      return;
+    }
+    if (activeTab === "seya" && !heavyTabLoaded.current.seya) {
+      heavyTabLoaded.current.seya = true;
+      void loadSeyaAgentSettings()
+        .then((seya) => setSeyaConversations(seya?.conversations || []))
+        .catch(() => setSeyaConversations([]));
+    }
+    if (activeTab === "practitioners" && !heavyTabLoaded.current.practitioners) {
+      heavyTabLoaded.current.practitioners = true;
+      void loadCrmLeads()
+        .then((data) => setLeads(data.leads))
+        .catch(() => setLeads([]));
+    }
+  }, [activeTab, summary]);
+
   const today = todayIso();
   const todayAppointments = appointments.filter(
     (appointment) =>
@@ -125,12 +193,21 @@ export default function StatisticsPage() {
   );
   const campaignLeads = leads.filter((lead) => !lead.imported);
   const importedLeads = leads.filter((lead) => lead.imported);
-  const leadCount = campaignLeads.length;
-  const rdvLeads = campaignLeads.filter(isLeadWithBookedRdv).length;
-  const soldLeads = campaignLeads.filter((lead) => soldStatuses.includes(lead.status)).length;
-  const redLeads = campaignLeads.filter((lead) => redStatuses.includes(lead.status)).length;
-  const revenue = campaignLeads.reduce((total, lead) => total + lead.dealAmount, 0);
-  const importedRdv = importedLeads.filter(isLeadWithBookedRdv).length;
+  const leadCount = summary ? summary.leadCount : campaignLeads.length;
+  const rdvLeads = summary ? summary.booked : campaignLeads.filter(isLeadWithBookedRdv).length;
+  const soldLeads = summary
+    ? summary.sold
+    : campaignLeads.filter((lead) => soldStatuses.includes(lead.status)).length;
+  const redLeads = summary
+    ? summary.red
+    : campaignLeads.filter((lead) => redStatuses.includes(lead.status)).length;
+  const revenue = summary
+    ? summary.revenue
+    : campaignLeads.reduce((total, lead) => total + lead.dealAmount, 0);
+  const importedCount = summary ? summary.importedCount : importedLeads.length;
+  const importedRdv = summary
+    ? summary.importedBooked
+    : importedLeads.filter(isLeadWithBookedRdv).length;
   const totalAppointmentMinutes = todayAppointments.reduce(
     (total, appointment) => total + appointment.duration,
     0,
@@ -148,22 +225,34 @@ export default function StatisticsPage() {
   const attendanceRate = attendanceRateFromAppointments(appointments);
   const conversionRate = ratio(soldLeads, leadCount);
   const noShowRate = ratio(redLeads, leadCount);
-  const sourceRows = groupByLeadField(campaignLeads, "source");
-  const campaignRows = groupByLeadField(campaignLeads, "campaign");
+  const sourceRows = summary
+    ? summaryGroups(summary.sources, summary.leadCount)
+    : groupByLeadField(campaignLeads, "source");
+  const campaignRows = summary
+    ? summaryGroups(summary.campaigns, summary.leadCount)
+    : groupByLeadField(campaignLeads, "campaign");
   const organicAppointments = appointments.filter(
     (appointment) => appointment.source === "Organique" || appointment.source === "Seya",
   );
   const organicBookings = organicAppointments.length;
   const organicShare = ratio(organicBookings, appointments.length);
-  const servicePerformance = useMemo(
-    () => buildServicePerformance(appointments, leads),
-    [appointments, leads],
-  );
+  const servicePerformance = useMemo(() => {
+    const rows = buildServicePerformance(appointments, leads);
+    if (!summary) {
+      return rows;
+    }
+    return rows.map((row) => {
+      const match = summary.services.find((service) => service.name === row.name);
+      return match ? { ...row, revenue: match.revenue } : row;
+    });
+  }, [appointments, leads, summary]);
   const requestedSlots = useMemo(
     () => buildRequestedSlots(appointments, centerHours),
     [appointments, centerHours],
   );
-  const duplicateCount = findDuplicateLeadGroups(leads).length;
+  const duplicateCount = summary
+    ? findDuplicateLeadGroups(identityRows).length
+    : findDuplicateLeadGroups(leads).length;
   const practitionerStats = useMemo(
     () =>
       buildPractitionerStats(
@@ -544,7 +633,7 @@ export default function StatisticsPage() {
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
           <MetricCard title="Leads CRM" value={leadCount} detail="Prospects des campagnes, hors imports" icon={<Users />} color="text-blue-600" />
-          <MetricCard title="Prospects importés" value={importedLeads.length} detail={`${importedRdv} passé${importedRdv > 1 ? "s" : ""} en RDV · détail dans CRM > KPI > Imports`} icon={<Users />} color="text-slate-600" />
+          <MetricCard title="Prospects importés" value={importedCount} detail={`${importedRdv} passé${importedRdv > 1 ? "s" : ""} en RDV · détail dans CRM > KPI > Imports`} icon={<Users />} color="text-slate-600" />
           <MetricCard title="RDV via leads" value={rdvLeads} detail="Leads passés en RDV" icon={<CalendarClock />} color="text-violet-600" />
           <MetricCard title="Organique Bookea" value={organicBookings} detail="Réservations directes" icon={<MousePointerClick />} color="text-cyan-600" />
           <MetricCard
@@ -1038,6 +1127,22 @@ function buildServicePerformance(appointments: Appointment[], leads: Lead[]) {
       };
     })
     .sort((left, right) => right.reservations - left.reservations);
+}
+
+function summaryGroups(
+  groups: CenterStats["sources"],
+  totalLeads: number,
+) {
+  const total = Math.max(totalLeads, 1);
+  return groups.map((group) => ({
+    label: group.label,
+    count: group.count,
+    percent: Math.round((group.count / total) * 100),
+    conversion: ratio(group.sold, group.count),
+    revenue: group.revenue,
+    sold: group.sold,
+    devis: group.devis,
+  }));
 }
 
 function groupByLeadField(leadsList: Lead[], field: "source" | "campaign") {

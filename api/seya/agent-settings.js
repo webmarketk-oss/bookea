@@ -269,6 +269,7 @@ async function persistAgentFiche(supabase, center, payload) {
   );
   const saved = await saveSeyaFiche(supabase, center.id, next.seya);
   if (saved) {
+    await dropCenterSchedule(supabase, center.id);
     return saved;
   }
   const result = await mutateCenterSettings(
@@ -279,7 +280,20 @@ async function persistAgentFiche(supabase, center, payload) {
   );
   const seya = asRecord(result.settings.seya);
   delete seya.conversations;
+  await dropCenterSchedule(supabase, center.id);
   return seya;
+}
+
+async function dropCenterSchedule(supabase, centerId) {
+  try {
+    const { invalidateCenterSchedule } = require("./center-schedule");
+    await invalidateCenterSchedule(supabase, centerId);
+  } catch (error) {
+    console.error(
+      "[seya/agent-settings] schedule",
+      error instanceof Error ? error.message : error,
+    );
+  }
 }
 
 function createAgentSettingsHandler({

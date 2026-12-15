@@ -14,7 +14,16 @@ import ProspectsTable from "@/components/crm/prospects-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { readActiveCenterId, saveActiveCenterId } from "@/lib/center-access";
+import { getActiveCenterContext, readActiveCenterId, saveActiveCenterId } from "@/lib/center-access";
+import { timezoneForCenter } from "@/lib/center-timezone";
+import { loadCenterStats, readCenterEgressFlags } from "@/lib/center-egress";
+import {
+  createdFloorForStatus,
+  crmPilotNeedsFull,
+  expandCrmStatuses,
+  quickCreatedRange,
+  quickRdvRange,
+} from "@/lib/crm-pilot";
 import { importPelissanneOctoberLeads } from "@/lib/pelissanne-october-import";
 import { importSaintGillesLeads } from "@/lib/saint-gilles-import";
 import { followUpLeadStatuses, gaillardOnlyLeadStatuses, inactiveLeadStatuses, leadStatuses, leadStatusesForCenter, sallanchesOnlyLeadStatuses } from "@/lib/lead-statuses";
@@ -36,7 +45,9 @@ import {
   deleteCrmLeadComment,
   deleteCrmLeadStatus,
   loadBookedCrmLeads,
+  loadCrmLeadById,
   loadCrmLeadHistory,
+  loadCrmLeadPage,
   loadCrmLeads,
   loadCrmWhatsAppThreads,
   mergeCrmDuplicateLeads,
@@ -230,6 +241,33 @@ function leadMatchesStatusFilter(leadStatus: LeadStatus, filter: LeadStatus) {
   return group ? group.includes(leadStatus) : leadStatus === filter;
 }
 
+function readCrmPageSize() {
+  if (typeof window === "undefined") {
+    return 20;
+  }
+  const stored = Number(window.localStorage.getItem("bookea-crm-page-size"));
+  return stored === 50 || stored === 100 ? stored : 20;
+}
+
+function latestDate(values: Array<string | null | undefined>) {
+  const dates = values.filter((value): value is string => Boolean(value));
+  return dates.sort()[dates.length - 1] || null;
+}
+
+function earliestDate(values: Array<string | null | undefined>) {
+  const dates = values.filter((value): value is string => Boolean(value));
+  return dates.sort()[0] || null;
+}
+
+type RemoteCrm = {
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: Record<string, number>;
+  importedCount: number;
+  depositCount: number;
+};
+
 export default function CRMLeadsPage() {
   const [initialSnapshot] = useState(readCrmLeadsSnapshot);
   const [leadList, setLeadList] = useState<Lead[]>(
@@ -284,6 +322,16 @@ export default function CRMLeadsPage() {
   const openedLeadFromQuery = useRef(false);
   const listImportRan = useRef(false);
   const [filters, setFilters] = useState<ProspectFilters>(defaultProspectFilters);
+  const [remoteCrm, setRemoteCrm] = useState<RemoteCrm | null>(null);
+  const remotePageRef = useRef(0);
+  const pilotEnabledRef = useRef(false);
+  const filtersRef = useRef(filters);
+  const quickRef = useRef(quickDateFilter);
+  const tabRef = useRef(activeTab);
+  const deepLinkTriedRef = useRef(false);
+  filtersRef.current = filters;
+  quickRef.current = quickDateFilter;
+  tabRef.current = activeTab;
   const [commercialNames, setCommercialNames] = useState<string[]>([]);
   const commercialOptions = useMemo(
     () => commercialSelectOptions(commercialNames),
@@ -353,7 +401,71 @@ export default function CRMLeadsPage() {
     void refreshWhatsAppThreads();
 
     try {
-      const { leads: loadedLeads, center } = await loadCrmLeads();
+      const active = await getActiveCenterContext();
+      const flags = await readCenterEgressFlags(active.centerId);
+      pilotEnabledRef.current = flags.crmPage === true;
+      const currentFilters = filtersRef.current;
+      const currentQuick = quickRef.current;
+      const needsFull = crmPilotNeedsFull({
+        tab: tabRef.current,
+        filters: currentFilters,
+        quickFilter: currentQuick,
+      });
+      let loadedLeads: Lead[] = [];
+      let center = {
+        centerId: active.centerId,
+        centerName: active.centerName,
+        centerSlug: active.centerSlug,
+      };
+      let remote: RemoteCrm | null = null;
+      if (flags.crmPage && !needsFull) {
+        try {
+          const pageSize = readCrmPageSize();
+          const today = todayIso();
+          const zone =
+            timezoneForCenter({
+              name: active.centerName,
+              slug: active.centerSlug,
+            }) || "Europe/Paris";
+          const stats = await loadCenterStats(active.centerId, today, zone);
+          const created = quickCreatedRange(currentQuick, today);
+          const rdv = quickRdvRange(currentQuick, today);
+          const page = await loadCrmLeadPage({
+            page: remotePageRef.current,
+            pageSize,
+            statuses: expandCrmStatuses(currentFilters.status, currentFilters.statuses),
+            imported: false,
+            createdFrom: latestDate([
+              createdFloorForStatus(currentFilters.status, today),
+              created.from,
+              currentFilters.createdFrom,
+            ]),
+            createdTo: earliestDate([created.to, currentFilters.createdTo]),
+            rdvFrom: rdv.from,
+            rdvTo: rdv.to,
+            today,
+            timeZone: zone,
+            sortBy: currentFilters.sortBy,
+          });
+          loadedLeads = page.leads;
+          center = page.center;
+          remote = {
+            total: page.total,
+            page: remotePageRef.current,
+            pageSize,
+            counts: stats.cards,
+            importedCount: stats.importedCount,
+            depositCount: stats.depositCount,
+          };
+        } catch {
+          remote = null;
+        }
+      }
+      if (!remote) {
+        const full = await loadCrmLeads();
+        loadedLeads = full.leads;
+        center = full.center;
+      }
       if (center.centerId !== centerIdRef.current) {
         setBookedLeads(null);
         setBookedCenterId("");
@@ -389,6 +501,7 @@ export default function CRMLeadsPage() {
             })
           : [];
 
+      setRemoteCrm(remote);
       setLeadList(nextLeads);
       setHistoryReloadKey((key) => key + 1);
       setLeadsCenterId(center.centerId);
@@ -439,7 +552,7 @@ export default function CRMLeadsPage() {
   }
 
   useEffect(() => {
-    if (!centerIdRef.current) {
+    if (!centerIdRef.current || remoteCrm) {
       return;
     }
     saveCrmLeadsSnapshot({
@@ -447,7 +560,7 @@ export default function CRMLeadsPage() {
       centerName: centerNameRef.current,
       leads: leadList,
     });
-  }, [leadList]);
+  }, [leadList, remoteCrm]);
 
   function scrollToLeadList() {
     window.setTimeout(() => {
@@ -468,6 +581,31 @@ export default function CRMLeadsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     refreshCrmLeads();
   }, []);
+
+  const skipFilterRefreshRef = useRef(true);
+  const pilotWasFullRef = useRef(false);
+  useEffect(() => {
+    if (skipFilterRefreshRef.current) {
+      skipFilterRefreshRef.current = false;
+      return;
+    }
+    if (!pilotEnabledRef.current) {
+      return;
+    }
+    const needsFull = crmPilotNeedsFull({
+      tab: activeTab,
+      filters,
+      quickFilter: quickDateFilter,
+    });
+    const crossed = pilotWasFullRef.current !== needsFull;
+    pilotWasFullRef.current = needsFull;
+    remotePageRef.current = 0;
+    if (!needsFull || crossed) {
+      void refreshCrmLeads();
+    }
+    // Le rafraîchissement lit les filtres via des refs, pas via cette closure.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, filters, quickDateFilter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -701,12 +839,15 @@ export default function CRMLeadsPage() {
   }, []);
 
   useEffect(() => {
-    if (openedLeadFromQuery.current || leadList.length === 0) {
+    if (openedLeadFromQuery.current) {
+      return;
+    }
+    const searchParams = new URLSearchParams(window.location.search);
+    const leadId = String(searchParams.get("lead") || "").trim();
+    if (leadList.length === 0 && !(remoteCrm && leadId)) {
       return;
     }
 
-    const searchParams = new URLSearchParams(window.location.search);
-    const leadId = String(searchParams.get("lead") || "").trim();
     const phone = String(searchParams.get("phone") || "").replace(/\D/g, "");
     const match =
       (leadId && leadList.find((item) => item.id === leadId)) ||
@@ -720,6 +861,23 @@ export default function CRMLeadsPage() {
         }));
 
     if (!match) {
+      if (remoteCrm && leadId && !deepLinkTriedRef.current) {
+        deepLinkTriedRef.current = true;
+        void loadCrmLeadById(leadId)
+          .then((lead) => {
+            if (!lead) {
+              return;
+            }
+            openedLeadFromQuery.current = true;
+            setLeadList((current) =>
+              current.some((item) => item.id === lead.id) ? current : [lead, ...current],
+            );
+            setActiveTab(lead.imported ? "imports" : "prospects");
+            setSelectedLeadId(lead.id);
+            setIsLeadDetailsOpen(true);
+          })
+          .catch(() => undefined);
+      }
       return;
     }
 
@@ -727,7 +885,7 @@ export default function CRMLeadsPage() {
     setActiveTab(match.imported ? "imports" : "prospects");
     setSelectedLeadId(match.id);
     setIsLeadDetailsOpen(true);
-  }, [leadList]);
+  }, [leadList, remoteCrm]);
 
   const campaignLeads = useMemo(
     () => leadList.filter((lead) => !lead.imported),
@@ -905,6 +1063,13 @@ export default function CRMLeadsPage() {
       matchesDepositPhase
     );
   });
+  const remoteProspects = Boolean(remoteCrm) && activeTab === "prospects";
+  const tableLeads = remoteProspects
+    ? leadList.filter((lead) => !lead.imported)
+    : filteredLeads;
+  const listIsEmpty = remoteProspects
+    ? (remoteCrm?.total || 0) === 0
+    : scopeLeads.length === 0;
 
   useLayoutEffect(() => {
     if (!isLeadDetailsOpen || !selectedLeadId) {
@@ -1980,7 +2145,13 @@ export default function CRMLeadsPage() {
             }}
           >
             CRM Imports
-            {importedLeads.length > 0 ? ` (${importedLeads.length})` : ""}
+            {remoteProspects
+              ? remoteCrm && remoteCrm.importedCount > 0
+                ? ` (${remoteCrm.importedCount})`
+                : ""
+              : importedLeads.length > 0
+                ? ` (${importedLeads.length})`
+                : ""}
           </CRMTabButton>
           <CRMTabButton
             active={activeTab === "deposits"}
@@ -1990,7 +2161,13 @@ export default function CRMLeadsPage() {
             }}
           >
             Gestion des acomptes
-            {depositLeads.length > 0 ? ` (${depositLeads.length})` : ""}
+            {remoteProspects
+              ? remoteCrm && remoteCrm.depositCount > 0
+                ? ` (${remoteCrm.depositCount})`
+                : ""
+              : depositLeads.length > 0
+                ? ` (${depositLeads.length})`
+                : ""}
           </CRMTabButton>
           <CRMTabButton
             active={activeTab === "kpi"}
@@ -2000,7 +2177,7 @@ export default function CRMLeadsPage() {
           </CRMTabButton>
         </div>
 
-        {activeTab === "prospects" && importCandidates.length > 0 ? (
+        {activeTab === "prospects" && !remoteProspects && importCandidates.length > 0 ? (
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
             {importCandidates.length} prospect{importCandidates.length > 1 ? "s" : ""} ressemble{importCandidates.length > 1 ? "nt" : ""} à d’anciens imports, sans origine d’import enregistrée.{" "}
             <button
@@ -2029,6 +2206,7 @@ export default function CRMLeadsPage() {
           <>
             <DashboardCards
               leads={scopeLeads}
+              counts={remoteProspects ? remoteCrm?.counts : undefined}
               activeStatus={filters.status}
               activeQuickFilter={quickDateFilter}
               onQuickFilter={(quickFilter) => {
@@ -2134,7 +2312,7 @@ export default function CRMLeadsPage() {
                   automatiquement, sans doublon avec le CRM.
                 </p>
               </div>
-            ) : scopeLeads.length === 0 ? (
+            ) : listIsEmpty ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
                 <p className="text-lg font-black text-slate-950">
                   Aucun prospect pour le moment
@@ -2149,7 +2327,7 @@ export default function CRMLeadsPage() {
               </div>
             ) : (
               <>
-            {visibleDuplicateGroups.length > 0 && (
+            {visibleDuplicateGroups.length > 0 && !remoteProspects && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-slate-900 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -2212,7 +2390,24 @@ export default function CRMLeadsPage() {
             >
               <section className="min-w-0">
                 <ProspectsTable
-                  leads={filteredLeads}
+                  leads={tableLeads}
+                  remotePage={
+                    remoteProspects && remoteCrm
+                      ? {
+                          total: remoteCrm.total,
+                          page: remoteCrm.page,
+                          pageSize: remoteCrm.pageSize,
+                          onPage: (page) => {
+                            remotePageRef.current = page;
+                            void refreshCrmLeads();
+                          },
+                          onPageSize: () => {
+                            remotePageRef.current = 0;
+                            void refreshCrmLeads();
+                          },
+                        }
+                      : undefined
+                  }
                   sortBy={filters.sortBy}
                   selectedLead={selectedLead}
                   isLeadDetailsOpen={isLeadDetailsOpen}

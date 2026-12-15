@@ -1,0 +1,107 @@
+/**
+ * Empêche deux réservations simultanées du même créneau.
+ * N'autorise personne de plus, et n'enlève personne : si la table n'existe pas
+ * ou si l'écriture échoue pour une autre raison, la réservation continue
+ * avec le contrôle déjà en place. Un créneau n'est confirmé qu'après l'insert.
+ */
+const CLAIM_MS = 15 * 1000;
+
+function isMissingRelation(error) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    /does not exist|schema cache|could not find the table/i.test(message)
+  );
+}
+
+function isDuplicate(error) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return code === "23505" || /duplicate key|unique constraint/i.test(message);
+}
+
+function bookingMayConfirm(saved) {
+  return saved === true;
+}
+
+async function reserveSlot(supabase, slot) {
+  const row = {
+    center_id: String(slot?.centerId || ""),
+    room_key: String(slot?.roomKey || "none"),
+    appointment_date: String(slot?.date || ""),
+    starts_at: String(slot?.start || ""),
+    claimed_until: new Date(Date.now() + CLAIM_MS).toISOString(),
+  };
+  if (!row.center_id || !row.appointment_date || !row.starts_at || !supabase?.from) {
+    return { claimed: false, taken: false, row: null };
+  }
+  try {
+    const { error } = await supabase.from("seya_slot_claims").insert(row);
+    if (!error) {
+      return { claimed: true, taken: false, row };
+    }
+    if (isDuplicate(error)) {
+      return { claimed: false, taken: true, row: null };
+    }
+    if (!isMissingRelation(error)) {
+      console.error("[seya/slot] claim", error.message);
+    }
+    return { claimed: false, taken: false, row: null };
+  } catch (error) {
+    console.error("[seya/slot] claim", error instanceof Error ? error.message : error);
+    return { claimed: false, taken: false, row: null };
+  }
+}
+
+async function releaseSlot(supabase, row) {
+  if (!row?.center_id || !supabase?.from) {
+    return;
+  }
+  try {
+    await supabase
+      .from("seya_slot_claims")
+      .delete()
+      .eq("center_id", row.center_id)
+      .eq("room_key", row.room_key)
+      .eq("appointment_date", row.appointment_date)
+      .eq("starts_at", row.starts_at);
+  } catch {
+    // Le bail expire tout seul.
+  }
+}
+
+/**
+ * insert() doit renvoyer true seulement si la ligne de rendez-vous est enregistrée.
+ * Sinon aucune confirmation n'est produite.
+ */
+async function guardBooking(supabase, enabled, slot, insert) {
+  let claim = null;
+  try {
+    if (enabled) {
+      claim = await reserveSlot(supabase, slot);
+      if (claim.taken) {
+        const error = new Error("slot_taken");
+        error.code = "slot_taken";
+        throw error;
+      }
+    }
+    const saved = await insert();
+    if (!bookingMayConfirm(saved)) {
+      throw new Error("slot_not_saved");
+    }
+    return { saved: true };
+  } finally {
+    if (claim?.claimed) {
+      await releaseSlot(supabase, claim.row);
+    }
+  }
+}
+
+module.exports = {
+  bookingMayConfirm,
+  guardBooking,
+  releaseSlot,
+  reserveSlot,
+};

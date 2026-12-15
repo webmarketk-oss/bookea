@@ -31,7 +31,36 @@ async function welcomeNewLead(
     return { sent: false, skipped: "no_phone" };
   }
 
-  const latest = await readCenterSeya(supabase, center.id);
+  const { flagsFromSettings } = require("./egress-flags");
+  let latest = null;
+  let periodCount;
+  let pilotWrite = false;
+  if (
+    flagsFromSettings(center?.settings).singleThread &&
+    (await require("./due-queue").centerIndexReady(supabase, center.id))
+  ) {
+    const { countPeriodConversations, loadCenterThread } = require("./conversation-source");
+    const loaded = await loadCenterThread(supabase, center.id, {
+      leadId: context.leadId,
+      phone: context.phone,
+    });
+    periodCount = await countPeriodConversations(supabase, center.id, center.settings);
+    if (!loaded.failed && periodCount != null && center.settings) {
+      latest = {
+        settings: center.settings,
+        seya: {
+          ...(center.settings.seya || {}),
+          conversations: loaded.conversation ? [loaded.conversation] : [],
+        },
+      };
+      pilotWrite = true;
+    }
+  }
+  if (!latest) {
+    latest = await readCenterSeya(supabase, center.id);
+    periodCount = undefined;
+    pilotWrite = false;
+  }
   const seya = latest.seya;
   if (isSeyaWelcomeOff(seya, center?.name, latest.settings)) {
     return {
@@ -57,7 +86,7 @@ async function welcomeNewLead(
       sendAt: existing.welcomeSendAt,
     };
   }
-  if (isNewSeyaConversationBlocked(latest.settings, conversations, existing, center?.name)) {
+  if (isNewSeyaConversationBlocked(latest.settings, conversations, existing, center?.name, periodCount)) {
     return { sent: false, skipped: "conversation_cap" };
   }
 
@@ -104,14 +133,18 @@ async function welcomeNewLead(
     updatedAt: now.toISOString(),
   };
 
-  await writeSeyaConversations(
-    supabase,
-    center.id,
-    persistableConversations([
-      next,
-      ...conversations.filter((item) => !isSameSeyaConversation(item, next)),
-    ]),
-  );
+  if (pilotWrite) {
+    await require("./due-queue").writePilotConversations(supabase, center, [next], now);
+  } else {
+    await writeSeyaConversations(
+      supabase,
+      center.id,
+      persistableConversations([
+        next,
+        ...conversations.filter((item) => !isSameSeyaConversation(item, next)),
+      ]),
+    );
+  }
 
   return {
     sent: false,
@@ -141,6 +174,8 @@ async function sendDueWelcomes(
     : [];
   const sent = [];
   const nextConversations = [];
+  let uncertain = 0;
+  let pending = 0;
   let changed = false;
   let crmHold = null;
 
@@ -164,7 +199,21 @@ async function sendDueWelcomes(
       continue;
     }
 
-    const again = await readCenterSeya(supabase, center.id);
+    let again = preloaded?.pilot
+      ? { settings: preloaded.settings, seya: preloaded.seya }
+      : await readCenterSeya(supabase, center.id);
+    if (preloaded?.pilot) {
+      const fresh = await refreshPilotWelcome(supabase, center, updated, now);
+      if (fresh.head) {
+        again = fresh.head;
+      }
+      if (fresh.stop) {
+        updated = fresh.conversation;
+        nextConversations.push(updated);
+        changed = changed || fresh.changed;
+        continue;
+      }
+    }
     if (isSeyaWelcomeOff(again.seya, center?.name, again.settings)) {
       nextConversations.push(updated);
       continue;
@@ -179,10 +228,36 @@ async function sendDueWelcomes(
       continue;
     }
 
-    const result = await sendWhatsApp(updated.phone, opening, {
-      ...welcomeTemplateExtras(again.seya, updated, center),
-      preferTemplate: true,
+    const { confirmOutboundText, deliverOnce } = require("./outbound-receipt");
+    const { mirrorConversationKey } = require("./conversation-mirror");
+    const conversationKey =
+      mirrorConversationKey(updated) || String(updated.leadId || updated.phone || "");
+    const result = await deliverOnce({
+      supabase,
+      centerId: center.id,
+      dedupeKey: `welcome:${conversationKey}`,
+      purpose: "welcome",
+      now,
+      confirm: () => confirmOutboundText(supabase, center.id, updated, opening),
+      send: () =>
+        sendWhatsApp(updated.phone, opening, {
+          ...welcomeTemplateExtras(again.seya, updated, center),
+          preferTemplate: true,
+        }),
     });
+    if (result?.pending || result?.uncertain) {
+      if (result.uncertain) {
+        uncertain += 1;
+      } else {
+        pending += 1;
+      }
+      nextConversations.push(updated);
+      continue;
+    }
+    if (result?.alreadyStored) {
+      nextConversations.push(updated);
+      continue;
+    }
 
     if (result.sent) {
       if (result.via === "template" && String(result.text || "").trim()) {
@@ -219,7 +294,15 @@ async function sendDueWelcomes(
     nextConversations.push(updated);
   }
 
-  if (changed) {
+  if (preloaded?.pilot) {
+    preloaded.seya.conversations = nextConversations;
+    const { touchSchedule, writePilotConversations } = require("./due-queue");
+    if (changed) {
+      await writePilotConversations(supabase, center, nextConversations, now);
+    } else if (nextConversations.length) {
+      await touchSchedule(supabase, center, nextConversations, now);
+    }
+  } else if (changed) {
     await writeSeyaConversations(
       supabase,
       center.id,
@@ -228,6 +311,8 @@ async function sendDueWelcomes(
   }
   await markMessagedNouveauLeads(supabase, center.id, nextConversations);
 
+  Object.defineProperty(sent, "uncertain", { value: uncertain });
+  Object.defineProperty(sent, "pending", { value: pending });
   return sent;
 }
 
@@ -266,6 +351,53 @@ function replaceLastSeyaText(messages, previousText, text) {
     }
   }
   return list;
+}
+
+async function refreshPilotWelcome(supabase, center, conversation, now) {
+  let head = null;
+  try {
+    const { readCenterSeyaHead } = require("./center-schedule");
+    const loadedHead = await readCenterSeyaHead(supabase, center?.id);
+    if (loadedHead?.seya) {
+      head = { settings: loadedHead.settings, seya: loadedHead.seya };
+    }
+  } catch {
+    head = null;
+  }
+  try {
+    const { loadCenterThread } = require("./conversation-source");
+    const loaded = await loadCenterThread(supabase, center?.id, {
+      leadId: conversation?.leadId,
+      phone: conversation?.phone,
+    });
+    const thread = loaded && !loaded.failed ? loaded.conversation : null;
+    if (!thread) {
+      return { head, stop: false, changed: false, conversation };
+    }
+    const leadReplied = (thread.messages || []).some((item) => item.author === "lead");
+    if (leadReplied) {
+      return {
+        head,
+        stop: true,
+        changed: true,
+        conversation: { ...conversation, welcomeSendAt: null },
+      };
+    }
+    if (!isWelcomeDue(thread, now)) {
+      const leftQueue = thread.status !== "À envoyer";
+      return {
+        head,
+        stop: true,
+        changed: leftQueue,
+        conversation: leftQueue
+          ? { ...conversation, status: thread.status, welcomeSendAt: null }
+          : conversation,
+      };
+    }
+  } catch {
+    return { head, stop: false, changed: false, conversation };
+  }
+  return { head, stop: false, changed: false, conversation };
 }
 
 function isPendingWelcome(conversation) {

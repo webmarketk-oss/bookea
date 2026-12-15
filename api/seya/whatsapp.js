@@ -678,6 +678,20 @@ async function resolveInboundContext(supabase, phone) {
     : { context: null, route: "none" };
 }
 
+async function saveCenterThreads(supabase, center, conversations) {
+  if (center?._pilotThread) {
+    const wrote = await require("./due-queue").writePilotConversations(
+      supabase,
+      center,
+      conversations,
+    );
+    if (wrote?.ok) {
+      return;
+    }
+  }
+  await writeSeyaConversations(supabase, center.id, conversations);
+}
+
 async function recordFailedInbound(supabase, incoming, trace, error) {
   const centerId =
     trace.centerId || (await contextFromSeyaThread(supabase, incoming.phone))?.centerId;
@@ -768,7 +782,7 @@ async function recordInboundWithoutReply(supabase, center, seya, context, incomi
     welcomeSendAt: null,
     updatedAt: new Date().toISOString(),
   };
-  await writeSeyaConversations(supabase, center.id, [next]);
+  await saveCenterThreads(supabase, center, [next]);
   return true;
 }
 
@@ -806,12 +820,33 @@ async function handleIncoming(
   }
 
   const publicSettings = asRecord(asRecord(center.settings).public);
+  const seyaBase = asRecord(asRecord(center.settings).seya);
+  let sourced = null;
+  const { flagsFromSettings } = require("./egress-flags");
+  if (flagsFromSettings(center.settings).singleThread) {
+    const { centerIndexReady } = require("./due-queue");
+    if (await centerIndexReady(supabase, center.id)) {
+      const { countPeriodConversations, loadCenterThread } = require("./conversation-source");
+      const loaded = await loadCenterThread(supabase, center.id, {
+        leadId: context.leadId,
+        phone: incoming.phone,
+      });
+      const periodCount = await countPeriodConversations(supabase, center.id, center.settings);
+      if (!loaded.failed && periodCount != null) {
+        sourced = {
+          ...seyaBase,
+          conversations: loaded.conversation ? [loaded.conversation] : [],
+        };
+        center._pilotThread = true;
+        center._periodCount = periodCount;
+      }
+    }
+  }
+  if (!sourced) {
+    sourced = await withConversationSource(supabase, center.id, seyaBase);
+  }
   const seya = {
-    ...(await withConversationSource(
-      supabase,
-      center.id,
-      asRecord(asRecord(center.settings).seya),
-    )),
+    ...sourced,
     catalogServices: Array.isArray(publicSettings.services)
       ? publicSettings.services
       : [],
@@ -835,7 +870,15 @@ async function handleIncoming(
     conversations.find((item) => item.leadId === context.leadId) ||
     conversations.find((item) => last9Phone(item.phone) === phoneKey);
   if (!existing) {
-    if (isNewSeyaConversationBlocked(center.settings, conversations, null, center.name)) {
+    if (
+      isNewSeyaConversationBlocked(
+        center.settings,
+        conversations,
+        null,
+        center.name,
+        center._periodCount,
+      )
+    ) {
       return {
         phone: incoming.phone,
         routed: true,
@@ -926,7 +969,7 @@ async function handleIncoming(
         trace.sentTexts.push(lastSeya.text);
         existing.sendError = null;
         existing.lastInboundIds = inboundIds;
-        await writeSeyaConversations(supabase, center.id, [
+        await saveCenterThreads(supabase, center, [
           existing,
           ...conversations.filter((item) => !isSameSeyaConversation(item, existing)),
         ]);
@@ -974,7 +1017,7 @@ async function handleIncoming(
     }
     next.sendError = sent.sent ? null : deliveryAlert("send", sent.error || sent.reason);
     trace.stage = "save";
-    await writeSeyaConversations(supabase, center.id, [
+    await saveCenterThreads(supabase, center, [
       next,
       ...conversations.filter((item) => !isSameSeyaConversation(item, next)),
     ]);
@@ -1049,7 +1092,7 @@ async function handleIncoming(
       next.sendError = null;
     }
     trace.stage = "save";
-    await writeSeyaConversations(supabase, center.id, [
+    await saveCenterThreads(supabase, center, [
       next,
       ...conversations.filter((item) => !isSameSeyaConversation(item, next)),
     ]);
@@ -1351,10 +1394,19 @@ async function handleIncoming(
 
   trace.stage = "send";
   const sendResults = [];
+  const { confirmOutboundText, deliverOnce, replyDedupeKey } = require("./outbound-receipt");
   for (const text of uniqueOutgoing) {
-    const sent = await sendWithRetry(incoming.phone, text, {
-      ...sendExtras,
-      treatment: next.qualification?.need || sendExtras.treatment,
+    const sent = await deliverOnce({
+      supabase,
+      centerId: center.id,
+      dedupeKey: replyDedupeKey(incoming.messageId, text),
+      purpose: "reply",
+      confirm: () => confirmOutboundText(supabase, center.id, existing, text),
+      send: () =>
+        sendWithRetry(incoming.phone, text, {
+          ...sendExtras,
+          treatment: next.qualification?.need || sendExtras.treatment,
+        }),
     });
     sendResults.push(sent);
     if (sent?.sent) {
@@ -1362,7 +1414,7 @@ async function handleIncoming(
     }
   }
   next.messages = markDelivery(next.messages, sendResults);
-  const failed = sendResults.find((item) => !item?.sent);
+  const failed = sendResults.find((item) => !item?.sent && !item?.pending && !item?.uncertain);
   next.sendError = failed
     ? deliveryAlert("send", failed.error || failed.reason)
     : null;
@@ -1392,7 +1444,7 @@ async function handleIncoming(
     ...conversations.filter((item) => !isSameSeyaConversation(item, next)),
   ]);
 
-  await writeSeyaConversations(supabase, center.id, saved);
+  await saveCenterThreads(supabase, center, saved);
 
   return {
     phone: incoming.phone,
@@ -1635,6 +1687,18 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     throw new Error("slot_taken");
   }
 
+  const { flagsFromSettings } = require("./egress-flags");
+  const { guardBooking } = require("./slot-claim");
+  await guardBooking(
+    supabase,
+    flagsFromSettings({ seya }).singleThread === true,
+    {
+      centerId,
+      roomKey: String(resources.room?.id || resources.cabinId || "none"),
+      date: slotDate(slot.date),
+      start,
+    },
+    async () => {
   if (own?.id) {
     const now = new Date().toISOString();
     const history = Array.isArray(own.status_history) ? own.status_history : [];
@@ -1693,6 +1757,9 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
       throw new Error(error.message);
     }
   }
+  return true;
+    },
+  );
 
   const leadStatus = await markLeadBookedBySeya(
     supabase,

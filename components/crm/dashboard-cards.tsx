@@ -33,6 +33,7 @@ const rdvBookedSubtitle = "Y compris devis, vendu, annulation, PVPP";
 
 type DashboardCardsProps = {
   leads: Lead[];
+  counts?: Record<string, number>;
   activeStatus: "Tous" | LeadStatus;
   onStatusFilter: (status: "Tous" | LeadStatus) => void;
   activeQuickFilter: CrmQuickFilter;
@@ -40,6 +41,7 @@ type DashboardCardsProps = {
 };
 
 type StatCard = {
+  id: string;
   title: string;
   value: number;
   subtitle?: string;
@@ -51,6 +53,7 @@ type StatCard = {
 
 export default function DashboardCards({
   leads,
+  counts,
   activeStatus,
   onStatusFilter,
   activeQuickFilter,
@@ -66,6 +69,7 @@ export default function DashboardCards({
 
   const acquisitionStats: StatCard[] = [
     {
+      id: "acquiredToday",
       title: "Nouveaux",
       value: leads.filter((lead) => isLeadCreatedOn(lead, today)).length,
       subtitle: "Prospects acquis aujourd'hui",
@@ -74,6 +78,7 @@ export default function DashboardCards({
       quickFilter: "Aujourd'hui",
     },
     {
+      id: "acquiredYesterday",
       title: "Hier",
       value: leads.filter((lead) => isLeadCreatedOn(lead, yesterday)).length,
       subtitle: "Prospects acquis hier",
@@ -82,6 +87,7 @@ export default function DashboardCards({
       quickFilter: "Hier",
     },
     {
+      id: "acquired7d",
       title: "7 derniers jours",
       value: leads.filter((lead) =>
         isLeadCreatedBetween(lead, sevenDaysAgo, today),
@@ -92,6 +98,7 @@ export default function DashboardCards({
       quickFilter: "7 derniers jours",
     },
     {
+      id: "acquiredMonth",
       title: "Ce mois",
       value: leads.filter((lead) => isLeadCreatedSince(lead, monthStart)).length,
       subtitle: "Depuis le 1er du mois",
@@ -103,6 +110,7 @@ export default function DashboardCards({
 
   const rdvStats: StatCard[] = [
     {
+      id: "rdvToday",
       title: "RDV pris aujourd'hui",
       value: leads.filter((lead) => isLeadRdvTakenOn(lead, today)).length,
       subtitle: rdvBookedSubtitle,
@@ -111,6 +119,7 @@ export default function DashboardCards({
       quickFilter: "RDV aujourd'hui",
     },
     {
+      id: "rdvYesterday",
       title: "RDV pris hier",
       value: leads.filter((lead) => isLeadRdvTakenOn(lead, yesterday)).length,
       subtitle: rdvBookedSubtitle,
@@ -119,6 +128,7 @@ export default function DashboardCards({
       quickFilter: "RDV hier",
     },
     {
+      id: "rdv7d",
       title: "RDV pris 7 jours",
       value: leads.filter((lead) =>
         isLeadRdvTakenBetween(lead, sevenDaysAgo, today),
@@ -129,6 +139,7 @@ export default function DashboardCards({
       quickFilter: "RDV 7 jours",
     },
     {
+      id: "rdvMonth",
       title: "Tous les RDV pris",
       value: leads.filter((lead) =>
         isLeadRdvTakenBetween(lead, monthStart, monthEnd),
@@ -139,6 +150,7 @@ export default function DashboardCards({
       quickFilter: "RDV ce mois",
     },
     {
+      id: "acomptePending",
       title: "Acompte envoyé",
       value: leads.filter(
         (lead) => lead.status === "Acompte envoyé" || lead.status === "Acompte en attente",
@@ -152,6 +164,7 @@ export default function DashboardCards({
 
   const followUpStats: StatCard[] = [
     {
+      id: "statusNouveau",
       title: "Nouveaux",
       value: leads.filter((lead) => lead.status === "Nouveau").length,
       subtitle: "Encore en statut Nouveau",
@@ -160,6 +173,7 @@ export default function DashboardCards({
       status: "Nouveau",
     },
     {
+      id: "followUp3m",
       title: "À recontacter",
       value: leads.filter(
         (lead) =>
@@ -172,6 +186,7 @@ export default function DashboardCards({
       status: "À relancer",
     },
     {
+      id: "willReturn3m",
       title: "Reviendra vers nous",
       value: leads.filter(
         (lead) =>
@@ -184,6 +199,7 @@ export default function DashboardCards({
       status: "Reviendra vers nous",
     },
     {
+      id: "acompteReceivedToday",
       title: "Acompte reçu aujd",
       value: leads.filter((lead) => isLeadAcompteReceivedOn(lead, today)).length,
       icon: CircleCheck,
@@ -191,6 +207,7 @@ export default function DashboardCards({
       quickFilter: "Acompte reçu aujourd'hui",
     },
     {
+      id: "lost3m",
       title: "Perdus",
       value: leads.filter((lead) =>
         (inactiveLeadStatuses.includes(lead.status) || lead.status === "Annulation") &&
@@ -207,7 +224,7 @@ export default function DashboardCards({
     <div className="space-y-5">
       <StatGroup title="Prospects acquis" cards={acquisitionStats} columns="xl:grid-cols-4">
         {(stat) =>
-          renderStatCard(stat, activeStatus, activeQuickFilter, onStatusFilter, onQuickFilter)
+          renderStatCard(counted(stat, counts), activeStatus, activeQuickFilter, onStatusFilter, onQuickFilter)
         }
       </StatGroup>
       <StatGroup
@@ -217,16 +234,23 @@ export default function DashboardCards({
         columns="xl:grid-cols-5"
       >
         {(stat) =>
-          renderStatCard(stat, activeStatus, activeQuickFilter, onStatusFilter, onQuickFilter)
+          renderStatCard(counted(stat, counts), activeStatus, activeQuickFilter, onStatusFilter, onQuickFilter)
         }
       </StatGroup>
       <StatGroup title="Suivi" cards={followUpStats} columns="xl:grid-cols-5">
         {(stat) =>
-          renderStatCard(stat, activeStatus, activeQuickFilter, onStatusFilter, onQuickFilter)
+          renderStatCard(counted(stat, counts), activeStatus, activeQuickFilter, onStatusFilter, onQuickFilter)
         }
       </StatGroup>
     </div>
   );
+}
+
+function counted(stat: StatCard, counts?: Record<string, number>) {
+  if (counts && Object.prototype.hasOwnProperty.call(counts, stat.id)) {
+    return { ...stat, value: counts[stat.id] };
+  }
+  return stat;
 }
 
 function StatGroup({
@@ -273,7 +297,7 @@ function renderStatCard(
 
   return (
     <button
-      key={stat.title}
+      key={stat.id}
       type="button"
       onClick={() => {
         if (stat.quickFilter) {

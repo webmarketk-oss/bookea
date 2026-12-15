@@ -182,7 +182,7 @@ const ConversationRow = memo(function ConversationRow({
         </p>
         <span className="shrink-0 text-[11px] font-medium text-slate-400">
           {conversation.sendError || conversation.teamHandoff?.status === "failed" ? "⚠️ " : ""}
-          {conversation.messages.length}
+          {conversation.messageCount ?? conversation.messages.length}
         </span>
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-2">

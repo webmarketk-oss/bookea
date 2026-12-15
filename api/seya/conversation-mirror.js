@@ -139,18 +139,70 @@ async function upsertMirrorRows(supabase, rows) {
  * Une ligne déjà connue n'est remplacée que si personne ne l'a modifiée depuis la lecture
  * (versions = clé → updated_at lu) ; sinon { conflict: true } pour relire et recommencer.
  */
-async function writeConversationRows(supabase, centerId, versions, changed) {
-  const rows = uniqueRows(changed.map((item) => toMirrorRow(centerId, item)));
+const SCHEDULE_FIELDS = [
+  "welcome_due_at",
+  "relance_due_at",
+  "started_at",
+  "list_view",
+  "schedule_checked_at",
+  "claimed_until",
+];
+
+function withoutScheduleFields(row) {
+  const next = { ...row };
+  for (const field of SCHEDULE_FIELDS) {
+    delete next[field];
+  }
+  return next;
+}
+
+function isMissingScheduleColumn(error) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    /column .* does not exist|could not find the/i.test(message)
+  );
+}
+
+async function writeConversationRows(supabase, centerId, versions, changed, options = {}) {
+  const built = changed.map((item) => {
+    const row = toMirrorRow(centerId, item);
+    if (!options.schedule) {
+      return row;
+    }
+    const { scheduleColumns } = require("./due-schedule");
+    return {
+      ...row,
+      ...scheduleColumns(item, options.now || new Date(), options.extras || {}),
+      claimed_until: null,
+    };
+  });
+  const rows = uniqueRows(built);
+  let scheduled = Boolean(options.schedule);
   for (const row of rows) {
     const known = versions.get(row.conversation_key);
     if (known) {
-      const { data, error } = await supabase
+      let payload = row;
+      let { data, error } = await supabase
         .from(TABLE)
-        .update(row)
+        .update(payload)
         .eq("center_id", String(centerId))
         .eq("conversation_key", row.conversation_key)
         .eq("updated_at", known)
         .select("id");
+      if (error && scheduled && isMissingScheduleColumn(error)) {
+        scheduled = false;
+        payload = withoutScheduleFields(row);
+        ({ data, error } = await supabase
+          .from(TABLE)
+          .update(payload)
+          .eq("center_id", String(centerId))
+          .eq("conversation_key", row.conversation_key)
+          .eq("updated_at", known)
+          .select("id"));
+      }
       if (error) {
         return { ok: false, conflict: false, error };
       }
@@ -159,14 +211,22 @@ async function writeConversationRows(supabase, centerId, versions, changed) {
       }
       continue;
     }
-    const { error } = await supabase
+    let payload = row;
+    let { error } = await supabase
       .from(TABLE)
-      .upsert(row, { onConflict: "center_id,conversation_key" });
+      .upsert(payload, { onConflict: "center_id,conversation_key" });
+    if (error && scheduled && isMissingScheduleColumn(error)) {
+      scheduled = false;
+      payload = withoutScheduleFields(row);
+      ({ error } = await supabase
+        .from(TABLE)
+        .upsert(payload, { onConflict: "center_id,conversation_key" }));
+    }
     if (error) {
       return { ok: false, conflict: false, error };
     }
   }
-  return { ok: true, conflict: false, written: rows.length };
+  return { ok: true, conflict: false, written: rows.length, scheduled };
 }
 
 /** Après une écriture des réglages : copie seulement les conversations modifiées. */

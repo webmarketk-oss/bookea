@@ -67,10 +67,12 @@ import {
 } from "@/lib/lead-practitioner";
 import { threadWhatsAppMessages, type WhatsAppThread } from "@/lib/lead-whatsapp";
 import {
+  loadConversationList,
   loadTableConversations,
   readsFromTable,
   withConversationSource,
 } from "@/api/seya/conversation-source";
+import { readCenterEgressFlags } from "@/lib/center-egress";
 import type {
   Lead,
   LeadActivity,
@@ -441,6 +443,117 @@ async function readCrmLeads(): Promise<CrmLeadsResult> {
   };
 }
 
+export async function loadCrmLeadPage(input: {
+  page: number;
+  pageSize: number;
+  statuses: string[] | null;
+  imported: boolean | null;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  rdvFrom?: string | null;
+  rdvTo?: string | null;
+  today: string;
+  timeZone: string;
+  sortBy?: "created" | "updated";
+}): Promise<{ center: CrmCenterContext; leads: Lead[]; total: number }> {
+  const supabase = createClient();
+  const context = await getCrmCenterContext(supabase);
+  const pageSize = Math.min(100, Math.max(1, input.pageSize));
+  const offset = Math.max(0, input.page) * pageSize;
+  const { data, error } = await supabase.rpc("bookea_lead_page", {
+    p_center_id: context.centerId,
+    p_offset: offset,
+    p_limit: pageSize,
+    p_statuses: input.statuses,
+    p_imported: input.imported,
+    p_created_from: input.createdFrom || null,
+    p_created_to: input.createdTo || null,
+    p_rdv_from: input.rdvFrom || null,
+    p_rdv_to: input.rdvTo || null,
+    p_today: input.today,
+    p_timezone: input.timeZone || "Europe/Paris",
+    p_sort: input.sortBy === "updated" ? "updated" : "created",
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  const pageRows = (data || []) as Array<{ id: string; total: number | string }>;
+  const total = Number(pageRows[0]?.total || 0);
+  const ids = pageRows.map((row) => String(row.id)).filter(Boolean);
+  if (!ids.length) {
+    return { center: context, leads: [], total };
+  }
+  const loaded = await withRecallTimeSelect(LEAD_LIST_SELECT, async (select) => {
+    const { data, error: leadError } = await supabase
+      .from("leads")
+      .select(select)
+      .eq("center_id", context.centerId)
+      .in("id", ids)
+      .in("lead_events.event_type", LIST_EVENT_TYPES);
+    if (leadError) {
+      throw new Error(leadError.message);
+    }
+    return (data ?? []) as unknown as LeadRow[];
+  });
+  const byId = new Map(loaded.map((row) => [row.id, row]));
+  const ordered = ids.map((id) => byId.get(id)).filter((row): row is LeadRow => Boolean(row));
+  const { data: appointmentRows } = await supabase
+    .from("appointments")
+    .select("id,lead_id,client_id,created_at,appointment_date,starts_at,duration_minutes,status,notes")
+    .eq("center_id", context.centerId)
+    .in("lead_id", ids);
+  const appointmentsByLead = groupLeadAppointments(
+    (appointmentRows || []) as CenterAppointmentRow[],
+    ordered,
+  );
+  const consentByLead = await loadStoredCallConsents(supabase, context.centerId, ids);
+  return {
+    center: context,
+    total,
+    leads: ordered.map((row) => {
+      const lead = toLead(row, { name: context.centerName, slug: context.centerSlug });
+      const callConsent = lead.callConsent || consentByLead.get(row.id);
+      return {
+        ...lead,
+        ...(callConsent ? { callConsent } : {}),
+        appointments: appointmentsByLead.get(row.id) ?? [],
+      };
+    }),
+  };
+}
+
+export async function loadLeadIdentities(centerId: string) {
+  const supabase = createClient();
+  const rows = await fetchAllRows<{
+    id: string;
+    created_at: string;
+    clients: { phone?: string | null; email?: string | null } | { phone?: string | null; email?: string | null }[] | null;
+  }>((start, end) =>
+    supabase
+      .from("leads")
+      .select("id,created_at,clients(phone,email)")
+      .eq("center_id", centerId)
+      .order("id", { ascending: true })
+      .range(start, end) as PromiseLike<{
+      data: Array<{
+        id: string;
+        created_at: string;
+        clients: { phone?: string | null; email?: string | null } | { phone?: string | null; email?: string | null }[] | null;
+      }> | null;
+      error: { message: string } | null;
+    }>,
+  );
+  return rows.map((row) => {
+    const client = Array.isArray(row.clients) ? row.clients[0] : row.clients;
+    return {
+      id: row.id,
+      phone: client?.phone || "",
+      email: client?.email || "",
+      createdAt: row.created_at,
+    };
+  });
+}
+
 /** Le oui/non peut être dans un ancien commentaire, pas seulement dans le dernier. */
 async function loadStoredCallConsents(
   supabase: SupabaseClient,
@@ -470,6 +583,41 @@ async function loadStoredCallConsents(
     rows.push(...((data ?? []) as typeof rows));
   }
   return callConsentByLead(rows);
+}
+
+/** Une fiche, pour un lien qui pointe hors de la page affichée. */
+export async function loadCrmLeadById(leadId: string): Promise<Lead | null> {
+  const id = String(leadId || "").trim();
+  if (!id) {
+    return null;
+  }
+  const supabase = createClient();
+  const context = await getCrmCenterContext(supabase);
+  let { data, error } = await supabase
+    .from("leads")
+    .select(leadsSelect(LEAD_LIST_SELECT))
+    .eq("id", id)
+    .eq("center_id", context.centerId)
+    .maybeSingle();
+  if (error && missingRecallTime(error.message) && recallTimeSupported) {
+    recallTimeSupported = false;
+    ({ data, error } = await supabase
+      .from("leads")
+      .select(leadsSelect(LEAD_LIST_SELECT))
+      .eq("id", id)
+      .eq("center_id", context.centerId)
+      .maybeSingle());
+  }
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (!data) {
+    return null;
+  }
+  return toLead(data as unknown as LeadRow, {
+    name: context.centerName,
+    slug: context.centerSlug,
+  });
 }
 
 /** Historique complet d’un prospect (commentaires compris), lu à l’ouverture de sa fiche. */
@@ -763,6 +911,20 @@ export async function loadCrmWhatsAppThreads(): Promise<{
   const context = await getCrmCenterContext(supabase);
   // Centre basculé sur la table : on ne relit pas tout le bloc des réglages pour rien.
   if (await readsFromTable(supabase, context.centerId)) {
+    const flags = await readCenterEgressFlags(context.centerId);
+    if (flags.inboxList) {
+      const { count, error: uncheckedError } = await supabase
+        .from("seya_conversations")
+        .select("id", { count: "exact", head: true })
+        .eq("center_id", context.centerId)
+        .is("schedule_checked_at", null);
+      if (!uncheckedError && count === 0) {
+        const list = await loadConversationList(supabase, context.centerId);
+        if (list) {
+          return { centerId: context.centerId, threads: list as WhatsAppThread[] };
+        }
+      }
+    }
     const fromTable = await loadTableConversations(supabase, context.centerId);
     if (fromTable) {
       return {

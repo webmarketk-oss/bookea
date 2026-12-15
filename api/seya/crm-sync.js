@@ -313,7 +313,7 @@ function isCrmRelanceHeld(row, now = new Date()) {
   return Boolean(recall && recall > parisToday(now));
 }
 
-async function loadRelanceHoldKeys(supabase, centerId, now = new Date()) {
+async function loadRelanceHoldKeys(supabase, centerId, now = new Date(), onlyLeadIds) {
   const hold = new Set();
   crmLeadIndexes.set(hold, { ...indexCrmLeads([]), now });
   if (!supabase?.from || !centerId) {
@@ -322,19 +322,35 @@ async function loadRelanceHoldKeys(supabase, centerId, now = new Date()) {
 
   try {
     const rows = [];
-    for (let from = 0; ; from += CRM_PAGE_SIZE) {
-      const query = supabase.from("leads").select(CRM_LEAD_COLUMNS).eq("center_id", centerId);
-      const paged = typeof query.range === "function";
-      const { data, error } = await (paged
-        ? query.order("id").range(from, from + CRM_PAGE_SIZE - 1)
-        : query);
-      if (error) {
-        console.error("[seya/crm-sync] leads", centerId, error.message);
-        return hold;
+    if (Array.isArray(onlyLeadIds)) {
+      const ids = [...new Set(onlyLeadIds.map((id) => String(id || "").trim()).filter(Boolean))];
+      if (ids.length) {
+        const { data, error } = await supabase
+          .from("leads")
+          .select(CRM_LEAD_COLUMNS)
+          .eq("center_id", centerId)
+          .in("id", ids);
+        if (error) {
+          console.error("[seya/crm-sync] leads", centerId, error.message);
+          return hold;
+        }
+        rows.push(...(data || []));
       }
-      rows.push(...(data || []));
-      if (!paged || (data || []).length < CRM_PAGE_SIZE) {
-        break;
+    } else {
+      for (let from = 0; ; from += CRM_PAGE_SIZE) {
+        const query = supabase.from("leads").select(CRM_LEAD_COLUMNS).eq("center_id", centerId);
+        const paged = typeof query.range === "function";
+        const { data, error } = await (paged
+          ? query.order("id").range(from, from + CRM_PAGE_SIZE - 1)
+          : query);
+        if (error) {
+          console.error("[seya/crm-sync] leads", centerId, error.message);
+          return hold;
+        }
+        rows.push(...(data || []));
+        if (!paged || (data || []).length < CRM_PAGE_SIZE) {
+          break;
+        }
       }
     }
     crmLeadIndexes.set(hold, { ...indexCrmLeads(rows), now });

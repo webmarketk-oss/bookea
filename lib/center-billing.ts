@@ -68,6 +68,24 @@ async function persistCenterSettings(
   }
 }
 
+async function clearScheduledSends(
+  supabase: ReturnType<typeof createClient>,
+  centerId: string,
+) {
+  try {
+    await supabase
+      .from("seya_conversations")
+      .update({
+        schedule_checked_at: null,
+        welcome_due_at: null,
+        relance_due_at: null,
+      })
+      .eq("center_id", centerId);
+  } catch {
+    // Colonnes d'échéance absentes : l'envoi relit les réglages du centre.
+  }
+}
+
 export async function setCenterSeyaQuota(
   centerId: string,
   conversationLimit: number | null,
@@ -92,6 +110,7 @@ export async function setCenterSeyaQuota(
     seya,
     seyaQuota: nextQuota,
   });
+  await clearScheduledSends(center.supabase, center.id);
 
   return {
     centerId: center.id,
