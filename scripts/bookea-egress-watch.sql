@@ -2,6 +2,7 @@
 -- Egress facturé : graphique Supabase et durée des fonctions Vercel.
 -- Ici : volume lu par le cron, erreurs, et poids des tables.
 
+-- path = alert : un envoi a échoué ou un pilote a été refusé. Les autres lignes sont le volume lu.
 select path,
        date_trunc('day', started_at) as day,
        sum(rows_read) as rows_read,

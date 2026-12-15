@@ -321,23 +321,55 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
   return { handled: true, sent, failed, rowsRead: loaded.rows.length, fullPass, uncertain, pending };
 }
 
+function anomalyOf(row) {
+  const failed = Number(row?.failed);
+  const note = String(row?.note || "");
+  if (Number.isFinite(failed) && failed > 0) {
+    return "failed";
+  }
+  if (/pilot_error|refused_too_many_pilots/.test(note)) {
+    return "pilot";
+  }
+  return "";
+}
+
+function metricPayload(row, path) {
+  return {
+    job: String(row?.job || "seya"),
+    path: String(path || row?.path || "legacy"),
+    finished_at: new Date().toISOString(),
+    centers: Number.isFinite(row?.centers) ? row.centers : null,
+    rows_read: Number.isFinite(row?.rowsRead) ? row.rowsRead : null,
+    bytes_read: Number.isFinite(row?.bytesRead) ? row.bytesRead : null,
+    sent: Number.isFinite(row?.sent) ? row.sent : null,
+    failed: Number.isFinite(row?.failed) ? row.failed : null,
+    note: String(row?.note || "").slice(0, 300) || null,
+  };
+}
+
 async function recordJobMetric(supabase, row) {
   if (!supabase?.from || Date.now() < metricsDownUntil) {
     return;
   }
   try {
-    const { error } = await supabase.from(METRICS).insert({
-      job: String(row?.job || "seya"),
-      path: String(row?.path || "legacy"),
-      finished_at: new Date().toISOString(),
-      centers: Number.isFinite(row?.centers) ? row.centers : null,
-      rows_read: Number.isFinite(row?.rowsRead) ? row.rowsRead : null,
-      bytes_read: Number.isFinite(row?.bytesRead) ? row.bytesRead : null,
-      sent: Number.isFinite(row?.sent) ? row.sent : null,
-      failed: Number.isFinite(row?.failed) ? row.failed : null,
-      note: String(row?.note || "").slice(0, 300) || null,
-    });
-    if (error && isMissingColumn(error)) {
+    const { error } = await supabase.from(METRICS).insert(metricPayload(row));
+    if (error) {
+      if (isMissingColumn(error)) {
+        metricsDownUntil = Date.now() + 10 * 60 * 1000;
+      }
+      return;
+    }
+    const anomaly = anomalyOf(row);
+    if (!anomaly) {
+      return;
+    }
+    const alert = await supabase.from(METRICS).insert(
+      metricPayload(
+        { ...row, note: `${anomaly} ${String(row?.note || "")}`.trim() },
+        "alert",
+      ),
+    );
+    if (alert?.error && isMissingColumn(alert.error)) {
       metricsDownUntil = Date.now() + 10 * 60 * 1000;
     }
   } catch {
@@ -357,6 +389,7 @@ module.exports = {
   indexCenterBatch,
   passVolume,
   preparePilotCenters,
+  anomalyOf,
   recordJobMetric,
   releaseClaims,
   resetMetricsBackoff,

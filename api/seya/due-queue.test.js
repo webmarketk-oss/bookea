@@ -1,12 +1,15 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const {
+  anomalyOf,
   centerIndexReady,
   claimRow,
   columnsReady,
   indexCenterBatch,
   preparePilotCenters,
+  recordJobMetric,
   releaseClaims,
+  resetMetricsBackoff,
 } = require("./due-queue");
 
 function builder(answer) {
@@ -117,6 +120,33 @@ describe("file d'échéance", () => {
     assert.equal(row.center_id, "center-a");
     await releaseClaims(supabase, [{ id: "thread-1", center_id: "center-b" }]);
     assert.notEqual(row.claimed_until, null);
+  });
+});
+
+describe("alerte de suivi", () => {
+  it("écrit une alerte seulement quand un envoi échoue", async () => {
+    resetMetricsBackoff();
+    const inserts = [];
+    const supabase = {
+      from() {
+        return {
+          insert(row) {
+            inserts.push(row);
+            return Promise.resolve({ error: null });
+          },
+        };
+      },
+    };
+    await recordJobMetric(supabase, { job: "seya_relance", path: "legacy", failed: 0, note: "ok" });
+    await recordJobMetric(supabase, {
+      job: "seya_relance",
+      path: "legacy",
+      failed: 1,
+      note: "errors=1",
+    });
+    assert.deepEqual(inserts.map((row) => row.path), ["legacy", "legacy", "alert"]);
+    assert.equal(anomalyOf({ failed: 0, note: "ok" }), "");
+    assert.match(inserts[2].note, /^failed /);
   });
 });
 
