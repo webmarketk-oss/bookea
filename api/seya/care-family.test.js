@@ -9,6 +9,7 @@ const {
 const {
   resolvePersonName,
   sanitizePersonName,
+  splitPersonName,
 } = require("../../lib/seya-person-name");
 
 const templates = [
@@ -29,6 +30,23 @@ test("Ferrand JFG n’est pas un nom de famille", () => {
 test("un vrai nom de famille est conservé", () => {
   const person = sanitizePersonName("Cynthia", "Martin");
   assert.equal(person.lastName, "Martin");
+});
+
+test("un prénom français avec accent n’est pas coupé", () => {
+  assert.equal(splitPersonName("Frédérique").firstName, "Frédérique");
+  assert.equal(splitPersonName("André").firstName, "André");
+  assert.equal(splitPersonName("décembre").firstName, "décembre");
+  assert.equal(splitPersonName("VirginieBerthoumieu").firstName, "Virginie");
+  assert.equal(splitPersonName("VirginieBerthoumieu").lastName, "Berthoumieu");
+});
+
+test("l’offre collée au nom ne reste pas dans le nom", () => {
+  const person = sanitizePersonName(
+    "Camille",
+    "d écembre -40 Épilation d éfinitive de d écembre -40 de d écembre -40 Camille",
+  );
+  assert.equal(person.firstName, "Camille");
+  assert.equal(person.lastName, "");
 });
 
 test("le champ nom du centre ne devient pas le nom du lead", () => {

@@ -4,6 +4,37 @@ const assert = require("node:assert/strict");
 const { mapIncomingLead, payloadFromBody, seyaWelcomeSkip } = require("./saveleads");
 const { callConsentByLead, callConsentFromNotes } = require("../../lib/call-consent");
 
+test("une landing avec un seul mot et une offre de décembre ne colle pas l’offre au nom", () => {
+  const mapped = mapIncomingLead({
+    first_name: "Camille",
+    last_name: "",
+    email: "camille@example.fr",
+    phone: "0611111111",
+    offre: "Offre de décembre -40",
+    axe: "Laser",
+    commentaire:
+      "Offre de décembre jusqu'à -40 % sur nos forfaits laser + bilan et séance test offerts",
+  });
+  assert.equal(mapped.firstName, "Camille");
+  assert.equal(mapped.lastName, "");
+  assert.equal(mapped.treatment, "Épilation définitive");
+  assert.equal(mapped.campaign, "Offre de décembre -40");
+});
+
+test("une landing avec prénom et nom garde les deux", () => {
+  const mapped = mapIncomingLead({
+    first_name: "Camille",
+    last_name: "Martin",
+    email: "camille.martin@example.fr",
+    phone: "0611111111",
+    offre: "Offre de décembre -40",
+    axe: "Laser",
+    commentaire: "Offre de décembre jusqu'à -40 % sur nos forfaits laser",
+  });
+  assert.equal(mapped.firstName, "Camille");
+  assert.equal(mapped.lastName, "Martin");
+});
+
 test("la campagne prend le champ offre plutôt que Meta Lead Ads", () => {
   const mapped = mapIncomingLead({
     email: "marie@test.fr",

@@ -2,7 +2,7 @@
 const { createClient } = require("@supabase/supabase-js");
 const { careLabelForFamily, inferCareFamily } = require("../seya/care-family");
 const { welcomeNewLead } = require("../seya/welcome");
-const { resolvePersonName } = require("../../lib/seya-person-name");
+const { resolvePersonName, sanitizePersonName } = require("../../lib/seya-person-name");
 const { explicitZonedInstant, leadWriteTimes } = require("../../lib/center-timezone");
 const { findCenterBySlug } = require("./center-slug");
 const { notifyNewLead } = require("../center/_lead-notify");
@@ -708,7 +708,14 @@ function recoverIncomingLead(mapped, fields) {
     /^OFFRE/i.test(String(mapped.campaign || ""));
 
   if (!needsRecovery) {
-    return { ...mapped, phone, email, firstName };
+    const person = sanitizePersonName(firstName, mapped.lastName);
+    return {
+      ...mapped,
+      phone,
+      email,
+      firstName: person.firstName,
+      lastName: person.lastName,
+    };
   }
 
   const blob = stripPlaceholderTokens(
@@ -731,14 +738,15 @@ function recoverIncomingLead(mapped, fields) {
     { full_name: loose.full_name, first_name: firstName },
     pickExact,
   );
+  const person = sanitizePersonName(
+    firstName && firstName !== "Prospect" ? firstName : recovered.firstName || firstName,
+    mapped.lastName || recovered.lastName,
+  );
 
   return {
     ...mapped,
-    firstName:
-      firstName && firstName !== "Prospect"
-        ? firstName
-        : recovered.firstName || "Prospect",
-    lastName: mapped.lastName || recovered.lastName,
+    firstName: person.firstName || "Prospect",
+    lastName: person.lastName,
     phone: phone || loose.phone,
     email: email || loose.email,
     campaign: campaign || loose.offre || mapped.campaign,
