@@ -1,12 +1,20 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { createClient } = require("@supabase/supabase-js");
 const { generateSeyaReply, hasAiKey } = require("./ai");
-const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
+const { inferCareFamily, isGenericWelcomeTemplate, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
 const { pickBookingResources } = require("./axis-resources");
 const { notifyCenterSeyaAction, sendCallbackHandoff } = require("./center-notify");
 const { TEMPLATE_ROLE_ORDER, templateSlotRoles } = require("./template-slots");
 const { withoutTeamQuestion } = require("./center-knowledge");
 const { prospectText } = require("./vocabulary");
+const {
+  graphFailure,
+  headerTextParameter,
+  isGraphRecipient,
+  sanitizeTemplateParameter,
+  toGraphPhone,
+  unsupportedTemplateReason,
+} = require("./graph-error");
 const { isNearDuplicate } = require("./price");
 const {
   BILAN_DURATION_MINUTES,
@@ -156,18 +164,56 @@ async function handler(req, res) {
     }
 
     const supabase = createServiceClient();
-    const results = [];
-
-    for (const message of incoming) {
-      results.push(await handleIncomingQueued(supabase, message));
+    const { acceptInboundBatch } = require("./inbound-queue");
+    const accepted = await acceptInboundBatch(supabase, incoming, (message) =>
+      handleIncomingQueued(supabase, message),
+    );
+    if (accepted.mode === "inline") {
+      return res.status(200).json({
+        received: true,
+        handled: accepted.results.length,
+        results: accepted.results,
+      });
     }
-
-    return res.status(200).json({ received: true, handled: results.length, results });
+    res.status(200).json({
+      received: true,
+      handled: incoming.length,
+      queued: true,
+    });
+    const work = () =>
+      accepted.work().catch((error) => {
+        console.error(
+          "[seya/inbound-queue]",
+          error instanceof Error ? error.message : "queue_failed",
+        );
+      });
+    if (!scheduleAfterAck(work)) {
+      await work();
+    }
+    return;
   } catch (error) {
     console.error("[seya/whatsapp]", error);
     return res.status(500).json({ error: "Unable to handle WhatsApp message" });
   }
 };
+
+function scheduleAfterAck(work) {
+  try {
+    const vercel = require("@vercel/functions");
+    if (typeof vercel.waitUntil === "function") {
+      vercel.waitUntil(Promise.resolve().then(work));
+      return true;
+    }
+  } catch {
+    // Sans le paquet, le message déjà enregistré est repris par le cron.
+  }
+  return false;
+}
+
+async function drainQueuedInbound(supabase) {
+  const { drainDueInbound } = require("./inbound-queue");
+  return drainDueInbound(supabase, (message) => handleIncomingQueued(supabase, message));
+}
 
 function parseBody(body) {
   if (!body) {
@@ -229,24 +275,7 @@ function last9Phone(value) {
 }
 
 function toWhatsAppIntl(phone) {
-  let digits = String(phone || "").replace(/\D/g, "");
-  if (digits.startsWith("00")) {
-    digits = digits.slice(2);
-  }
-  if (digits.startsWith("66") && digits.length >= 10) {
-    return digits;
-  }
-  if (digits.startsWith("33") && digits.length >= 11) {
-    return digits;
-  }
-  if (/^0[67]\d{8}$/.test(digits)) {
-    return `33${digits.slice(1)}`;
-  }
-  if (digits.length >= 11) {
-    return digits;
-  }
-  const last9 = digits.slice(-9);
-  return last9.length === 9 ? `33${last9}` : digits;
+  return toGraphPhone(phone);
 }
 
 function alreadyHandledInbound(conversation, incoming) {
@@ -2033,10 +2062,12 @@ async function sendGraphMessage(phoneNumberId, token, body) {
   );
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const failure = graphFailure(data?.error);
     console.error("[seya/whatsapp] graph send", {
       status: response.status,
-      code: data?.error?.code || null,
-      message: data?.error?.message || null,
+      code: failure.code,
+      cause: failure.cause,
+      template: body?.template?.name || body?.type || "",
     });
   }
   return { ok: response.ok, data };
@@ -2169,9 +2200,9 @@ function pickWelcomeTemplate(templates, extras) {
 function templateParameters(template, vars) {
   const count = templateVarCount(template);
   const values = {
-    firstName: String(vars.firstName || "").trim() || "bonjour",
-    centerName: String(vars.centerName || "").trim() || "notre centre",
-    treatment: String(vars.treatment || "").trim() || "votre soin",
+    firstName: sanitizeTemplateParameter(vars.firstName, "bonjour"),
+    centerName: sanitizeTemplateParameter(vars.centerName, "notre centre"),
+    treatment: sanitizeTemplateParameter(vars.treatment, "votre soin"),
   };
   const roles = templateSlotRoles(template);
   const used = new Set(roles.values());
@@ -2208,13 +2239,22 @@ async function sendTemplateMessage(phoneNumberId, token, intl, template, vars) {
       language: { code: normalizeTemplateLanguage(template.language) },
     },
   };
+  const components = [];
+  const headerText = headerTextParameter(template, vars);
+  if (headerText) {
+    components.push({
+      type: "header",
+      parameters: [{ type: "text", text: headerText }],
+    });
+  }
   if (count > 0) {
-    body.template.components = [
-      {
-        type: "body",
-        parameters: padded.slice(0, count).map((text) => ({ type: "text", text })),
-      },
-    ];
+    components.push({
+      type: "body",
+      parameters: padded.slice(0, count).map((text) => ({ type: "text", text })),
+    });
+  }
+  if (components.length) {
+    body.template.components = components;
   }
 
   return sendGraphMessage(phoneNumberId, token, body);
@@ -2237,6 +2277,16 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
   }
 
   const intl = toWhatsAppIntl(phone);
+  if (!isGraphRecipient(intl)) {
+    return {
+      sent: false,
+      permanent: true,
+      reason: "phone",
+      code: 131009,
+      cause: "phone",
+      error: "Le numéro destinataire n'est pas utilisable sur WhatsApp.",
+    };
+  }
   text = prospectText(text);
   const vars = Object.fromEntries(
     Object.entries(welcomeTemplateVars(extras)).map(([key, value]) => [
@@ -2258,11 +2308,14 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
     }
 
     textError = textResult.data?.error || {};
+    const textFailure = graphFailure(textError);
     if (!isTemplateRequired(textError)) {
       return {
         sent: false,
+        permanent: textFailure.kind === "permanent",
         reason: "send_failed",
-        code: textError.code || null,
+        code: textFailure.code,
+        cause: textFailure.cause,
         error: frenchSendError(textError),
         to: intl,
       };
@@ -2304,6 +2357,31 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
     }
   }
 
+  const blocked = unsupportedTemplateReason(template);
+  if (blocked) {
+    const generic = (listed.templates || []).find(
+      (item) =>
+        isGenericWelcomeTemplate(item.name) &&
+        String(item.status || "").toUpperCase() === "APPROVED" &&
+        item.name !== template.name &&
+        !unsupportedTemplateReason(item),
+    );
+    if (generic) {
+      template = generic;
+    } else {
+      return {
+        sent: false,
+        permanent: true,
+        reason: "template_unsupported",
+        code: 131009,
+        cause: blocked,
+        template: template.name,
+        error: "Ce modèle demande une image ou un bouton variable. Il n'est pas envoyé à Meta.",
+        to: intl,
+      };
+    }
+  }
+
   const templateResult = await sendTemplateMessage(
     phoneNumberId,
     token,
@@ -2322,10 +2400,13 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
     };
   }
 
+  const templateFailure = graphFailure(templateResult.data?.error);
   return {
     sent: false,
+    permanent: templateFailure.kind === "permanent",
     reason: "template_failed",
-    code: templateResult.data?.error?.code || null,
+    code: templateFailure.code,
+    cause: templateFailure.cause,
     error: frenchSendError(templateResult.data?.error, textError.message),
     template: template.name,
     to: intl,
@@ -2353,6 +2434,7 @@ handler.alreadyHandledInbound = alreadyHandledInbound;
 handler.inboundTextFromWhatsApp = inboundTextFromWhatsApp;
 handler.sendWithRetry = sendWithRetry;
 handler.isRetryableSend = isRetryableSend;
+handler.drainQueuedInbound = drainQueuedInbound;
 handler.resolveBookingLead = resolveBookingLead;
 handler.markLeadBookedBySeya = markLeadBookedBySeya;
 module.exports = handler;

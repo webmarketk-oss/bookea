@@ -280,4 +280,87 @@ describe("accusé d'envoi WhatsApp", () => {
     assert.equal(result.sent, true);
     assert.equal(sends, 1);
   });
+
+  it("suspend douze heures un rejet définitif et garde la relance pour un essai plus tard", async () => {
+    const client = receiptClient();
+    const now = new Date("2026-12-16T10:00:00Z");
+    let sends = 0;
+    const send = () => {
+      sends += 1;
+      return { sent: false, permanent: true, code: 131009, cause: "param_invalid" };
+    };
+    const first = await deliverOnce({
+      supabase: client,
+      centerId: "nord",
+      dedupeKey: "welcome:lead-1",
+      purpose: "welcome",
+      now,
+      send,
+    });
+    assert.equal(first.permanent, true);
+    assert.equal(client.rows.get("nord|welcome:lead-1").status, "parked");
+    const second = await deliverOnce({
+      supabase: client,
+      centerId: "nord",
+      dedupeKey: "welcome:lead-1",
+      purpose: "welcome",
+      now: new Date(now.getTime() + 60 * 1000),
+      send,
+    });
+    assert.equal(second.pending, true);
+    assert.equal(sends, 1);
+    const later = await deliverOnce({
+      supabase: client,
+      centerId: "nord",
+      dedupeKey: "welcome:lead-1",
+      purpose: "welcome",
+      now: new Date(now.getTime() + 13 * 60 * 60 * 1000),
+      send: () => {
+        sends += 1;
+        return { sent: true, providerId: "meta-2" };
+      },
+    });
+    assert.equal(later.sent, true);
+    assert.equal(sends, 2);
+  });
+
+  it("après l'essai des douze heures, un rejet définitif n'est plus renvoyé", async () => {
+    const client = receiptClient();
+    const now = new Date("2026-12-16T10:00:00Z");
+    let sends = 0;
+    const send = () => {
+      sends += 1;
+      return { sent: false, permanent: true, code: 131009, cause: "param_invalid" };
+    };
+    await deliverOnce({
+      supabase: client,
+      centerId: "nord",
+      dedupeKey: "relance:lead-9:2",
+      purpose: "relance",
+      now,
+      send,
+    });
+    const retry = await deliverOnce({
+      supabase: client,
+      centerId: "nord",
+      dedupeKey: "relance:lead-9:2",
+      purpose: "relance",
+      now: new Date(now.getTime() + 13 * 60 * 60 * 1000),
+      send,
+    });
+    assert.equal(sends, 2);
+    assert.equal(retry.needsCorrection, true);
+    assert.equal(client.rows.get("nord|relance:lead-9:2").status, "needs_correction");
+    const again = await deliverOnce({
+      supabase: client,
+      centerId: "nord",
+      dedupeKey: "relance:lead-9:2",
+      purpose: "relance",
+      now: new Date(now.getTime() + 48 * 60 * 60 * 1000),
+      send,
+    });
+    assert.equal(again.needsCorrection, true);
+    assert.equal(again.sent, false);
+    assert.equal(sends, 2);
+  });
 });

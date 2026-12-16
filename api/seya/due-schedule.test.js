@@ -102,4 +102,23 @@ describe("échéances Seya", () => {
       );
     }
   });
+
+  it("garde l'historique et sort de la file une relance qui attend une correction", () => {
+    const now = new Date(DAY);
+    const conversation = {
+      ...openConversation("2026-06-08T08:00:00.000Z"),
+      relanceCount: 1,
+      lastRelanceAt: "2026-06-09T08:00:00.000Z",
+      sendError: "needs_correction",
+    };
+    assert.equal(nextRelanceDueAt(conversation, now), null);
+    assert.equal(conversation.relanceCount, 1);
+    assert.equal(conversation.messages.length, 1);
+    const held = {
+      ...openConversation("2026-06-08T08:00:00.000Z"),
+      correctionHoldUntil: "2026-06-10T20:00:00.000Z",
+    };
+    assert.equal(nextRelanceDueAt(held, now), "2026-06-10T20:00:00.000Z");
+    assert.equal(held.messages[0].text, "Bonjour, je peux vous aider ?");
+  });
 });
