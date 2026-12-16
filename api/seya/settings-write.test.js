@@ -361,3 +361,71 @@ test("patchCenterSeya ne touche qu’au centre demandé", async () => {
     "Clermont",
   );
 });
+
+test("une écriture qui remplace seya garde la mission, le template et les relances du centre", async () => {
+  const db = createCasDb({
+    id: "clermont",
+    settings: {
+      agenda: { hours: { mon: "09:00-19:00" } },
+      seya: {
+        seyaMission: "welcome_relance_book",
+        bookAppointment: true,
+        relances: [{ day: 1, text: "relance clermont" }],
+        offerMaps: [{ match: "Soin minceur", template: "seya_acceuil_minceur" }],
+        treatmentBriefs: [{ name: "Soin minceur", brief: "fiche clermont" }],
+        egress: { sqlStats: true },
+        conversations: [{ id: "c1", centerId: "clermont" }],
+      },
+    },
+  });
+
+  await mutateCenterSettings(db, "clermont", (settings) => ({
+    ...settings,
+    seya: { conversations: [{ id: "c1", centerId: "clermont" }, { id: "c2", centerId: "clermont" }] },
+  }));
+
+  const saved = db.centers.get("clermont").settings;
+  assert.equal(saved.seya.seyaMission, "welcome_relance_book");
+  assert.equal(saved.seya.bookAppointment, true);
+  assert.equal(saved.seya.offerMaps[0].template, "seya_acceuil_minceur");
+  assert.equal(saved.seya.treatmentBriefs[0].brief, "fiche clermont");
+  assert.equal(saved.seya.relances[0].text, "relance clermont");
+  assert.equal(saved.seya.egress.sqlStats, true);
+  assert.equal(saved.agenda.hours.mon, "09:00-19:00");
+  assert.equal(saved.seya.conversations.length, 2);
+});
+
+test("un enregistrement explicite de mission et de template reste après relecture", async () => {
+  const db = createCasDb({
+    id: "clermont",
+    settings: {
+      seya: {
+        seyaMission: "qualify_callback",
+        offerMaps: [{ match: "Soin minceur", template: "seya_minceur_jerome" }],
+      },
+    },
+  });
+
+  await mutateCenterSettings(db, "clermont", (settings) => ({
+    ...settings,
+    seya: {
+      ...settings.seya,
+      seyaMission: "welcome_relance_book",
+      bookAppointment: true,
+      offerMaps: [
+        { match: "Soin minceur", template: "seya_acceuil_minceur" },
+        { match: "visage", template: "seya_visage_acceuil" },
+      ],
+    },
+  }));
+
+  const reread = db.centers.get("clermont").settings.seya;
+  assert.equal(reread.seyaMission, "welcome_relance_book");
+  assert.equal(reread.bookAppointment, true);
+  assert.equal(reread.offerMaps[0].template, "seya_acceuil_minceur");
+  assert.equal(reread.offerMaps[1].template, "seya_visage_acceuil");
+  assert.equal(
+    reread.offerMaps.some((item) => item.template === "seya_minceur_jerome"),
+    false,
+  );
+});

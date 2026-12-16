@@ -139,6 +139,34 @@ function offersCallback(text) {
   return CALLBACK_OFFERED.test(normalize(text));
 }
 
+function mentionsCallback(text) {
+  return /rappell/i.test(String(text || ""));
+}
+
+function mentionsSlotAsk(text) {
+  return /disponible|cr[eé]neau|quel jour/i.test(String(text || ""));
+}
+
+/** L’IA ne peut pas remplacer l’étape de la mission enregistrée. */
+function polishedBreaksMission(settings, draft, polished) {
+  const goal = pathGoal(settings);
+  const next = String(polished || "");
+  const previous = String(draft || "");
+  if (goal === "book") {
+    return mentionsCallback(next) && !mentionsCallback(previous);
+  }
+  if (goal === "callback") {
+    return mentionsSlotAsk(next) && !mentionsSlotAsk(previous);
+  }
+  if (goal === "none") {
+    return (
+      (mentionsCallback(next) && !mentionsCallback(previous)) ||
+      (mentionsSlotAsk(next) && !mentionsSlotAsk(previous))
+    );
+  }
+  return false;
+}
+
 function callbackTransmittedReply(family, preference, now) {
   const words = familyWords(family);
   const date = now instanceof Date ? now : new Date();
@@ -165,6 +193,7 @@ module.exports = {
   offerLine,
   offersCallback,
   pathGoal,
+  polishedBreaksMission,
   pathStepReply,
   resumeQuestion,
   slotsReminder,

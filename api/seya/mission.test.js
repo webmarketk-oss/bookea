@@ -10,7 +10,9 @@ const {
 test("mission : book explicite ou bookAppointment historique", () => {
   assert.equal(resolveSeyaMission({ seyaMission: "book" }), "book");
   assert.equal(resolveSeyaMission({ bookAppointment: true }), "book");
+  assert.equal(resolveSeyaMission({ bookAppointment: "true" }), "book");
   assert.equal(resolveSeyaMission({ bookAppointment: false }), "qualify_callback");
+  assert.equal(resolveSeyaMission({ bookAppointment: "false" }), "qualify_callback");
   assert.equal(resolveSeyaMission({}), "qualify_callback");
   assert.equal(canBookSeya({ seyaMission: "welcome_relance_book" }), true);
   assert.equal(canBookSeya({ seyaMission: "qualify_callback" }), false);

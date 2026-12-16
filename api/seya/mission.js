@@ -20,7 +20,23 @@ function resolveSeyaMission(value) {
   if (SEYA_MISSIONS.includes(raw)) {
     return raw;
   }
-  return record.bookAppointment === true ? "book" : "qualify_callback";
+  const book = record.bookAppointment;
+  return book === true || book === "true" || book === 1 ? "book" : "qualify_callback";
+}
+
+function missionStepInstruction(value) {
+  const mission = resolveSeyaMission(value);
+  const shared =
+    "Quand le besoin est compris, tu expliques que le bilan permet d’évaluer ses besoins et de présenter les solutions adaptées, puis ";
+  const tail =
+    " Si elle a déjà donné un jour, une demi-journée ou une heure, tu n’y reviens pas. Pas de question sur la distance, le poids, l’alimentation ou ce qu’elle a déjà essayé, sauf consigne du centre.";
+  if (mission === "qualify_callback") {
+    return `${shared}tu proposes qu’un expert ou une experte du centre la rappelle, et si elle accepte tu ne redemandes pas son accord. Interdit de demander un créneau ou une disponibilité pour poser un rendez-vous.${tail}`;
+  }
+  if (mission === "book" || mission === "welcome_relance_book") {
+    return `${shared}tu demandes ses disponibilités et tu cherches un créneau autorisé. Interdit de proposer qu’un expert ou une experte rappelle à la place du rendez-vous.${tail}`;
+  }
+  return `${shared}tu transmets à l’équipe. Interdit de proposer un créneau ou un rappel.${tail}`;
 }
 
 function canBookSeya(value) {
@@ -196,6 +212,7 @@ module.exports = {
   isWelcomeRelanceOnly,
   missionForcesRelance,
   missionForcesWelcome,
+  missionStepInstruction,
   normalizeSeyaRelances,
   operatorCallbackReply,
   resolveSeyaMission,

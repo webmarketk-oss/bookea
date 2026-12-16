@@ -21,7 +21,7 @@ as $$
 declare
   next_seya jsonb;
 begin
-  next_seya := coalesce(p_seya, '{}'::jsonb) - 'conversations';
+  next_seya := (coalesce(p_seya, '{}'::jsonb) - 'conversations') - 'egress';
   update public.centers
   set
     settings = jsonb_set(

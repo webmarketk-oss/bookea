@@ -38,7 +38,7 @@ as $$
 declare
   next_seya jsonb;
 begin
-  next_seya := coalesce(p_seya, '{}'::jsonb) - 'conversations';
+  next_seya := (coalesce(p_seya, '{}'::jsonb) - 'conversations') - 'egress';
   update public.centers
   set
     settings = jsonb_set(
@@ -245,7 +245,8 @@ async function saveSeyaFiche(supabase, centerId, seya) {
      set settings = jsonb_set(
        coalesce(settings, '{}'::jsonb) #- '{seya,conversations}',
        '{seya}',
-       (coalesce(settings->'seya', '{}'::jsonb) - 'conversations') || $2::jsonb,
+       (coalesce(settings->'seya', '{}'::jsonb) - 'conversations')
+         || (($2::jsonb - 'conversations') - 'egress'),
        true
      ),
      updated_at = now()

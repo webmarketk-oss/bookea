@@ -25,6 +25,7 @@ import { mutateCenterSettings } from "@/api/seya/settings-write";
 import { loadConversationList, withConversationSource } from "@/api/seya/conversation-source";
 import { readCenterEgressFlags } from "@/lib/center-egress";
 import { ficheFromRow, SEYA_FICHE_SELECT } from "@/api/seya/fiche-select";
+import { seyaFicheGaps, UNREAD_GAP } from "@/api/seya/fiche-gaps";
 import { repairGaillardLaserSettings } from "@/api/seya/gaillard-laser-pricing";
 import {
   getActiveCenterContext,
@@ -1040,11 +1041,11 @@ export async function loadSeyaAgentSettings(options?: {
 }) {
   const includeConversations = options?.includeConversations === true;
   const context = await resolveSeyaCenterContext(options?.centerId);
-  const localSettings = readLocalSeyaSettings(context.centerId);
   const localConversations = readLocalSeyaConversations(context.centerId);
   const supabase = createClient();
 
   let remote: Record<string, unknown> | null = null;
+  let serverReadOk = false;
   try {
     const {
       data: { session },
@@ -1066,14 +1067,15 @@ export async function loadSeyaAgentSettings(options?: {
       string,
       unknown
     >;
-    if (
-      response.ok &&
-      payload.ok === true &&
-      payload.empty !== true &&
-      payload.settings &&
-      Object.keys(asRecord(payload.settings)).length > 0
-    ) {
-      remote = asRecord(payload.settings);
+    if (response.ok && payload.ok === true) {
+      serverReadOk = true;
+      if (
+        payload.empty !== true &&
+        payload.settings &&
+        Object.keys(asRecord(payload.settings)).length > 0
+      ) {
+        remote = asRecord(payload.settings);
+      }
     }
   } catch {
     remote = null;
@@ -1086,64 +1088,37 @@ export async function loadSeyaAgentSettings(options?: {
       .eq("id", context.centerId)
       .maybeSingle();
     if (!error) {
+      serverReadOk = true;
       remote = ficheFromRow(data);
     }
   }
 
-  if (!remote) {
-    return {
-      centerId: context.centerId,
-      centerName: context.centerName,
-      settings: normalizeSeyaAgentSettings(localSettings ?? {}),
-      conversations: localConversations,
-    };
-  }
-
-  let settings = bindSeyaSettingsToCenter(
-    remote as Partial<SeyaAgentSettings>,
-    localSettings,
+  const settingsReadable = serverReadOk;
+  const gaps = settingsReadable
+    ? seyaFicheGaps(remote || {})
+    : [UNREAD_GAP];
+  let settings = normalizeSeyaAgentSettings(
+    settingsReadable ? ((remote || {}) as Partial<SeyaAgentSettings>) : {},
   );
-  const repaired = repairGaillardLaserSettings(
-    settings,
-    context.centerName,
-    context.centerId,
-  );
-  if (repaired.changed) {
-    settings = repaired.settings as SeyaAgentSettings;
-  }
-
-  const localHasBriefs =
-    Array.isArray(localSettings?.treatmentBriefs) &&
-    localSettings.treatmentBriefs.length > 0;
-  const remoteHasBriefs = settings.treatmentBriefs.length > 0;
-  if (!remoteHasBriefs && localHasBriefs) {
-    settings = {
-      ...settings,
-      treatmentBriefs: localSettings.treatmentBriefs as SeyaTreatmentBrief[],
-      offerMaps:
-        settings.offerMaps.length > 0
-          ? settings.offerMaps
-          : Array.isArray(localSettings.offerMaps)
-            ? localSettings.offerMaps
-            : settings.offerMaps,
-      centerProfile:
-        Object.values(settings.centerProfile || {}).some((value) =>
-          String(value || "").trim(),
-        )
-          ? settings.centerProfile
-          : localSettings.centerProfile || settings.centerProfile,
-    };
-  }
-
-  if (remoteHasBriefs || !localHasBriefs) {
+  if (settingsReadable && remote) {
+    const repaired = repairGaillardLaserSettings(
+      settings,
+      context.centerName,
+      context.centerId,
+    );
+    if (repaired.changed) {
+      settings = repaired.settings as SeyaAgentSettings;
+    }
     writeLocalSeyaSettings(context.centerId, settings);
   }
 
-  if (!includeConversations) {
+  if (!includeConversations || !remote) {
     return {
       centerId: context.centerId,
       centerName: context.centerName,
       settings,
+      settingsReadable,
+      gaps,
       conversations: localConversations,
     };
   }
@@ -1178,6 +1153,8 @@ export async function loadSeyaAgentSettings(options?: {
     centerId: context.centerId,
     centerName: context.centerName,
     settings,
+    settingsReadable,
+    gaps,
     conversations,
   };
 }
@@ -1567,14 +1544,14 @@ export async function saveSeyaAgentSettings(
     );
   }
 
-  const nextSettings = normalizeSeyaAgentSettings(
-    (payload.settings || {}) as Partial<SeyaAgentSettings>,
-  );
+  const savedRaw = (payload.settings || {}) as Partial<SeyaAgentSettings>;
+  const nextSettings = normalizeSeyaAgentSettings(savedRaw);
   writeLocalSeyaSettings(centerId, nextSettings);
 
   return {
     centerId: String(payload.centerId || centerId),
     centerName: String(payload.centerName || context.centerName),
     settings: nextSettings,
+    gaps: seyaFicheGaps(savedRaw),
   };
 }

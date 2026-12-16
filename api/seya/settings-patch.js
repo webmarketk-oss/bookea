@@ -93,6 +93,20 @@ function profileFilled(value) {
   return Object.values(profile).some((item) => String(item || "").trim());
 }
 
+const STICKY_SEYA_KEYS = [
+  "seyaMission",
+  "bookAppointment",
+  "whatsappAgentEnabled",
+  "autoMessageOnNewLead",
+  "qualifyOnSignup",
+  "askForAppointment",
+  "handoffToHuman",
+  "relanceEnabled",
+  "relanceDays",
+  "relances",
+  "egress",
+];
+
 function keepFilledSeya(current, incoming) {
   const currentSeya =
     current && typeof current === "object" && !Array.isArray(current) ? { ...current } : {};
@@ -100,6 +114,13 @@ function keepFilledSeya(current, incoming) {
     incoming && typeof incoming === "object" && !Array.isArray(incoming)
       ? { ...incoming }
       : {};
+  delete currentSeya.conversations;
+  delete next.conversations;
+  for (const key of STICKY_SEYA_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(next, key) && currentSeya[key] != null) {
+      next[key] = currentSeya[key];
+    }
+  }
   if (
     Array.isArray(currentSeya.treatmentBriefs) &&
     currentSeya.treatmentBriefs.length > 0 &&

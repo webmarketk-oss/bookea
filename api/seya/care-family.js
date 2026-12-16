@@ -444,23 +444,15 @@ function pickApprovedTemplate(templates, family, templateName = "") {
   if (wanted) {
     return approved.find((item) => item.name === wanted) || null;
   }
-  const specific = approved.find(
-    (item) =>
-      templateFitsFamily(item.name, family) && !isLegacyWelcomeTemplate(item.name),
-  );
-  if (specific) {
-    return specific;
-  }
+  // Champ vide : uniquement le modèle d’accueil partagé de CE soin.
+  // Le compte Meta est commun : le premier modèle « minceur » ou « laser »
+  // approuvé est souvent celui d’un autre centre (jerome, gaillard).
   const preferred = welcomeTemplateNames(family);
   for (const name of preferred) {
     const exact = approved.find((item) => item.name === name);
     if (exact) {
       return exact;
     }
-  }
-  const byFamily = approved.find((item) => templateFitsFamily(item.name, family));
-  if (byFamily) {
-    return byFamily;
   }
   return (
     approved.find((item) => isGenericWelcomeTemplate(item.name)) ||

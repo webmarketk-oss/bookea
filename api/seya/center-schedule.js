@@ -3,18 +3,9 @@
  * Aucune valeur d'un autre centre n'entre dans ce calcul.
  * Si les colonnes d'échéance n'existent pas encore, l'invalidation ne fait rien.
  */
+const { SEYA_FICHE_SELECT, ficheFromRow } = require("./fiche-select");
+
 const TABLE = "seya_conversations";
-const NARROW_CENTER = [
-  "name",
-  "slug",
-  "whatsapp:settings->seya->whatsappAgentEnabled",
-  "mission:settings->seya->seyaMission",
-  "relance_enabled:settings->seya->relanceEnabled",
-  "relances:settings->seya->relances",
-  "relance_days:settings->seya->relanceDays",
-  "auto_message:settings->seya->autoMessageOnNewLead",
-  "quota:settings->seyaQuota",
-].join(",");
 
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -34,23 +25,26 @@ function isMissingColumn(error) {
 
 function seyaFromNarrow(row) {
   const source = asRecord(row);
-  const seya = {};
-  if (source.whatsapp != null) {
+  const seya = ficheFromRow(source) || {};
+  if (source.whatsapp != null && seya.whatsappAgentEnabled == null) {
     seya.whatsappAgentEnabled = source.whatsapp;
   }
-  if (source.mission != null) {
+  if (source.mission != null && seya.seyaMission == null) {
     seya.seyaMission = source.mission;
   }
-  if (source.relance_enabled != null) {
+  if (source.book_appointment != null && seya.bookAppointment == null) {
+    seya.bookAppointment = source.book_appointment;
+  }
+  if (source.relance_enabled != null && seya.relanceEnabled == null) {
     seya.relanceEnabled = source.relance_enabled;
   }
-  if (source.relances != null) {
+  if (source.relances != null && seya.relances == null) {
     seya.relances = source.relances;
   }
-  if (source.relance_days != null) {
+  if (source.relance_days != null && seya.relanceDays == null) {
     seya.relanceDays = source.relance_days;
   }
-  if (source.auto_message != null) {
+  if (source.auto_message != null && seya.autoMessageOnNewLead == null) {
     seya.autoMessageOnNewLead = source.auto_message;
   }
   delete seya.conversations;
@@ -73,7 +67,11 @@ async function readCenterSeyaHead(supabase, centerId) {
     }
     const { data, error } = await supabase
       .from("centers")
-      .select(seya ? "name,slug,quota:settings->seyaQuota" : NARROW_CENTER)
+      .select(
+        seya
+          ? "name,slug,quota:settings->seyaQuota"
+          : `name,slug,quota:settings->seyaQuota,${SEYA_FICHE_SELECT}`,
+      )
       .eq("id", id)
       .maybeSingle();
     if (error || !data) {

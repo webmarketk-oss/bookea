@@ -16,7 +16,6 @@ import {
   inferFamilyFromSettings,
   resolveOfferLabel,
   resolveSeyaOpening,
-  resolveTreatmentBrief,
   resolveTreatmentPrice,
   type SeyaAgentMessage,
   type SeyaAgentSettings,
@@ -462,11 +461,6 @@ function nextQualificationQuestion(
   settings: SeyaAgentSettings,
   fallbackTreatment?: string,
 ) {
-  const treatmentBrief = resolveTreatmentBrief(
-    settings,
-    qualification.need || fallbackTreatment,
-  );
-
   if (isWelcomeRelanceOnly(settings)) {
     return "Je suis là si une question vous vient.";
   }
@@ -475,34 +469,24 @@ function nextQualificationQuestion(
     return "C’est pour un soin minceur, un soin visage ou une épilation ?";
   }
 
-  if (treatmentBrief && !qualification.zone && !qualification.availability) {
-    return /pacemaker|prix|tarif|créneau|receptionniste|réceptionniste/i.test(treatmentBrief)
-      ? "C’est plutôt quelle zone ?"
-      : treatmentBrief;
-  }
-
-  if (settings.qualifyOnSignup && !qualification.zone && isBodyTreatment(qualification.need)) {
-    return "C’est plutôt quelle zone ?";
-  }
-
-  if (!qualification.distance) {
-    return "Vous êtes à quelle distance du centre ?";
-  }
-
-  if (!qualification.tried) {
-    return "Quelles technologies avez-vous déjà essayé jusqu’ici ?";
-  }
-
-  if (canBookSeya(settings) && !qualification.availability && !qualification.delay) {
-    return "Dites-moi un ou deux jours où vous êtes disponible, je regarde un créneau.";
-  }
+  const zoneMissing =
+    !qualification.zone && isBodyTreatment(qualification.need || fallbackTreatment || "");
 
   if (canBookSeya(settings)) {
+    if (zoneMissing) {
+      return "C’est plutôt quelle zone ?";
+    }
+    if (!qualification.availability && !qualification.delay) {
+      return "Dites-moi un ou deux jours où vous êtes disponible, je regarde un créneau.";
+    }
     return "Je regarde le planning et je vous propose ce qui est vraiment libre.";
   }
 
   if (isQualifyCallback(settings)) {
-    return "Parfait ! Envoyez-moi vos disponibilités et une de nos expertes vous recontactera pour répondre à vos questions et convenir d’un rendez-vous.";
+    if (zoneMissing) {
+      return "C’est plutôt quelle zone ?";
+    }
+    return "Souhaitez-vous qu’un expert ou une experte du centre vous rappelle pour échanger sur votre besoin et organiser votre rendez-vous ?";
   }
 
   if (settings.askForAppointment) {

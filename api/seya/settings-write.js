@@ -56,6 +56,7 @@ async function mutateTableModeSettings(supabase, id, mutate, attempts) {
         throw new Error("seya_conversations_unreadable");
       }
       const nextStored = withoutConversations(next);
+      nextStored.seya = keepFilledSeya(stored.seya, nextStored.seya);
       if (stableStringify(nextStored) === stableStringify(stored)) {
         return {
           settings: isolated,
@@ -112,6 +113,12 @@ async function mutateTableModeSettings(supabase, id, mutate, attempts) {
     }
 
     const nextStored = withoutConversations(next);
+    const keptSeya = keepFilledSeya(stored.seya, nextStored.seya);
+    nextStored.seya = keptSeya;
+    const liveConversations = asRecord(next.seya).conversations;
+    next.seya = Array.isArray(liveConversations)
+      ? { ...keptSeya, conversations: liveConversations }
+      : { ...keptSeya };
     const settingsChanged = stableStringify(nextStored) !== stableStringify(stored);
     if (settingsChanged) {
       const wrote = await writeSettingsCas(supabase, id, nextStored, stored);
@@ -269,6 +276,14 @@ async function mutateCenterSettings(supabase, centerId, mutate, options = {}) {
     const currentSettings = asRecord(data.settings);
     const draft = cloneJson(currentSettings);
     const nextSettings = asRecord(mutate(draft, cloneJson(currentSettings)));
+    const incomingSeya = asRecord(nextSettings.seya);
+    const keptSeya = keepFilledSeya(currentSettings.seya, incomingSeya);
+    if (Object.prototype.hasOwnProperty.call(incomingSeya, "conversations")) {
+      keptSeya.conversations = incomingSeya.conversations;
+    } else if (Object.prototype.hasOwnProperty.call(asRecord(currentSettings.seya), "conversations")) {
+      keptSeya.conversations = asRecord(currentSettings.seya).conversations;
+    }
+    nextSettings.seya = keptSeya;
 
     if (stableStringify(nextSettings) === stableStringify(currentSettings)) {
       return {

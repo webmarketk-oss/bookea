@@ -93,6 +93,7 @@ const {
 const {
   canBookSeya,
   isWelcomeRelanceOnly,
+  missionStepInstruction,
   resolveSeyaMission,
   seyaMissionPrompt,
 } = require("./mission");
@@ -103,7 +104,7 @@ const {
   onlyMentionsSlots,
   slotMatchesText,
 } = require("./slot-mentions");
-const { stepAsked } = require("./path");
+const { polishedBreaksMission, stepAsked } = require("./path");
 
 function seyaModel() {
   const requested = String(process.env.OPENAI_MODEL || "").trim();
@@ -489,6 +490,9 @@ async function generateCoreReply({
     if (announcesHandoff(polished) && !announcesHandoff(draft)) {
       return { ...settled, via: "rules" };
     }
+    if (polishedBreaksMission(agentSettings(seya), draft, polished)) {
+      return { ...settled, via: "rules" };
+    }
     if (
       gaillard.isGaillardCenter(centerName) &&
       (gaillard.breaksGaillardRules(polished) ||
@@ -694,7 +698,7 @@ function polishPrompt({
     bookingOnly("Si elle dit qu’elle ne veut pas qu’on la recontacte mais demande un créneau, une proposition ou un prix, tu réponds à ÇA. Tu ne clôtures pas."),
     "Si elle a réfléchi et demande le prix, tu donnes le tarif autorisé. Tu n’envoies pas « écrivez-moi quand vous voulez reprendre ».",
     bookingOnly("Après l’accueil, lis sa réponse. Reprends brièvement ce qu’elle dit, sans phrase commerciale artificielles (interdit : « c’est souvent là que… », « marge intéressante », « zones qui se travaillent bien », « bonne base »). Une seule question utile à la fois, et seulement si l’info manque. Ne redemande jamais une zone, une méthode déjà essayée, une distance ou une disponibilité déjà données. Si elle demande un rendez-vous ou donne une dispo, tu passes à cette demande sans imposer le reste du questionnaire. Tu ne promets pas de résultat. Tu ne dévalorises pas l’alimentation ou le sport. Tu ne cites que les soins de CE centre."),
-    bookingOnly("Quand le besoin est compris, tu expliques que le bilan permet d’évaluer ses besoins et de présenter les solutions adaptées, puis : mission prise de rendez-vous, tu demandes ses disponibilités et cherches un créneau autorisé ; mission rappel, tu proposes qu’un expert ou une experte du centre la rappelle, et si elle accepte tu ne redemandes pas son accord. Si elle a déjà donné un jour, une demi-journée ou une heure, tu n’y reviens pas. Pas de question sur la distance, le poids, l’alimentation ou ce qu’elle a déjà essayé, sauf consigne du centre."),
+    bookingOnly(missionStepInstruction(settings)),
     bookingOnly("Si elle refuse l’horaire posé ou demande à modifier, tu ne dis jamais que tu vas décaler sans que Bookea lance vraiment le nouveau créneau. « Midi » = 12h00. Interdit de clore par « à bientôt » si l’heure n’a pas été changée."),
     "Si elle demande si vous faites une prestation (yoga face, massage, etc.), tu réponds d’abord à ÇA. Si ce n’est pas dans les soins du centre, tu dis non, clairement. Interdit de répondre « je reste là si une question vous vient » alors qu’elle vient de poser une question.",
     "Si elle dit qu’elle a déjà pris, calé ou réservé un rendez-vous (Doctolib, Planity, téléphone ou autre), tu dis simplement merci, tu notes, et tu n’offres plus aucun créneau. Tu ne redemandes pas un jour ni un horaire s’ils sont déjà donnés. Ce n’est pas une confirmation agenda Bookea.",

@@ -457,6 +457,7 @@ export default function SeyaCrmPage() {
   const persistConversationsSeqRef = useRef(0);
   const loadSeqRef = useRef(0);
   const settingsCenterIdRef = useRef("");
+  const settingsReadableRef = useRef(true);
   const [conversations, setConversations] = useState<SeyaConversation[]>([]);
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(
     null,
@@ -464,6 +465,7 @@ export default function SeyaCrmPage() {
   const [reply, setReply] = useState("");
   const [savingAgent, setSavingAgent] = useState(false);
   const [agentFeedback, setAgentFeedback] = useState("");
+  const [ficheGaps, setFicheGaps] = useState<Array<{ code: string; message: string }>>([]);
   const [sharedNumber, setSharedNumber] = useState(
     formatSharedWhatsAppNumber(BOOKEA_SHARED_WHATSAPP_NUMBER),
   );
@@ -617,6 +619,8 @@ export default function SeyaCrmPage() {
         setCenterName(seya.centerName);
         savedAgentSettingsRef.current = seya.settings;
         setAgentSettings(seya.settings);
+        settingsReadableRef.current = seya.settingsReadable !== false;
+        setFicheGaps(Array.isArray(seya.gaps) ? seya.gaps : []);
         setSettingsReady(true);
         setConversations(storedConversations);
         // Lien « Voir dans Seya CRM » depuis la fiche prospect : ?lead=… ou ?phone=…
@@ -844,6 +848,12 @@ export default function SeyaCrmPage() {
   }
 
   async function persistAgentSettings(next: SeyaAgentSettings) {
+    if (!settingsReadableRef.current) {
+      setAgentFeedback(
+        "Les réglages enregistrés n’ont pas pu être lus. Rien n’a été modifié.",
+      );
+      return;
+    }
     const savedNow = savedAgentSettingsRef.current;
     const typed = agentSettingsRef.current;
     let nextSettings = next;
@@ -934,6 +944,9 @@ export default function SeyaCrmPage() {
             return;
           }
           savedAgentSettingsRef.current = result.settings;
+          if (Array.isArray(result.gaps)) {
+            setFicheGaps(result.gaps);
+          }
           removedTreatmentNamesRef.current = removedTreatmentNamesRef.current.filter(
             (name) => !removedTreatmentNames.includes(name),
           );
@@ -1583,6 +1596,21 @@ export default function SeyaCrmPage() {
           </div>
         </div>
 
+        {ficheGaps.length > 0 ? (
+          <div className="mt-5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3">
+            <p className="text-sm font-semibold text-amber-950">
+              Configuration incomplète pour ce centre
+            </p>
+            <ul className="mt-2 grid gap-1">
+              {ficheGaps.map((gap) => (
+                <li key={gap.code} className="text-sm font-medium text-amber-950">
+                  {gap.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
         <div className="mt-5 rounded-2xl border border-violet-100 bg-violet-50 px-4 py-3">
           <p className="text-sm font-semibold text-violet-800">{sharedNumber}</p>
           <p className="mt-1 text-xs font-medium text-violet-700">
@@ -1859,8 +1887,9 @@ export default function SeyaCrmPage() {
             Laisse 1 ligne par code campagne (99€, 49€, offert…). Ces lignes
             valent seulement pour ce centre : Gap ne reprend jamais Clermont.
             Ne clique pas « Ajouter une offre » pour le prix : ça va plus bas.
-            Modèle WA : nom exact du modèle Meta du 1er message ({"{{1}}"} prénom,{" "}
-            {"{{2}}"} centre, {"{{3}}"} offre). Vide = choisi selon le soin.
+            Modèle WA : nom exact du modèle Meta de CE centre ({"{{1}}"} prénom,{" "}
+            {"{{2}}"} centre, {"{{3}}"} offre). Un champ vide n’utilise jamais
+            le modèle d’un autre centre.
           </p>
           <div className="mt-3 grid gap-3">
             {agentSettings.offerMaps.map((item, index) => (

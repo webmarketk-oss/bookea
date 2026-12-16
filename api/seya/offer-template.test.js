@@ -11,7 +11,7 @@ test("modèle WA : le nom saisi sur l’offre passe avant le choix automatique, 
   ];
   assert.equal(pickApprovedTemplate(templates, "epilation", "seya_laser_gaillard").name, "seya_laser_gaillard");
   assert.equal(pickApprovedTemplate(templates, "epilation", "seya_laser_attente"), null);
-  assert.equal(pickApprovedTemplate(templates, "epilation").name, "seya_laser_gaillard");
+  assert.equal(pickApprovedTemplate(templates, "epilation").name, "seya_accueil_laser");
 });
 
 test("Gaillard : le modèle de la ligne part, pas l’ancien accueil s’il est encore approuvé", () => {
@@ -41,7 +41,7 @@ test("Gaillard : le modèle de la ligne part, pas l’ancien accueil s’il est 
     pickApprovedTemplate(templates, "minceur", map.template).name,
     "seya_minceur_jerome",
   );
-  assert.equal(pickApprovedTemplate(templates, "minceur").name, "seya_minceur_jerome");
+  assert.equal(pickApprovedTemplate(templates, "minceur").name, "seya_acceuil_minceur");
 });
 
 test("ligne d’offre Visage sans le mot visage dans le texte : reste un soin visage", () => {
