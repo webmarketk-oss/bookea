@@ -152,7 +152,7 @@ module.exports = async function handler(req, res) {
       sent.push(...result);
     }
 
-    await recordJobMetric(supabase, {
+    const metric = {
       job: "seya_relance",
       path: pilotIds.length ? "pilot+legacy" : "legacy",
       centers: (centers || []).length,
@@ -171,13 +171,38 @@ module.exports = async function handler(req, res) {
       ]
         .filter(Boolean)
         .join(" "),
-    });
+    };
+    await recordJobMetric(supabase, metric);
+    try {
+      const { maybeWatchMail } = require("./watch-mail");
+      await maybeWatchMail(supabase, { now, centers: centers || [], metric });
+    } catch (watchError) {
+      console.error(
+        "[seya/watch]",
+        watchError instanceof Error ? watchError.message : "watch_failed",
+      );
+    }
 
     return res
       .status(200)
       .json({ ok: true, fullPass, sent: sent.length, results: sent });
   } catch (error) {
     console.error("[seya/relance]", error);
+    try {
+      const failed = {
+        job: "seya_relance",
+        path: "legacy",
+        failed: 1,
+        note: "pilot_error relance_failed",
+      };
+      const client = createServiceClient();
+      const { recordJobMetric } = require("./due-queue");
+      await recordJobMetric(client, failed);
+      const { maybeWatchMail } = require("./watch-mail");
+      await maybeWatchMail(client, { now: new Date(), centers: [], metric: failed });
+    } catch {
+      // L'alerte ne doit pas masquer l'échec du cron.
+    }
     return res.status(500).json({ error: "relance_failed" });
   }
 };
