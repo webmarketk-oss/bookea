@@ -110,6 +110,7 @@ const STICKY_SEYA_KEYS = [
   "confirmation",
   "modules",
   "priceDisclosure",
+  "billingPolicy",
 ];
 
 function keepFilledSeya(current, incoming) {

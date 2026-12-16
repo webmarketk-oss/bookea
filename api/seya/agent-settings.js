@@ -3,7 +3,6 @@
  * sans lire les conversations WhatsApp du centre.
  */
 const { createClient } = require("@supabase/supabase-js");
-const { repairGaillardLaserSettings } = require("./gaillard-laser-pricing");
 const { applySettingsPatch, keepFilledSeya } = require("./settings-patch");
 const { mutateCenterSettings } = require("./settings-write");
 const { staffCanUseCenter } = require("./_staff-auth");
@@ -138,14 +137,6 @@ function applyAgentSettings(currentSettings, payload, center) {
     changedKeys,
     removedTreatmentNames,
   );
-  const repaired = repairGaillardLaserSettings(
-    merged,
-    center?.name,
-    center?.id || center?.slug,
-  );
-  if (repaired.changed) {
-    merged = repaired.settings;
-  }
   const { lockCenterSettings } = require("./v2/modules");
   merged = lockCenterSettings(currentSeya, merged);
   const { conversations: _omit, ...seya } = keepFilledSeya(currentSeya, {

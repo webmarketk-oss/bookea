@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { FORMULAS, OPTIONS, formulaPrice, optionPrice } from "@/api/seya/v2/catalog";
 import { MODULES } from "@/api/seya/v2/modules";
@@ -17,6 +17,11 @@ type Access = {
     status: string | null;
     lastEvent?: { type?: string } | null;
   };
+};
+
+type BillingPolicy = {
+  expired?: string;
+  unpaid?: string;
 };
 
 function formulaName(id: string | null | undefined) {
@@ -53,19 +58,24 @@ function originText(access: Access, id: string) {
 
 export function SeyaV2Access({
   access,
+  billingPolicy,
   saving,
   onSave,
 }: {
   access: Access;
+  billingPolicy?: BillingPolicy | null;
   saving: boolean;
   onSave: (payload: {
     grants?: Record<string, boolean>;
     formula?: string | null;
     gifted?: Record<string, boolean>;
     prices?: Record<string, number>;
+    billingPolicy?: BillingPolicy;
   }) => void;
 }) {
   const [formula, setFormula] = useState(access.formula || "essential");
+  const [expired, setExpired] = useState(billingPolicy?.expired || "alert");
+  const [unpaid, setUnpaid] = useState(billingPolicy?.unpaid || "keep");
   const [prices, setPrices] = useState<Record<string, string>>(() => {
     const next: Record<string, string> = {};
     for (const key of ["performance", "business", ...OPTIONS.map((item) => item.id)]) {
@@ -74,6 +84,11 @@ export function SeyaV2Access({
     }
     return next;
   });
+
+  useEffect(() => {
+    setExpired(billingPolicy?.expired || "alert");
+    setUnpaid(billingPolicy?.unpaid || "keep");
+  }, [billingPolicy?.expired, billingPolicy?.unpaid]);
 
   function priceNumber(key: string) {
     const text = prices[key]?.trim();
@@ -181,6 +196,44 @@ export function SeyaV2Access({
       >
         {saving ? "Enregistrement..." : "Enregistrer la formule et les tarifs"}
       </button>
+      <div className="mt-4 grid gap-2 border-t border-slate-200 pt-4">
+        <p className="text-xs font-medium text-slate-400">Échéance et impayé</p>
+        <p className="text-xs font-semibold leading-5 text-slate-500">
+          Sans choix, une échéance dépassée prévient seulement et un impayé laisse les droits en place. Aucun plafond existant n&apos;est modifié.
+        </p>
+        <label className="text-sm font-medium text-slate-500">
+          Abonnement expiré
+          <select
+            value={expired}
+            onChange={(event) => setExpired(event.target.value)}
+            className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-semibold text-slate-950"
+          >
+            <option value="alert">Prévenir, et laisser l&apos;accès</option>
+            <option value="keep">Conserver l&apos;accès, sans alerte supplémentaire</option>
+            <option value="close_new">Fermer les nouvelles conversations</option>
+          </select>
+        </label>
+        <label className="text-sm font-medium text-slate-500">
+          Impayé
+          <select
+            value={unpaid}
+            onChange={(event) => setUnpaid(event.target.value)}
+            className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-semibold text-slate-950"
+          >
+            <option value="keep">Conserver les droits</option>
+            <option value="alert">Prévenir, et laisser l&apos;accès</option>
+            <option value="close_new">Fermer les nouvelles conversations</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => onSave({ billingPolicy: { expired, unpaid } })}
+          className="inline-flex h-11 items-center rounded-xl bg-white px-4 text-sm font-semibold text-slate-800 ring-1 ring-slate-200 disabled:opacity-60"
+        >
+          {saving ? "Enregistrement..." : "Enregistrer cette conduite"}
+        </button>
+      </div>
     </div>
   );
 }

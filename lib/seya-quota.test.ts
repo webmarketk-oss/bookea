@@ -7,6 +7,7 @@ import {
   isNewSeyaConversationBlocked,
   normalizeSeyaQuota,
   quotaChangeRecord,
+  settingsForNewCenter,
   seyaRemainingConversations,
 } from "./seya-quota.ts";
 
@@ -79,4 +80,16 @@ test("bloqué à 0 empêche toute nouvelle conversation", () => {
     isNewSeyaConversationBlocked({ seyaQuota: { conversationLimit: 0 } }, []),
     true,
   );
+});
+
+test("un nouveau centre attend une autorisation, un centre déjà ouvert reste ouvert", () => {
+  const created = settingsForNewCenter();
+  assert.equal(created.seyaQuota.conversationLimit, 0);
+  assert.equal(created.seyaQuota.explicitUnlimited, false);
+  assert.equal(created.seya.whatsappAgentEnabled, false);
+  assert.equal(describeSeyaAccess(created.seyaQuota).status, "pending");
+  assert.equal(isNewSeyaConversationBlocked(created, []), true);
+  assert.equal(isNewSeyaConversationBlocked({ seyaQuota: {} }, []), false);
+  assert.equal(describeSeyaAccess({ conversationLimit: null }).status, "untraced");
+  assert.equal(describeSeyaAccess({ conversationLimit: 100, packLeads: 100 }).status, "pack");
 });

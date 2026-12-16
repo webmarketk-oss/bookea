@@ -9,6 +9,7 @@ const {
   expiredAdminAlert,
   renewalReminderCopy,
 } = require("./_renewal");
+const { applyExpiredPolicy, normalizeBillingPolicy } = require("../seya/v2/billing-policy");
 const { isStripeConfigured } = require("../center/_stripe-lib");
 const { COMPANIES, reconcileCardPayments } = require("./_invoice-payment");
 const { syncPendingCheckouts } = require("./_offer-checkout");
@@ -91,7 +92,10 @@ async function processCenter(supabase, center, now) {
   const results = [];
   for (const notice of notices) {
     if (notice.stage === "expired") {
-      alerts.push(expiredAdminAlert({ centerName: center.name, offer: notice, now }));
+      const policy = normalizeBillingPolicy(asRecord(asRecord(center.settings).seya).billingPolicy);
+      if (policy.expired !== "keep") {
+        alerts.push(expiredAdminAlert({ centerName: center.name, offer: notice, now }));
+      }
       doneKeys.push(notice.key);
       results.push({ centerId: center.id, key: notice.key, adminAlert: true });
       continue;
@@ -120,7 +124,7 @@ async function processCenter(supabase, center, now) {
   const { data: written, error: updateError } = await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: applyExpiredPolicy({
         ...latest,
         renewalNotices: appendRenewalNotices(latest.renewalNotices, doneKeys),
         ...(alerts.length > 0
@@ -131,7 +135,7 @@ async function processCenter(supabase, center, now) {
               ),
             }
           : {}),
-      },
+      }, now),
     })
     .eq("id", center.id)
     .eq("updated_at", data?.updated_at)

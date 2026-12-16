@@ -98,8 +98,31 @@ function quotaChangeFrom(value: unknown): SeyaQuotaChange | null {
   };
 }
 
+export function settingsForNewCenter() {
+  return {
+    seya: { whatsappAgentEnabled: false },
+    seyaQuota: {
+      conversationLimit: 0,
+      explicitUnlimited: false,
+      explicitBlock: false,
+      reason: "centre_nouveau",
+    },
+  };
+}
+
 export function describeSeyaAccess(value?: unknown) {
   const quota = normalizeSeyaQuota(value);
+  if (
+    quota.conversationLimit === 0 &&
+    quota.reason === "centre_nouveau" &&
+    !quota.explicitBlock
+  ) {
+    return {
+      status: "pending" as const,
+      label: "En attente d'autorisation",
+      reason: "Nouveau centre : aucune autorisation Illimité ni aucun pack n'est enregistré.",
+    };
+  }
   if (quota.conversationLimit === 0) {
     return {
       status: "blocked" as const,

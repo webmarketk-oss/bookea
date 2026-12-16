@@ -26,6 +26,9 @@ function instructionsFor(policy) {
     "Pour une annulation ou un No show, appelle recover après search_slots. Ne propose qu'un créneau renvoyé par l'outil, et n'annonce pas de rendez-vous enregistré.",
     "Pour confirmer une présence, déplacer ou annuler un rendez-vous déjà pris, appelle confirm_appointment. Le rendez-vous peut avoir été posé par l'équipe. N'annonce que ce que l'outil autorise, et n'écris pas que le rendez-vous est enregistré.",
     "Termine toujours par l'outil commit.",
+    (policy.relances || []).some((item) => item.message)
+      ? `Relances enregistrées par ce centre, à reprendre telles quelles :\n${policy.relances.filter((item) => item.message).map((item) => `J+${item.afterDays} : ${item.message}`).join("\n")}`
+      : "",
     policy.centerInstructions ? `Consignes propres à ce centre :\n${policy.centerInstructions}` : "",
   ]
     .filter(Boolean)

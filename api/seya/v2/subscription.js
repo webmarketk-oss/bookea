@@ -5,6 +5,7 @@
  * Le plafond de conversations n'est jamais modifié.
  */
 const { normalizeModules } = require("./modules");
+const { applyUnpaidPolicy } = require("./billing-policy");
 const { mutateCenterSettings } = require("../settings-write");
 
 const CONFIRMED = new Set(["paid", "confirmed", "succeeded"]);
@@ -134,14 +135,17 @@ function applyBillingEvent(rawModules, event) {
 function settingsAfterBillingEvent(settings, event) {
   const current = asRecord(settings);
   const decision = applyBillingEvent(asRecord(current.seya).modules, event);
-  if (!decision.applied) return current;
-  return {
-    ...current,
-    seya: {
-      ...asRecord(current.seya),
-      modules: decision.modules,
-    },
-  };
+  const withModules = decision.applied
+    ? {
+        ...current,
+        seya: {
+          ...asRecord(current.seya),
+          modules: decision.modules,
+        },
+      }
+    : current;
+  if (eventType(event) !== "payment_failed") return withModules;
+  return applyUnpaidPolicy(withModules);
 }
 
 async function recordSubscriptionEvent(supabase, centerId, event) {

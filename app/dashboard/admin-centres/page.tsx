@@ -40,6 +40,7 @@ import {
   SEYA_PACK_LIMITS,
   describeSeyaAccess,
   normalizeSeyaQuota,
+  settingsForNewCenter,
   seyaConversationCount,
   seyaRemainingConversations,
 } from "@/lib/seya-quota";
@@ -135,6 +136,7 @@ type CenterCardData = Omit<CenterRow, "settings" | "phone"> & {
   offerHistory: OfferHistoryItem[];
   facebookPage: { pageId: string; pageName: string } | null;
   seyaAccess: ReturnType<typeof normalizeModules>;
+  billingPolicy: { expired?: string; unpaid?: string } | null;
 };
 
 const defaultSources = [
@@ -330,6 +332,9 @@ export default function AdminCentresPage() {
               (center.settings?.seya as { modules?: unknown } | undefined)?.modules
                 ?? (center.seya as { modules?: unknown } | null)?.modules,
             ),
+            billingPolicy:
+              ((center.settings?.seya as { billingPolicy?: { expired?: string; unpaid?: string } } | undefined)
+                ?.billingPolicy) || null,
           };
         }),
       );
@@ -376,6 +381,7 @@ export default function AdminCentresPage() {
           description: "Centre Bookea",
           public_profile_enabled: false,
           theme_color: "#2563eb",
+          settings: settingsForNewCenter(),
         })
         .select("id")
         .single();
@@ -678,6 +684,7 @@ export default function AdminCentresPage() {
       formula?: string | null;
       gifted?: Record<string, boolean>;
       prices?: Record<string, number>;
+      billingPolicy?: { expired?: string; unpaid?: string };
     },
   ) {
     setSavingAccessCenterId(centerId);
@@ -694,13 +701,24 @@ export default function AdminCentresPage() {
         },
         body: JSON.stringify({ centerId, ...payload }),
       });
-      const body = (await response.json()) as { ok?: boolean; error?: string; modules?: ReturnType<typeof normalizeModules> };
+      const body = (await response.json()) as {
+        ok?: boolean;
+        error?: string;
+        modules?: ReturnType<typeof normalizeModules>;
+        billingPolicy?: { expired?: string; unpaid?: string } | null;
+      };
       if (!response.ok || !body.ok || !body.modules) {
         throw new Error(body.error || "Impossible d'enregistrer les options Seya.");
       }
       setCenters((current) =>
         current.map((center) =>
-          center.id === centerId ? { ...center, seyaAccess: normalizeModules(body.modules) } : center,
+          center.id === centerId
+            ? {
+                ...center,
+                seyaAccess: normalizeModules(body.modules),
+                billingPolicy: body.billingPolicy || center.billingPolicy,
+              }
+            : center,
         ),
       );
       setNotice({ type: "success", message: "Options Seya enregistrées, sans changer la facturation." });
@@ -1211,6 +1229,7 @@ function CenterCard({
     formula?: string | null;
     gifted?: Record<string, boolean>;
     prices?: Record<string, number>;
+    billingPolicy?: { expired?: string; unpaid?: string };
   }) => void;
 }) {
   const [ownerEmail, setOwnerEmail] = useState("");
@@ -1682,6 +1701,7 @@ function CenterCard({
 
           <SeyaV2Access
             access={center.seyaAccess}
+            billingPolicy={center.billingPolicy}
             saving={savingAccess}
             onSave={onSaveAccess}
           />

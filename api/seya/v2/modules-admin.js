@@ -1,6 +1,36 @@
 const { createClient } = require("@supabase/supabase-js");
-const { applyGrantPatch } = require("./modules");
+const { normalizeBillingPolicy } = require("./billing-policy");
+const { applyGrantPatch, normalizeModules } = require("./modules");
 const { mutateCenterSettings } = require("../settings-write");
+
+function asRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function settingsAfterAdminAccess(settings, payload) {
+  const current = asRecord(settings);
+  const request = asRecord(payload);
+  const seya = { ...asRecord(current.seya) };
+  delete seya.conversations;
+  const touchesGrants = ["grants", "formula", "gifted", "prices", "planId", "addons"].some((key) =>
+    Object.prototype.hasOwnProperty.call(request, key),
+  );
+  const modules = touchesGrants ? applyGrantPatch(seya, request) : normalizeModules(seya.modules);
+  const billingPolicy = Object.prototype.hasOwnProperty.call(request, "billingPolicy")
+    ? normalizeBillingPolicy({
+        ...normalizeBillingPolicy(seya.billingPolicy),
+        ...asRecord(request.billingPolicy),
+      })
+    : seya.billingPolicy;
+  return {
+    ...current,
+    seya: {
+      ...seya,
+      modules,
+      ...(billingPolicy ? { billingPolicy } : {}),
+    },
+  };
+}
 
 function createServiceClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -43,7 +73,7 @@ async function requireBookeaAdmin(supabase, req) {
   return admin?.profile_id ? { userId } : null;
 }
 
-module.exports = async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ ok: false, error: "method_not_allowed" });
@@ -59,15 +89,19 @@ module.exports = async function handler(req, res) {
       return res.status(401).json({ ok: false, error: "Réservé à l'équipe Bookéa." });
     }
     let modules = null;
+    let billingPolicy = null;
     await mutateCenterSettings(supabase, centerId, (current) => {
-      const seya = { ...(current.seya || {}) };
-      delete seya.conversations;
-      modules = applyGrantPatch(seya, payload);
-      return { ...current, seya: { ...seya, modules } };
+      const next = settingsAfterAdminAccess(current, payload);
+      modules = asRecord(next.seya).modules;
+      billingPolicy = asRecord(next.seya).billingPolicy || null;
+      return next;
     }, { settingsOnly: true });
-    return res.status(200).json({ ok: true, modules });
+    return res.status(200).json({ ok: true, modules, billingPolicy });
   } catch (error) {
     console.error("[seya/modules]", error instanceof Error ? error.message : error);
     return res.status(500).json({ ok: false, error: "Impossible d'enregistrer les options." });
   }
-};
+}
+
+handler.settingsAfterAdminAccess = settingsAfterAdminAccess;
+module.exports = handler;

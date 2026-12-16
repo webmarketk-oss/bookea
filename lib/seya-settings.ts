@@ -34,7 +34,6 @@ import { loadConversationList, withConversationSource } from "@/api/seya/convers
 import { readCenterEgressFlags } from "@/lib/center-egress";
 import { ficheFromRow, SEYA_FICHE_SELECT } from "@/api/seya/fiche-select";
 import { seyaFicheGaps, UNREAD_GAP } from "@/api/seya/fiche-gaps";
-import { repairGaillardLaserSettings } from "@/api/seya/gaillard-laser-pricing";
 import {
   getActiveCenterContext,
   loadAccessibleCenters,
@@ -1204,18 +1203,10 @@ export async function loadSeyaAgentSettings(options?: {
   const gaps = settingsReadable
     ? seyaFicheGaps(remote || {})
     : [UNREAD_GAP];
-  let settings = normalizeSeyaAgentSettings(
+  const settings = normalizeSeyaAgentSettings(
     displayedSeyaSettings(settingsReadable, remote) as Partial<SeyaAgentSettings>,
   );
   if (settingsReadable && remote) {
-    const repaired = repairGaillardLaserSettings(
-      settings,
-      context.centerName,
-      context.centerId,
-    );
-    if (repaired.changed) {
-      settings = repaired.settings as SeyaAgentSettings;
-    }
     writeLocalSeyaSettings(context.centerId, settings);
   }
 
