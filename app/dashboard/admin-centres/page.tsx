@@ -208,7 +208,7 @@ export default function AdminCentresPage() {
     try {
       const { data: centerRows, error: centersError } = await supabase
         .from("centers")
-        .select("id,name,slug,city,email,phone,address_line1,postal_code,public_profile_enabled,owner_profile_id,created_at,sms:settings->sms,admin:settings->admin,seya:settings->seya,seyaQuota:settings->seyaQuota,accessHistory:settings->seyaAccessHistory,bookeaPlan:settings->bookeaPlan,offerHistory:settings->offerHistory,adminAlerts:settings->adminAlerts,legal:settings->legal,publicCenter:settings->public->center")
+        .select("id,name,slug,city,email,phone,address_line1,postal_code,public_profile_enabled,owner_profile_id,created_at,sms:settings->sms,admin:settings->admin,seya:settings->seya,seyaQuota:settings->seyaQuota,bookeaPlan:settings->bookeaPlan,offerHistory:settings->offerHistory,adminAlerts:settings->adminAlerts,legal:settings->legal,publicCenter:settings->public->center")
         .order("created_at", { ascending: false });
 
       if (centersError) throw new Error(centersError.message);
@@ -248,7 +248,6 @@ export default function AdminCentresPage() {
             admin?: { isActive?: boolean } | null;
             seya?: { conversations?: unknown[] } | null;
             seyaQuota?: { conversationLimit?: number | null } | null;
-            accessHistory?: Array<{ at?: string; author?: string; reason?: string; from?: number | null; to?: number | null }> | null;
             bookeaPlan?: unknown;
             offerHistory?: unknown;
             adminAlerts?: unknown;
@@ -260,7 +259,7 @@ export default function AdminCentresPage() {
           const rawQuota = center.settings?.seyaQuota ?? center.seyaQuota;
           const seyaQuota = normalizeSeyaQuota(rawQuota);
           const seyaDescribed = describeSeyaAccess(rawQuota);
-          const seyaLastChange = Array.isArray(center.accessHistory) ? center.accessHistory[0] || null : null;
+          const seyaLastChange = seyaQuota.lastChange;
           const bookeaPlan = normalizeBookeaPlan(
             center.settings?.bookeaPlan ?? center.bookeaPlan,
           );

@@ -10,6 +10,7 @@ import {
 } from "@/lib/center-offers";
 import {
   normalizeSeyaQuota,
+  quotaChangeRecord,
   seyaConversationCount,
   type SeyaQuota,
 } from "@/lib/seya-quota";
@@ -92,6 +93,17 @@ export async function setCenterSeyaQuota(
 ) {
   const center = await loadCenterSettings(centerId);
   const current = normalizeSeyaQuota(center.settings.seyaQuota);
+  if (
+    current.conversationLimit === conversationLimit &&
+    current.explicitUnlimited === (conversationLimit == null) &&
+    current.explicitBlock === (conversationLimit === 0)
+  ) {
+    return {
+      centerId: center.id,
+      quota: current,
+      used: seyaConversationCount(center.settings.seya, current),
+    };
+  }
   const now = new Date().toISOString();
   const reason =
     conversationLimit == null
@@ -99,9 +111,15 @@ export async function setCenterSeyaQuota(
       : conversationLimit === 0
         ? "super_admin_block"
         : "super_admin_pack";
-  const {
-    data: { user },
-  } = await center.supabase.auth.getUser();
+  const sessionResult = await center.supabase.auth.getSession();
+  const authorId = sessionResult.data?.session?.user?.id;
+  const change = quotaChangeRecord({
+    from: current.conversationLimit,
+    to: conversationLimit,
+    at: now,
+    author: authorId ? `super_admin:${authorId}` : "super_admin",
+    reason,
+  });
   const nextQuota: SeyaQuota = {
     conversationLimit,
     packLeads: conversationLimit != null && conversationLimit > 0 ? conversationLimit : current.packLeads,
@@ -111,32 +129,21 @@ export async function setCenterSeyaQuota(
     explicitUnlimited: conversationLimit == null,
     explicitBlock: conversationLimit === 0,
     reason,
+    lastChange: change || current.lastChange,
   };
-  const previousHistory = Array.isArray(center.settings.seyaAccessHistory)
-    ? center.settings.seyaAccessHistory
-    : [];
-  const history = [
-    {
-      at: now,
-      author: user?.id ? `super_admin:${user.id}` : "super_admin",
-      reason,
-      from: current.conversationLimit,
-      to: conversationLimit,
-    },
-    ...previousHistory,
-  ].slice(0, 40);
 
   const seya = {
     ...asRecord(center.settings.seya),
     whatsappAgentEnabled: conversationLimit !== 0,
   };
 
-  await persistCenterSettings(center.supabase, center.id, {
+  const nextSettings = {
     ...center.settings,
     seya,
     seyaQuota: nextQuota,
-    seyaAccessHistory: history,
-  });
+  };
+  delete nextSettings.seyaAccessHistory;
+  await persistCenterSettings(center.supabase, center.id, nextSettings);
   await clearScheduledSends(center.supabase, center.id);
 
   return {

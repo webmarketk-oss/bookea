@@ -122,6 +122,36 @@ test("seules les offres du catalogue peuvent être payées, au prix Bookea", () 
   assert.equal(resolveOffer({}, { type: "gratuit" }), null);
 });
 
+test("un renouvellement au même plafond n’ajoute pas de trace d’accès", () => {
+  const first = applyPaidOffer(
+    { seyaAccessHistory: [{ at: "2026-09-01T00:00:00.000Z", to: 50 }] },
+    {
+      centerName: "Clermont",
+      offer: { type: "seya", kind: "seya_pack", quantity: 100, price: 69.97 },
+      alertId: "a-seya",
+      readSmsQuota,
+      now: NOW,
+    },
+  );
+  assert.equal(first.settings.seyaQuota.conversationLimit, 100);
+  assert.equal(first.settings.seyaQuota.lastChange.from, null);
+  assert.equal(first.settings.seyaQuota.lastChange.to, 100);
+  assert.equal(first.settings.seyaAccessHistory, undefined);
+  assert.equal(first.settings.adminAlerts.length, 1);
+
+  const renewed = applyPaidOffer(first.settings, {
+    centerName: "Clermont",
+    offer: { type: "renew_seya", kind: "seya_pack", quantity: 100, price: 69.97 },
+    alertId: "a-renew",
+    readSmsQuota,
+    now: new Date("2026-11-10T10:00:00.000Z"),
+  });
+  assert.equal(renewed.settings.seyaQuota.conversationLimit, 100);
+  assert.equal(renewed.settings.seyaQuota.lastChange.at, first.settings.seyaQuota.lastChange.at);
+  assert.equal(renewed.settings.seyaAccessHistory, undefined);
+  assert.equal(renewed.settings.adminAlerts.length, 2);
+});
+
 test("un pack SMS payé crédite le solde du centre", () => {
   const { settings, alert } = applyPaidOffer(
     { sms: { quota: { remaining: 12, lastGrantMonth: "2026-10", monthlyGrant: 0, usedThisMonth: 3 } } },

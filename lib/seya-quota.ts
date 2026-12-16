@@ -11,6 +11,15 @@ export type SeyaQuota = {
   explicitUnlimited: boolean;
   explicitBlock: boolean;
   reason: string;
+  lastChange: SeyaQuotaChange | null;
+};
+
+export type SeyaQuotaChange = {
+  at: string;
+  author: string;
+  reason: string;
+  from: number | null;
+  to: number | null;
 };
 
 export type SeyaAccessEvent = {
@@ -51,6 +60,41 @@ export function normalizeSeyaQuota(value?: unknown): SeyaQuota {
     explicitUnlimited: record.explicitUnlimited === true,
     explicitBlock: record.explicitBlock === true,
     reason: String(record.reason || "").trim(),
+    lastChange: quotaChangeFrom(record.lastChange),
+  };
+}
+
+export function quotaChangeRecord(input: {
+  from: number | null;
+  to: number | null;
+  at: string;
+  author: string;
+  reason: string;
+}): SeyaQuotaChange | null {
+  if (input.from === input.to) {
+    return null;
+  }
+  return {
+    at: input.at,
+    author: input.author,
+    reason: input.reason,
+    from: input.from,
+    to: input.to,
+  };
+}
+
+function quotaChangeFrom(value: unknown): SeyaQuotaChange | null {
+  const record = asRecord(value);
+  const at = String(record.at || "").trim();
+  if (!at) {
+    return null;
+  }
+  return {
+    at,
+    author: String(record.author || "").trim(),
+    reason: String(record.reason || "").trim(),
+    from: conversationLimitFromValue(record.from),
+    to: conversationLimitFromValue(record.to),
   };
 }
 

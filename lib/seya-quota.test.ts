@@ -6,6 +6,7 @@ import {
   describeSeyaAccess,
   isNewSeyaConversationBlocked,
   normalizeSeyaQuota,
+  quotaChangeRecord,
   seyaRemainingConversations,
 } from "./seya-quota.ts";
 
@@ -42,6 +43,35 @@ test("une valeur vide n’est pas une autorisation Illimité, et un zéro isolé
     auditSeyaAccess({ quota: { conversationLimit: 100, packLeads: 100, explicitUnlimited: false }, whatsappAgentEnabled: true }).length,
     0,
   );
+});
+
+test("un plafond inchangé ne crée pas de trace, un plafond différent en crée une seule", () => {
+  assert.equal(
+    quotaChangeRecord({
+      from: 100,
+      to: 100,
+      at: "2026-12-16T12:00:00.000Z",
+      author: "paiement",
+      reason: "renouvellement",
+    }),
+    null,
+  );
+  const change = quotaChangeRecord({
+    from: 100,
+    to: 0,
+    at: "2026-12-16T12:00:00.000Z",
+    author: "super_admin",
+    reason: "super_admin_block",
+  });
+  assert.deepEqual(change, {
+    at: "2026-12-16T12:00:00.000Z",
+    author: "super_admin",
+    reason: "super_admin_block",
+    from: 100,
+    to: 0,
+  });
+  assert.equal(normalizeSeyaQuota({ conversationLimit: 100, lastChange: change }).lastChange?.to, 0);
+  assert.equal(normalizeSeyaQuota({ conversationLimit: 100 }).lastChange, null);
 });
 
 test("bloqué à 0 empêche toute nouvelle conversation", () => {

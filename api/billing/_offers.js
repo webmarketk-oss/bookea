@@ -153,8 +153,11 @@ function applyPaidOffer(settings, input) {
     }
     const quantity = positiveInt(offer.quantity);
     if (quantity) {
+      const previousQuota = asRecord(current.seyaQuota);
+      const previousLimit = positiveInt(previousQuota.conversationLimit);
+      const reason = offer.type === "renew_seya" ? "renouvellement" : "paiement";
       next.seyaQuota = {
-        ...asRecord(current.seyaQuota),
+        ...previousQuota,
         conversationLimit: quantity,
         packLeads: quantity,
         subscribedAt,
@@ -162,19 +165,19 @@ function applyPaidOffer(settings, input) {
         updatedAt: subscribedAt,
         explicitUnlimited: false,
         explicitBlock: false,
-        reason: offer.type === "renew_seya" ? "renouvellement" : "paiement",
+        reason,
+        ...(previousLimit !== quantity
+          ? {
+              lastChange: {
+                at: subscribedAt,
+                author: "paiement",
+                reason,
+                from: previousQuota.conversationLimit ?? null,
+                to: quantity,
+              },
+            }
+          : {}),
       };
-      const history = Array.isArray(current.seyaAccessHistory) ? current.seyaAccessHistory : [];
-      next.seyaAccessHistory = [
-        {
-          at: subscribedAt,
-          author: "paiement",
-          reason: offer.type === "renew_seya" ? "renouvellement" : "paiement",
-          from: asRecord(current.seyaQuota).conversationLimit ?? null,
-          to: quantity,
-        },
-        ...history,
-      ].slice(0, 40);
     }
     const verb = offer.type === "renew_seya" ? "renouvelé" : "souscrit";
     title = `${centerName} a ${verb} ${offer.quantity} conversations Seya`;
@@ -243,6 +246,7 @@ function applyPaidOffer(settings, input) {
     },
     ...asArray(current.offerHistory),
   ].slice(0, OFFER_HISTORY_LIMIT);
+  delete next.seyaAccessHistory;
   return { settings: next, alert };
 }
 
