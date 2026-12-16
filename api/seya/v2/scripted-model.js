@@ -1,0 +1,151 @@
+function plain(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function outputsOf(input) {
+  const found = {};
+  for (const item of input || []) {
+    if (item.type === "function_call_output" && item.name) {
+      try {
+        found[item.name] = JSON.parse(item.output || "{}");
+      } catch {
+        found[item.name] = {};
+      }
+    }
+  }
+  return found;
+}
+
+function latestProspect(input) {
+  const users = (input || []).filter((item) => item.role === "user").map((item) => item.content);
+  const last = users[users.length - 1] || "";
+  const match = String(last).match(/Dernier message :\s*([\s\S]*)$/);
+  return match ? match[1].trim() : String(last);
+}
+
+function constraintsFrom(text) {
+  const value = plain(text);
+  const weekdays = [];
+  const names = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+  names.forEach((name, index) => {
+    if (value.includes(name) && !value.includes(`sauf ${name}`) && !value.includes(`pas ${name}`)) {
+      weekdays.push(index);
+    }
+  });
+  const excludedWeekdays = [];
+  names.forEach((name, index) => {
+    if (value.includes(`sauf ${name}`) || value.includes(`pas le ${name}`) || value.includes(`pas ${name}`)) {
+      excludedWeekdays.push(index);
+    }
+  });
+  let afterHour = -1;
+  const after = value.match(/apres\s+(\d{1,2})\s*h/);
+  if (after) {
+    afterHour = Number(after[1]);
+  }
+  let dayPart = "";
+  if (afterHour >= 17 || /fin de journee|soir/.test(value)) {
+    dayPart = "evening";
+  } else if (/matin/.test(value)) {
+    dayPart = "morning";
+  } else if (/apres-midi|apres midi/.test(value)) {
+    dayPart = "afternoon";
+  }
+  return {
+    weekdays: weekdays.filter((day) => !excludedWeekdays.includes(day)),
+    excludedWeekdays,
+    excludedDates: [],
+    dayPart,
+    afterHour,
+    beforeHour: -1,
+    date: "",
+  };
+}
+
+function scriptedComplete({ input }) {
+  const text = latestProspect(input);
+  const value = plain(text);
+  const done = outputsOf(input);
+  const call = (name, args) => ({ calls: [{ name, arguments: args, callId: name }] });
+  if (!done.read_facts) {
+    return call("read_facts", { offer: "" });
+  }
+  const facts = done.read_facts;
+  const stop = facts.stopped || /ne m.ecrivez plus|arretez|stop\b|ne me contactez plus/.test(value);
+  if (stop) {
+    return call("commit", {
+      action: "stop",
+      reply: "C'est noté. Je n'enverrai plus de message.",
+      memoryPatch: { stopped: true, stage: "stop" },
+    });
+  }
+  if (facts.health?.personal) {
+    return call("commit", {
+      action: "handoff",
+      reply: "Je transmets votre situation à l'équipe du centre. Elle pourra vous dire si le soin est adapté.",
+      memoryPatch: { stage: "handoff", hesitations: ["santé"] },
+    });
+  }
+  const wantsTime = /dispo|creneau|apres \d{1,2}|venir/.test(value);
+  if (wantsTime && facts.missionCanBook && !done.search_slots) {
+    return call("search_slots", { offer: "", ...constraintsFrom(text) });
+  }
+  if (wantsTime && !facts.missionCanBook) {
+    return call("commit", {
+      action: "handoff",
+      reply: "Je note votre préférence et je la transmets à l'équipe, pour qu'une experte du centre vous rappelle.",
+      memoryPatch: {
+        stage: "callback",
+        constraints: {
+          preferredWeekdays: constraintsFrom(text).weekdays.map(String),
+          dayPart: constraintsFrom(text).dayPart,
+          afterHour: constraintsFrom(text).afterHour >= 0 ? constraintsFrom(text).afterHour : null,
+        },
+      },
+    });
+  }
+  const parts = [];
+  const patch = { questionsAsked: [], factsTold: [], objections: [], hesitations: [], cares: [] };
+  if (/combien|prix|tarif|cher/.test(value)) {
+    parts.push(facts.prices?.length ? `Le tarif enregistré pour ce centre est ${facts.prices[0]}.` : "Le tarif de cette offre n'est pas encore enregistré. Je le vérifie auprès de l'équipe.");
+    patch.questionsAsked.push("tarif");
+  }
+  if (/samedi/.test(value)) {
+    parts.push(facts.saturdayOpen ? "Le samedi, le centre est ouvert selon les horaires enregistrés." : "Le samedi, le centre est fermé.");
+    patch.questionsAsked.push("samedi");
+  }
+  if (/cher/.test(value)) {
+    parts.push("Je comprends que le budget compte.");
+    patch.objections.push("prix");
+  }
+  if (/peur|douloureux|fait mal|j'ai peur|jai peur/.test(value)) {
+    parts.push("Je ne peux pas vous garantir ce que vous ressentirez. L'équipe du centre pourra vous l'expliquer.");
+    patch.hesitations.push("appréhension");
+  }
+  if (/visage/.test(value)) {
+    patch.cares = ["visage"];
+  }
+  if (/laser/.test(value)) {
+    patch.cares = ["laser"];
+  }
+  const slot = done.search_slots?.slots?.[0];
+  if (slot) {
+    parts.push(`Je peux vous proposer ${slot.label}. Ce créneau n'est pas encore enregistré.`);
+    patch.stage = "offer_slots";
+  }
+  if (!parts.length) {
+    parts.push(facts.known ? "Je reprends là où nous en étions." : "Dites-moi ce que vous souhaitez éclaircir.");
+  }
+  return call("commit", {
+    action: slot ? "offer_slots" : "reply",
+    reply: parts.join(" "),
+    memoryPatch: patch,
+  });
+}
+
+module.exports = {
+  scriptedComplete,
+};

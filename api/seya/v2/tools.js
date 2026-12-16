@@ -1,0 +1,259 @@
+const { isSlotBusy, suggestAvailableSlots } = require("../agent");
+const { classifyHealthMessage } = require("../health");
+const { guardReply } = require("./guard");
+const { applyMemoryPatch, knownSummary } = require("./memory");
+const { briefForOffer, hoursLine, priceLines, serviceForOffer } = require("./policy");
+
+function slotId(slot) {
+  return `${String(slot?.date || "").slice(0, 10)}|${String(slot?.time || "").slice(0, 5)}`;
+}
+
+function createToolbelt({ policy, memory, agenda, now, holds }) {
+  const offered = [];
+  const sharedHolds = holds || new Set();
+  let hold = null;
+  let facts = [];
+  const health = { personal: false, general: false };
+  const state = { memory: applyMemoryPatch(memory, {}) };
+
+  function searchSlots(args = {}) {
+    if (!policy.canBook) {
+      return { slots: [], reason: "mission" };
+    }
+    const offer = serviceForOffer(policy, args.offer || state.offer || "");
+    const duration = offer?.duration || 45;
+    const afterHour = Number(args.afterHour);
+    const beforeHour = Number(args.beforeHour);
+    const weekdays = Array.isArray(args.weekdays) ? args.weekdays.map(Number).filter((item) => item >= 0 && item <= 6) : [];
+    const excludedWeekdays = Array.isArray(args.excludedWeekdays)
+      ? args.excludedWeekdays.map(Number)
+      : [];
+    const found = suggestAvailableSlots(agenda?.appointments || [], policy.hours, {
+      count: 48,
+      duration,
+      days: 21,
+      now: now instanceof Date ? now : new Date(),
+      weekdays,
+      date: String(args.date || ""),
+      fromDate: String(args.date || ""),
+      excludeWeekdays: excludedWeekdays,
+      excludeDates: Array.isArray(args.excludedDates) ? args.excludedDates : [],
+      excludeSlots: [...sharedHolds].map((id) => {
+        const [date, time] = String(id).split("|");
+        return { date, time };
+      }),
+      dayPart: String(args.dayPart || ""),
+      cabinId: String(args.cabinId || ""),
+    });
+    const slots = found
+      .filter((slot) => {
+        const [hour, minute] = String(slot.time || "").slice(0, 5).split(":");
+        const value = Number(hour) * 60 + Number(minute || 0);
+        if (Number.isFinite(afterHour) && afterHour >= 0 && value < afterHour * 60) {
+          return false;
+        }
+        if (Number.isFinite(beforeHour) && beforeHour >= 0 && beforeHour <= 23 && value > beforeHour * 60) {
+          return false;
+        }
+        return !sharedHolds.has(slotId(slot));
+      })
+      .slice(0, 3)
+      .map((slot) => ({
+        id: slotId(slot),
+        date: String(slot.date || "").slice(0, 10),
+        time: String(slot.time || "").slice(0, 5),
+        label: String(slot.label || `${slot.date} ${slot.time}`),
+      }));
+    offered.splice(0, offered.length, ...slots);
+    return { slots };
+  }
+
+  function readFacts(args = {}) {
+    const offer = String(args.offer || state.offer || "");
+    const lines = priceLines(policy, offer);
+    const brief = briefForOffer(policy, offer);
+    const service = serviceForOffer(policy, offer);
+    const deposits = [];
+    if (service?.depositEnabled && service.depositAmount != null) {
+      deposits.push({ name: service.name, amount: `${service.depositAmount} €` });
+    }
+    for (const link of policy.depositLinks || []) {
+      deposits.push({ name: link.name, amount: link.message || link.url });
+    }
+    facts = [
+      ...lines,
+      ...deposits.map((item) => `${item.name} : ${item.amount}`),
+      policy.address || "",
+    ].filter(Boolean);
+    const saturday = (policy.hours || []).find((item) => Number(item.weekday) === 6);
+    return {
+      center: policy.centerName,
+      mission: policy.mission,
+      missionCanBook: policy.canBook,
+      stopped: Boolean(state.memory.stopped),
+      prices: lines,
+      address: policy.address || "",
+      hours: hoursLine(policy),
+      saturdayOpen: Boolean(saturday && !saturday.closed),
+      deposits,
+      brief: brief?.brief || "",
+      healthNotes: brief?.health || {},
+      offers: (policy.offerMaps || []).map((item) => ({
+        match: item.match,
+        label: item.label,
+        template: item.template,
+      })),
+      known: knownSummary(state.memory),
+      instructions: policy.centerInstructions || "",
+      health,
+    };
+  }
+
+  function holdSlot(args = {}) {
+    if (!policy.canBook) {
+      return { ok: false, reason: "mission" };
+    }
+    const id = String(args.slotId || "");
+    const slot = offered.find((item) => item.id === id);
+    if (!slot) {
+      return { ok: false, reason: "unknown_slot" };
+    }
+    const service = serviceForOffer(policy, state.offer || "");
+    const duration = service?.duration || 45;
+    if (sharedHolds.has(id) || isSlotBusy(agenda?.appointments || [], slot.date, slot.time, duration, args.cabinId || "")) {
+      return { ok: false, reason: "taken" };
+    }
+    sharedHolds.add(id);
+    hold = { ...slot, dryRun: true, recorded: false };
+    return { ok: true, dryRun: true, recorded: false, slot: hold };
+  }
+
+  function commit(args = {}) {
+    const action = String(args.action || "reply");
+    const reply = String(args.reply || "").trim();
+    const verdict = guardReply({
+      reply,
+      policy,
+      facts,
+      slots: offered,
+      action,
+      stopped: state.memory.stopped || action === "stop",
+      health,
+    });
+    if (!verdict.ok) {
+      return { accepted: false, errors: verdict.errors };
+    }
+    state.memory = applyMemoryPatch(state.memory, {
+      ...(args.memoryPatch || {}),
+      stopped: action === "stop" ? true : undefined,
+      factsTold: [reply, ...(args.memoryPatch?.factsTold || [])],
+      stage: args.memoryPatch?.stage || action,
+    });
+    if (hold) {
+      state.memory = applyMemoryPatch(state.memory, {
+        appointments: [{ ...hold, recorded: false }],
+        promises: [`Créneau proposé, non enregistré : ${hold.label}`],
+      });
+    }
+    return { accepted: true, reply, action, memory: state.memory };
+  }
+
+  function execute(name, args = {}) {
+    if (args?.offer) {
+      state.offer = String(args.offer);
+    }
+    if (name === "read_facts") {
+      return readFacts(args);
+    }
+    if (name === "search_slots") {
+      return searchSlots(args);
+    }
+    if (name === "hold_slot") {
+      return holdSlot(args);
+    }
+    if (name === "commit") {
+      return commit(args);
+    }
+    return { error: "unknown_tool" };
+  }
+
+  return {
+    definitions,
+    execute,
+    noteHealth(text) {
+      const classified = classifyHealthMessage(text);
+      health.personal = classified.personal;
+      health.general = classified.general;
+      return classified;
+    },
+    slotsOffered: () => offered.slice(),
+    hold: () => hold,
+    memory: () => state.memory,
+    setOffer(offer) {
+      state.offer = offer;
+    },
+  };
+}
+
+function definitions() {
+  return [
+    {
+      name: "read_facts",
+      description: "Lit uniquement la fiche, les tarifs, les horaires, les acomptes et les consignes de CE centre.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: { offer: { type: "string" } },
+        required: ["offer"],
+      },
+    },
+    {
+      name: "search_slots",
+      description: "Cherche des créneaux réels. N'invente rien. Les jours vont de 0 dimanche à 6 samedi.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          offer: { type: "string" },
+          date: { type: "string" },
+          dayPart: { type: "string" },
+          weekdays: { type: "array", items: { type: "integer" } },
+          excludedWeekdays: { type: "array", items: { type: "integer" } },
+          excludedDates: { type: "array", items: { type: "string" } },
+          afterHour: { type: "integer" },
+          beforeHour: { type: "integer" },
+        },
+        required: ["offer"],
+      },
+    },
+    {
+      name: "hold_slot",
+      description: "Réserve un créneau déjà renvoyé par search_slots, sans l'enregistrer dans l'agenda.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: { slotId: { type: "string" } },
+        required: ["slotId"],
+      },
+    },
+    {
+      name: "commit",
+      description: "Valide la réponse WhatsApp. Refusée si un fait n'est pas sorti d'un outil.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          reply: { type: "string" },
+          action: { type: "string" },
+          memoryPatch: { type: "object" },
+        },
+        required: ["reply", "action"],
+      },
+    },
+  ];
+}
+
+module.exports = {
+  createToolbelt,
+  slotId,
+};

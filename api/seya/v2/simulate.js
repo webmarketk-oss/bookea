@@ -1,0 +1,224 @@
+const { applyLeadReply, pickSlotsForState } = require("../agent");
+const { decideTurn } = require("./decide");
+const { chooseModel } = require("./models");
+const { policyFromCenter } = require("./policy");
+const { createResponse } = require("./responses");
+const { scriptedComplete } = require("./scripted-model");
+
+function createServiceClient() {
+  const { createClient } = require("@supabase/supabase-js");
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    return null;
+  }
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+function bearer(req) {
+  return String(req.headers?.authorization || "")
+    .replace(/^Bearer\s+/i, "")
+    .trim();
+}
+
+async function requireAdmin(supabase, req) {
+  const token = bearer(req);
+  if (!token) {
+    return false;
+  }
+  const { data, error } = await supabase.auth.getUser(token);
+  const userId = data?.user?.id;
+  if (error || !userId) {
+    return false;
+  }
+  const { data: admin } = await supabase
+    .from("bookea_admins")
+    .select("profile_id")
+    .eq("profile_id", userId)
+    .maybeSingle();
+  return Boolean(admin?.profile_id);
+}
+
+function mapAppointments(rows) {
+  return (rows || []).map((row) => ({
+    date: String(row.appointment_date || "").slice(0, 10),
+    start: String(row.starts_at || "").slice(0, 5),
+    starts_at: String(row.starts_at || "").slice(0, 5),
+    duration: row.duration_minutes || row.duration || 45,
+    status: row.status || "",
+    cabinId: row.room_id || "",
+  }));
+}
+
+async function loadAgenda(supabase, centerId, now) {
+  const start = (now instanceof Date ? now : new Date()).toISOString().slice(0, 10);
+  const endDate = new Date(now instanceof Date ? now : new Date());
+  endDate.setUTCDate(endDate.getUTCDate() + 21);
+  const end = endDate.toISOString().slice(0, 10);
+  const { data, error } = await supabase
+    .from("appointments")
+    .select("appointment_date,starts_at,status,room_id")
+    .eq("center_id", centerId)
+    .gte("appointment_date", start)
+    .lte("appointment_date", end)
+    .limit(400);
+  if (error) {
+    return [];
+  }
+  return mapAppointments(data);
+}
+
+function v1Reply({ policy, seya, text, history, agenda, now, offer }) {
+  const started = Date.now();
+  const conversation = {
+    messages: history || [],
+    qualification: { need: offer || "" },
+    treatment: offer || "",
+    status: "En cours",
+    centerId: policy.centerId,
+  };
+  const state = {
+    dayPart: "",
+    requestedDate: "",
+  };
+  const slots = policy.canBook
+    ? pickSlotsForState(agenda?.appointments || [], policy.hours, state, now, 45)
+    : [];
+  const result = applyLeadReply(conversation, text, seya, slots, {
+    now,
+    centerName: policy.centerName,
+    centerId: policy.centerId,
+  });
+  const messages = result?.conversation?.messages || [];
+  const last = [...messages].reverse().find((item) => item.author === "seya");
+  return {
+    reply: String(last?.text || ""),
+    ms: Date.now() - started,
+    via: "v1",
+  };
+}
+
+async function liveComplete(env) {
+  const apiKey = env.OPENAI_API_KEY || process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return null;
+  }
+  const fetchImpl = env.fetchImpl || fetch;
+  const chosen = await chooseModel({
+    apiKey,
+    fetchImpl,
+    preferred: env.SEYA_V2_MODEL || process.env.SEYA_V2_MODEL,
+  });
+  return {
+    model: chosen.model,
+    complete: (input) =>
+      createResponse({
+        apiKey,
+        model: chosen.model,
+        fetchImpl,
+        ...input,
+      }),
+  };
+}
+
+async function runTurn({ policy, seya, body, agenda, env }) {
+  const now = body.now ? new Date(body.now) : new Date();
+  const text = String(body.text || "");
+  const history = Array.isArray(body.messages) ? body.messages : [];
+  const offer = String(body.offer || "");
+  const v1 = v1Reply({ policy, seya, text, history, agenda, now, offer });
+  let runner = null;
+  let modelError = "";
+  try {
+    runner = await liveComplete(env || process.env);
+  } catch (error) {
+    modelError = error instanceof Error ? error.message : "model_failed";
+  }
+  const preview = !runner;
+  const v2 = await decideTurn({
+    policy,
+    memory: body.memory,
+    text,
+    history,
+    offer,
+    agenda,
+    now,
+    model: runner?.model || "scripted-preview",
+    complete: runner?.complete || scriptedComplete,
+  });
+  return {
+    center: { id: policy.centerId, name: policy.centerName, mission: policy.mission },
+    offer,
+    v1,
+    v2: { ...v2, preview, modelError },
+    slots: v2.slots || [],
+    hold: v2.hold || null,
+    memory: v2.memory || body.memory || null,
+    wroteAppointment: false,
+    sentMessage: false,
+  };
+}
+
+function publicPolicy(policy) {
+  return {
+    id: policy.centerId,
+    name: policy.centerName,
+    mission: policy.mission,
+    missionRecorded: policy.missionRecorded,
+    canBook: policy.canBook,
+    offers: (policy.offerMaps || []).map((item) => item.label || item.match).filter(Boolean),
+    services: policy.services.map((item) => item.name),
+    relanceEnabled: policy.relanceEnabled,
+  };
+}
+
+async function handleSimulate(req, res, deps = {}) {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "method_not_allowed" });
+  }
+  const supabase = deps.supabase || createServiceClient();
+  if (!supabase) {
+    return res.status(503).json({ error: "supabase_unavailable" });
+  }
+  const allowed = deps.admin ?? (await requireAdmin(supabase, req));
+  if (!allowed) {
+    return res.status(401).json({ error: "admin_required" });
+  }
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const centerId = String(body.centerId || "").trim();
+  if (!centerId) {
+    return res.status(400).json({ error: "missing_center" });
+  }
+  const { data, error } = await supabase
+    .from("centers")
+    .select("id,name,slug,city,settings")
+    .eq("id", centerId)
+    .maybeSingle();
+  if (error || !data) {
+    return res.status(404).json({ error: "center_not_found" });
+  }
+  const policy = policyFromCenter(data);
+  if (body.action === "center") {
+    return res.status(200).json({ ok: true, policy: publicPolicy(policy) });
+  }
+  const agenda = {
+    appointments: Array.isArray(body.appointments)
+      ? body.appointments
+      : await loadAgenda(supabase, centerId, new Date()),
+  };
+  const result = await runTurn({
+    policy,
+    seya: data.settings?.seya || {},
+    body,
+    agenda,
+    env: deps.env || process.env,
+  });
+  return res.status(200).json({ ok: true, ...result });
+}
+
+module.exports = handleSimulate;
+module.exports.handleSimulate = handleSimulate;
+module.exports.runTurn = runTurn;
+module.exports.v1Reply = v1Reply;

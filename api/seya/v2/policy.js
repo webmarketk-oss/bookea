@@ -1,0 +1,147 @@
+const { readHours } = require("../agent");
+const { isLegacyGeneralBrief } = require("../general-brief");
+const { canBookSeya, resolveSeyaMission } = require("../mission");
+
+const MISSIONS = ["book", "welcome_relance", "welcome_relance_book", "qualify_callback"];
+
+function asRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function asList(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function policyFromCenter(center) {
+  const settings = asRecord(center?.settings);
+  const seya = asRecord(settings.seya);
+  const publicSettings = asRecord(settings.public);
+  const profile = asRecord(publicSettings.center);
+  const missionRaw = String(seya.seyaMission || "").trim();
+  const mission = resolveSeyaMission(seya);
+  const relances = [0, 1, 2].map((index) => {
+    const row = asRecord(asList(seya.relances)[index]);
+    const day = Math.floor(Number(row.afterDays));
+    return {
+      afterDays: Number.isFinite(day) && day > 0 ? Math.min(365, day) : [1, 5, 14][index],
+      message: String(row.message || "").trim(),
+    };
+  });
+  const services = asList(publicSettings.services)
+    .filter((item) => item && item.visible !== false)
+    .map((item) => ({
+      name: String(item.name || "").trim(),
+      price: item.price == null || item.price === "" ? null : Number(item.price),
+      duration: Number(item.duration) > 0 ? Number(item.duration) : null,
+      depositEnabled: item.depositEnabled === true,
+      depositAmount: Number(item.depositAmount) > 0 ? Number(item.depositAmount) : null,
+      cabins: String(item.cabins || "").trim(),
+      practitioners: String(item.practitioners || "").trim(),
+    }))
+    .filter((item) => item.name);
+  const briefs = asList(seya.treatmentBriefs).map((item) => ({
+    name: String(item?.name || item?.title || "").trim(),
+    brief: String(item?.brief || "").trim(),
+    pricing: asRecord(item?.pricing),
+    health: asRecord(item?.health),
+  }));
+  const storedBrief = String(seya.brief || "").trim();
+  const address = String(
+    center?.address || profile.address || asRecord(settings.center).address || "",
+  ).trim();
+
+  return {
+    centerId: String(center?.id || ""),
+    centerName: String(center?.name || profile.name || "").trim(),
+    slug: String(center?.slug || "").trim(),
+    city: String(center?.city || profile.city || "").trim(),
+    address,
+    mission,
+    missionRecorded: MISSIONS.includes(missionRaw),
+    canBook: canBookSeya(mission),
+    whatsappEnabled: seya.whatsappAgentEnabled !== false,
+    relanceEnabled: typeof seya.relanceEnabled === "boolean" ? seya.relanceEnabled : mission === "welcome_relance" || mission === "welcome_relance_book",
+    relances,
+    hours: readHours(settings),
+    services,
+    briefs,
+    offerMaps: asList(seya.offerMaps).map((item) => ({
+      match: String(item?.match || "").trim(),
+      label: String(item?.label || "").trim(),
+      template: String(item?.template || "").trim(),
+    })),
+    centerInstructions: storedBrief && !isLegacyGeneralBrief(storedBrief) ? storedBrief : "",
+    centerProfile: asRecord(seya.centerProfile),
+    depositLinks: asList(publicSettings.depositLinks)
+      .filter((item) => item && item.active !== false && String(item.url || "").trim())
+      .map((item) => ({
+        name: String(item.name || "").trim(),
+        url: String(item.url || "").trim(),
+        message: String(item.message || "").trim(),
+      })),
+  };
+}
+
+function serviceForOffer(policy, offer) {
+  const needle = String(offer || "").trim().toLowerCase();
+  if (!needle) {
+    return null;
+  }
+  return (
+    policy.services.find((item) => item.name.toLowerCase() === needle) ||
+    policy.services.find((item) => needle.includes(item.name.toLowerCase()) || item.name.toLowerCase().includes(needle)) ||
+    null
+  );
+}
+
+function briefForOffer(policy, offer) {
+  const needle = String(offer || "").trim().toLowerCase();
+  if (!needle) {
+    return null;
+  }
+  return (
+    policy.briefs.find((item) => item.name.toLowerCase() === needle) ||
+    policy.briefs.find((item) => needle.includes(item.name.toLowerCase()) || item.name.toLowerCase().includes(needle)) ||
+    null
+  );
+}
+
+function priceLines(policy, offer) {
+  const lines = [];
+  const service = serviceForOffer(policy, offer);
+  if (service?.price != null && Number.isFinite(service.price)) {
+    lines.push(`${service.name} : ${service.price} €`);
+  }
+  if (service?.depositEnabled && service.depositAmount != null) {
+    lines.push(`Acompte ${service.name} : ${service.depositAmount} €`);
+  }
+  const brief = briefForOffer(policy, offer) || null;
+  const briefs = brief ? [brief] : policy.briefs;
+  for (const item of briefs) {
+    for (const [key, value] of Object.entries(item.pricing || {})) {
+      const text = String(value || "").trim();
+      if (text) {
+        lines.push(`${item.name || "Soin"} ${key} : ${text}`);
+      }
+    }
+  }
+  return lines;
+}
+
+function hoursLine(policy) {
+  const names = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+  return policy.hours
+    .map((item) => {
+      const name = names[Number(item.weekday)] || `jour ${item.weekday}`;
+      return item.closed ? `${name} fermé` : `${name} ${item.startTime}–${item.endTime}`;
+    })
+    .join(", ");
+}
+
+module.exports = {
+  briefForOffer,
+  hoursLine,
+  policyFromCenter,
+  priceLines,
+  serviceForOffer,
+};

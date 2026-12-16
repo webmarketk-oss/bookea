@@ -1,0 +1,92 @@
+function amountsIn(text) {
+  const found = [];
+  const source = String(text || "");
+  for (const match of source.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/gi)) {
+    found.push(Number(String(match[1]).replace(",", ".")));
+  }
+  return found;
+}
+
+function timesIn(text) {
+  const found = [];
+  for (const match of String(text || "").matchAll(/\b(\d{1,2})\s*h\s*(\d{2})?\b/gi)) {
+    const hour = Number(match[1]);
+    const minute = match[2] ? Number(match[2]) : 0;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      found.push(hour * 60 + minute);
+    }
+  }
+  return found;
+}
+
+function allowedAmounts(facts) {
+  const amounts = [];
+  for (const line of facts || []) {
+    amounts.push(...amountsIn(line));
+    for (const match of String(line).matchAll(/\b(\d+(?:[.,]\d+)?)\b/g)) {
+      const value = Number(String(match[1]).replace(",", "."));
+      if (value > 0 && value < 100000) {
+        amounts.push(value);
+      }
+    }
+  }
+  return amounts;
+}
+
+function guardReply({ reply, policy, facts, slots, action, stopped, health }) {
+  const errors = [];
+  const text = String(reply || "").trim();
+  if (!text) {
+    errors.push("réponse vide");
+  }
+  if (stopped && action !== "stop") {
+    errors.push("la personne a demandé l'arrêt");
+  }
+  if (stopped && timesIn(text).length) {
+    errors.push("un créneau est proposé après une demande d'arrêt");
+  }
+  if (!policy?.canBook && (action === "hold" || action === "offer_slots" || timesIn(text).length)) {
+    errors.push("la mission du centre ne permet pas de proposer un créneau");
+  }
+  const allowed = new Set(allowedAmounts(facts));
+  for (const amount of amountsIn(text)) {
+    if (![...allowed].some((item) => Math.abs(item - amount) < 0.01)) {
+      errors.push(`tarif ${amount} absent de la fiche du centre`);
+    }
+  }
+  const slotMinutes = new Set(
+    (slots || []).map((slot) => {
+      const [hour, minute] = String(slot.time || "").slice(0, 5).split(":");
+      return Number(hour) * 60 + Number(minute || 0);
+    }),
+  );
+  for (const minute of timesIn(text)) {
+    if (!slotMinutes.has(minute)) {
+      errors.push("horaire absent des créneaux réels");
+    }
+  }
+  const source = (facts || []).join(" ");
+  const deniesGuarantee = /ne (?:peux|peut|pouvons) pas .{0,40}garanti|pas vous garantir|aucune garantie/i.test(text);
+  if (!deniesGuarantee && /garanti|sans risque|aucun risque|100\s*%/i.test(text) && !/garanti|sans risque/i.test(source)) {
+    errors.push("promesse absente de la fiche");
+  }
+  if (health?.personal && /vous pouvez|c'est possible|aucun problème|compatible/i.test(text)) {
+    errors.push("avis médical donné à la place de l'équipe");
+  }
+  if (health?.personal && action !== "handoff" && action !== "stop") {
+    errors.push("une situation de santé doit être transmise à l'équipe");
+  }
+  const address = String(policy?.address || "").trim();
+  if (/\b\d{1,4}\s+(rue|avenue|av\.|bd|boulevard|place|chemin)\b/i.test(text)) {
+    if (!address || !text.includes(address)) {
+      errors.push("adresse différente de celle du centre");
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+module.exports = {
+  amountsIn,
+  guardReply,
+  timesIn,
+};

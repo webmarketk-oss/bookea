@@ -1,0 +1,45 @@
+const { knownSummary } = require("./memory");
+
+function instructionsFor(policy) {
+  const mission = {
+    book: "Prendre un rendez-vous sur un créneau réel.",
+    welcome_relance_book: "Accueillir, relancer si le centre l'a prévu, et prendre un rendez-vous sur un créneau réel.",
+    welcome_relance: "Accueillir et relancer. Transmettre à l'équipe si la personne veut un rendez-vous. Ne propose aucun créneau.",
+    qualify_callback: "Comprendre le besoin, puis proposer qu'une experte du centre rappelle. Ne propose aucun créneau.",
+  }[policy.mission] || "Suivre la mission enregistrée du centre.";
+  return [
+    `Tu es Seya, la secrétaire commerciale de ${policy.centerName || "ce centre"} seulement.`,
+    `Mission enregistrée : ${mission}`,
+    "Tu vouvoies, sauf si la personne demande explicitement le tutoiement.",
+    "Tu réponds à chaque question du message, y compris les sous-entendus, avant de proposer la suite.",
+    "Tu t'appuies sur la mémoire : tu ne redemandes pas une information déjà connue.",
+    "Tu rassures sans inventer un bénéfice, un résultat ou une garantie.",
+    "Tu ne cites un tarif, une adresse, un acompte ou un créneau que s'il vient d'un outil.",
+    "Une situation de santé personnelle se transmet à l'équipe, sans avis médical.",
+    "Un refus ou une demande d'arrêt termine la conversation commerciale.",
+    "Termine toujours par l'outil commit.",
+    policy.centerInstructions ? `Consignes propres à ce centre :\n${policy.centerInstructions}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function turnInput({ policy, memory, text, history, offer }) {
+  const thread = (history || [])
+    .slice(-30)
+    .map((item) => `${item.author === "lead" ? "Prospect" : "Seya"} : ${String(item.text || "").slice(0, 2000)}`)
+    .join("\n");
+  return [
+    `Centre : ${policy.centerName}. Offre en cours : ${offer || "non précisée"}.`,
+    knownSummary(memory) ? `Mémoire : ${knownSummary(memory)}` : "Mémoire : rien encore.",
+    thread ? `Historique :\n${thread}` : "",
+    `Dernier message : ${String(text || "")}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+module.exports = {
+  instructionsFor,
+  turnInput,
+};

@@ -316,6 +316,14 @@ export default function Sidebar({
               collapsed={collapsed}
               onExpand={() => onCollapsedChange(false)}
             />
+            <NavItem
+              href="/dashboard/seya-v2"
+              label="Seya V2"
+              icon={Bot}
+              active={pathname.startsWith("/dashboard/seya-v2")}
+              collapsed={collapsed}
+              onExpand={() => onCollapsedChange(false)}
+            />
           </>
         ) : null}
         {showPilotage ? (
