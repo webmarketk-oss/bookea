@@ -42,6 +42,14 @@ function readOnlySupabase(client) {
   };
 }
 
+function publicModelError(error) {
+  const message = error instanceof Error ? error.message : String(error || "");
+  if (/api key|incorrect|invalid_api_key|unauthorized/i.test(message)) {
+    return "OpenAI refuse la clé configurée. La réponse affichée est l'aperçu de secours, pas le modèle.";
+  }
+  return "Le modèle n'a pas répondu. La réponse affichée est l'aperçu de secours.";
+}
+
 function supabaseClient(req) {
   const { createClient } = require("@supabase/supabase-js");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -180,7 +188,7 @@ async function runTurn({ policy, seya, body, agenda, env }) {
   try {
     runner = await liveComplete(env || process.env);
   } catch (error) {
-    modelError = error instanceof Error ? error.message : "model_failed";
+    modelError = publicModelError(error);
   }
   const preview = !runner;
   const v2 = await decideTurn({
