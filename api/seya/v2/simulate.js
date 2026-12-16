@@ -5,9 +5,17 @@ const { policyFromCenter } = require("./policy");
 const { createResponse } = require("./responses");
 const { scriptedComplete } = require("./scripted-model");
 
-function createServiceClient() {
+function supabaseClient(req) {
   const { createClient } = require("@supabase/supabase-js");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const token = bearer(req);
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (url && anon && token) {
+    return createClient(url, anon, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+  }
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) {
     return null;
@@ -178,7 +186,7 @@ async function handleSimulate(req, res, deps = {}) {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "method_not_allowed" });
   }
-  const supabase = deps.supabase || createServiceClient();
+  const supabase = deps.supabase || supabaseClient(req);
   if (!supabase) {
     return res.status(503).json({ error: "supabase_unavailable" });
   }
