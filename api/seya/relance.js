@@ -152,6 +152,38 @@ module.exports = async function handler(req, res) {
       sent.push(...result);
     }
 
+    if (fullPass) {
+      try {
+        const { sendDueQuoteFollowUps } = require("./v2/quote-due");
+        const { deliverOnce } = require("./outbound-receipt");
+        const quoteSent = await sendDueQuoteFollowUps({
+          supabase,
+          now,
+          isQuiet: (center) => isRelanceQuietHours(now, timezoneForCenter(center)),
+          deliver: (item) =>
+            deliverOnce({
+              supabase,
+              centerId: item.centerId,
+              dedupeKey: `quote:${item.leadId}:${item.step}:${item.dueOn}`,
+              purpose: "quote",
+              now,
+              send: () =>
+                sendSharedWhatsApp(item.phone, item.message, {
+                  firstName: item.firstName,
+                  centerName: item.centerName,
+                  treatment: item.care,
+                }),
+            }),
+        });
+        sent.push(...quoteSent);
+      } catch (quoteError) {
+        console.error(
+          "[seya/quote]",
+          quoteError instanceof Error ? quoteError.message : quoteError,
+        );
+      }
+    }
+
     const metric = {
       job: "seya_relance",
       path: pilotIds.length ? "pilot+legacy" : "legacy",

@@ -10,6 +10,7 @@ import Filters, {
 } from "@/components/crm/filters";
 import KPIDashboard from "@/components/crm/kpi-dashboard";
 import LeadDetails from "@/components/crm/lead-details";
+import { QuoteFollowUpDialog, type QuoteRights } from "@/components/crm/quote-follow-up-dialog";
 import ProspectsTable from "@/components/crm/prospects-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +49,7 @@ import {
   loadCrmLeadById,
   loadCrmLeadHistory,
   loadCrmLeadPage,
+  loadCenterQuoteRights,
   loadCrmLeads,
   loadCrmWhatsAppThreads,
   mergeCrmDuplicateLeads,
@@ -300,6 +302,9 @@ export default function CRMLeadsPage() {
     useState<QuickDateFilter>("Tous");
   const centerNameRef = useRef(initialSnapshot?.centerName ?? "");
   const centerIdRef = useRef(initialSnapshot?.centerId ?? "");
+  const [quoteRights, setQuoteRights] = useState<QuoteRights | null>(null);
+  const [quoteLead, setQuoteLead] = useState<Lead | null>(null);
+  const [quoteReloadKey, setQuoteReloadKey] = useState(0);
   const [leadsCenterId, setLeadsCenterId] = useState(
     initialSnapshot?.centerId ?? "",
   );
@@ -1254,6 +1259,27 @@ export default function CRMLeadsPage() {
     };
   }, [isCategorySelected, activeTab, isNewLeadOpen]);
 
+  useEffect(() => {
+    if (!leadsCenterId) {
+      setQuoteRights(null);
+      return;
+    }
+    let alive = true;
+    void loadCenterQuoteRights(leadsCenterId).then((rights) => {
+      if (alive) setQuoteRights(rights as QuoteRights);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [leadsCenterId]);
+
+  function openQuoteAfterStatus(lead: Lead | undefined, nextStatus: LeadStatus) {
+    if (!lead || nextStatus !== "Devis" || lead.status === "Devis" || !quoteRights?.quotes) {
+      return;
+    }
+    setQuoteLead({ ...lead, status: "Devis" });
+  }
+
   async function handleStatusChange(leadId: string, status: LeadStatus) {
     const leadBeforeUpdate = leadList.find((lead) => lead.id === leadId);
 
@@ -1304,6 +1330,7 @@ export default function CRMLeadsPage() {
 
     try {
       await trackSave(() => updateCrmLeadStatus(leadBeforeUpdate, status));
+      openQuoteAfterStatus(leadBeforeUpdate, status);
       setStatusSaveError(null);
       setCrmNotice(
         ["Vendu", "Client converti"].includes(status)
@@ -1907,6 +1934,7 @@ export default function CRMLeadsPage() {
       }
       if (statusChanged) {
         setStatusSaveError(null);
+        openQuoteAfterStatus(leadBeforeUpdate, nextStatus);
       }
       setCrmNotice("Fiche prospect enregistrée.");
     } catch (error) {
@@ -2090,6 +2118,32 @@ export default function CRMLeadsPage() {
       className="min-h-screen bg-slate-100"
       data-sidebar-collapse-area="true"
     >
+      {quoteLead && quoteRights?.quotes ? (
+        <QuoteFollowUpDialog
+          lead={quoteLead}
+          rights={quoteRights}
+          onClose={() => setQuoteLead(null)}
+          onSaved={(sheet) => {
+            setLeadList((current) =>
+              current.map((item) =>
+                item.id === quoteLead.id
+                  ? {
+                      ...item,
+                      dealAmount: typeof sheet.amount === "number" ? sheet.amount : item.dealAmount,
+                    }
+                  : item,
+              ),
+            );
+            setQuoteReloadKey((key) => key + 1);
+            setCrmNotice(
+              sheet.nextDueOn
+                ? "Devis enregistré. La relance est dans la file d'échéances."
+                : "Devis enregistré.",
+            );
+            setQuoteLead(null);
+          }}
+        />
+      ) : null}
       <div className="w-full space-y-6 px-2 py-4 lg:px-2 lg:pt-5 lg:pb-3">
         <CRMHeader onNewLead={openNewLeadModal} />
 
@@ -2475,6 +2529,9 @@ export default function CRMLeadsPage() {
                         ? whatsAppByLead.get(selectedLead.id)?.messages ?? []
                         : whatsAppState
                     }
+                    quoteRights={quoteRights}
+                    quoteReloadKey={quoteReloadKey}
+                    onEditQuote={() => setQuoteLead(selectedLead)}
                   />
                 </aside>
               </div>

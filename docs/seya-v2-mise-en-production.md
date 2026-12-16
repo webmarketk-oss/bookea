@@ -26,6 +26,7 @@ Le moteur premium appelle OpenAI seulement si `OPENAI_API_KEY` est présente sur
 2. Installer une seule migration, `supabase/migrations/0018_seya_commercial_stats.sql`, via le session pooler (hôte `aws-0-eu-central-1.pooler.supabase.com`, port `5432`, base `postgres`, utilisateur `postgres.bthsolaikixpzoglnbht`). Le port `6543` ne sert pas pour ce fichier. La page Statistiques affiche ensuite les chiffres. Avant cette installation, elle reste vide.
 3. Publier la branche validée, depuis cet arbre, avec `git push origin HEAD:main`. La branche locale `main` ne se pousse pas : elle est en retard sur `origin/main`.
 4. Vérifier www.bookeai.fr. Le cron de relance WhatsApp actuel ne change pas de cadence. Les confirmations et récupérations V2 répondent dans le simulateur tant qu'elles ne sont pas activées pour un centre depuis le Super Admin, sur la production déjà publiée.
+5. Le suivi des devis, une fois cette branche publiée, utilise ce même cron. À l'enregistrement d'un devis avec la case Seya cochée, la prochaine relance est posée dans la file. Le cron existant l'envoie au jour prévu, avec le message enregistré par le centre, seulement si le centre a l'option et le suivi automatique ouvert. Aucun cron n'est ajouté. Avant cette publication, un devis enregistré depuis l'aperçu reste en file et aucun WhatsApp ne part.
 
 ## Fichiers SQL
 
@@ -36,6 +37,7 @@ Le moteur premium appelle OpenAI seulement si `OPENAI_API_KEY` est présente sur
 | `0017_seya_v2.sql` | Tables de mémoire et de file. Le simulateur utilise le navigateur, pas ces tables. Elles restent en attente. |
 | `0017_loyalty_program.sql` | Module fidélité « Prochainement ». Il reste en attente. |
 | `0018_seya_commercial_stats.sql` | Seule migration à installer, après le 19 décembre 2026 à 10:00. |
+| Suivi des devis | Aucune migration. Le devis est un événement `seya_quote` sur la fiche déjà existante. |
 | `0014_webk_pilotage.sql` | Reste en pause. |
 | Déclencheur de quota | Préparé dans le worktree `bookea-quota-production`, installation désarmée (`QUOTA_TRIGGER_INSTALL_ENABLED = false`). Il ne part pas avec Seya V2. |
 

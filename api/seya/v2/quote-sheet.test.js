@@ -1,0 +1,279 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { sendDueQuoteFollowUps } = require("./quote-due");
+const {
+  advanceQuoteSheet,
+  buildQuoteSheet,
+  draftFromQuote,
+  latestDueQuotes,
+  quoteRights,
+  serializeQuoteSheet,
+} = require("./quote-sheet");
+
+const NOW = new Date("2026-12-16T09:00:00.000Z");
+
+function grantedSeya(extra = {}) {
+  return {
+    modules: {
+      manual: { quotes: true, negotiation: extra.negotiation === true },
+    },
+    negotiation: {
+      enabled: extra.enabled !== false,
+      commercialEnabled: extra.commercial === true,
+      maxDiscountPercent: extra.maxDiscountPercent ?? 15,
+      freeSessions: extra.freeSessions ?? 2,
+      paymentOptions: "Règlement en 4 fois.",
+      followups: [
+        { afterDays: 4, message: "Votre devis est toujours disponible." },
+        { afterDays: 10, message: "" },
+        { afterDays: 18, message: "Dernier message du centre." },
+      ],
+    },
+  };
+}
+
+test("un centre sans l'option n'ouvre pas le suivi", () => {
+  const rights = quoteRights({ negotiation: { enabled: true, maxDiscountPercent: 20 } });
+  assert.equal(rights.quotes, false);
+  assert.equal(rights.followEnabled, false);
+  const sheet = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", sessions: "6", seyaFollow: true },
+    rights,
+    now: NOW,
+  });
+  assert.equal(sheet.seyaFollow, false);
+  assert.equal(sheet.nextDueOn, "");
+  assert.equal(sheet.maxDiscountPercent, 0);
+});
+
+test("le devis reprend les délais et les plafonds du centre", () => {
+  const rights = quoteRights(grantedSeya({ negotiation: true, commercial: true }));
+  const sheet = buildQuoteSheet({
+    draft: {
+      care: "Laser jambes",
+      amount: "890",
+      sessions: "6",
+      payment: "4 fois",
+      comment: "Compare avec un autre institut",
+      seyaFollow: true,
+    },
+    rights,
+    now: NOW,
+  });
+  assert.equal(sheet.seyaFollow, true);
+  assert.deepEqual(sheet.followups.map((item) => item.afterDays), [4, 10, 18]);
+  assert.equal(sheet.nextDueOn, "2026-12-20");
+  assert.equal(sheet.nextMessage, "Votre devis est toujours disponible.");
+  assert.equal(sheet.maxDiscountPercent, 15);
+  assert.equal(sheet.freeSessions, 2);
+  assert.equal(sheet.amount, 890);
+  assert.equal(sheet.sessions, 6);
+});
+
+test("la négociation reste fermée si le centre ne l'a pas autorisée", () => {
+  const rights = quoteRights(grantedSeya({ commercial: false }));
+  assert.equal(rights.commercial, false);
+  assert.equal(rights.maxDiscountPercent, 0);
+  assert.equal(rights.freeSessions, 0);
+  const sheet = buildQuoteSheet({
+    draft: { care: "Visage", amount: "49", seyaFollow: false },
+    rights,
+    now: NOW,
+  });
+  assert.equal(sheet.nextDueOn, "");
+  assert.equal(sheet.commercial, false);
+});
+
+test("un devis déjà enregistré préremplit la fenêtre", () => {
+  const rights = quoteRights(grantedSeya());
+  const stored = buildQuoteSheet({
+    draft: { care: "Épilation", amount: "300", sessions: "4", payment: "3 fois", comment: "Hésite sur le prix", seyaFollow: true },
+    rights,
+    now: NOW,
+  });
+  const draft = draftFromQuote(stored, { treatment: "Autre", dealAmount: 10 }, rights);
+  assert.equal(draft.care, "Épilation");
+  assert.equal(draft.amount, "300");
+  assert.equal(draft.sessions, "4");
+  assert.equal(draft.payment, "3 fois");
+  assert.equal(draft.comment, "Hésite sur le prix");
+  assert.equal(draft.seyaFollow, true);
+});
+
+test("la file ne retient que le dernier devis échu de ce prospect", () => {
+  const older = { care: "Ancien", seyaFollow: true, sentCount: 0, nextDueOn: "2026-12-10", nextMessage: "Ancien message", followups: [] };
+  const newer = { care: "Actuel", seyaFollow: true, sentCount: 0, nextDueOn: "2026-12-20", nextMessage: "Plus tard", followups: [] };
+  const due = latestDueQuotes(
+    [
+      { id: "new", lead_id: "lead-1", center_id: "a", created_at: "2026-12-16T12:00:00Z", to_value: "2026-12-20", note: JSON.stringify(newer) },
+      { id: "old", lead_id: "lead-1", center_id: "a", created_at: "2026-12-10T12:00:00Z", to_value: "2026-12-10", note: JSON.stringify(older) },
+      { id: "other", lead_id: "lead-2", center_id: "b", created_at: "2026-12-12T12:00:00Z", to_value: "2026-12-12", note: JSON.stringify(older) },
+    ],
+    "2026-12-16",
+  );
+  assert.equal(due.length, 1);
+  assert.equal(due[0].leadId, "lead-2");
+});
+
+test("l'échéance envoie le message du centre puis passe au palier suivant", async () => {
+  const rights = quoteRights(grantedSeya({ negotiation: true, commercial: true }));
+  const sheet = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", sessions: "6", seyaFollow: true },
+    rights,
+    now: new Date("2026-12-12T09:00:00.000Z"),
+  });
+  assert.equal(sheet.nextDueOn, "2026-12-16");
+  const calls = [];
+  const updates = [];
+  const tables = [];
+  const supabase = fakeDb({
+    centers: [
+      { id: "closed", name: "Fermé", modules: {}, negotiation: { enabled: true } },
+      {
+        id: "open",
+        name: "Ouvert",
+        modules: grantedSeya({ negotiation: true, commercial: true }).modules,
+        negotiation: grantedSeya({ negotiation: true, commercial: true }).negotiation,
+      },
+    ],
+    events: [
+      {
+        id: "event-1",
+        center_id: "open",
+        lead_id: "lead-1",
+        to_value: sheet.nextDueOn,
+        note: serializeQuoteSheet(sheet),
+        created_at: "2026-12-12T10:00:00Z",
+      },
+    ],
+    leads: [{ id: "lead-1", center_id: "open", clients: { first_name: "Camille", phone: "+33600000000" } }],
+    tables,
+    updates,
+  });
+  const sent = await sendDueQuoteFollowUps({
+    supabase,
+    now: NOW,
+    isQuiet: (center) => center.id === "closed",
+    deliver: async (item) => {
+      calls.push(item);
+      return { sent: true };
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].centerId, "open");
+  assert.equal(calls[0].message, "Votre devis est toujours disponible.");
+  assert.equal(calls[0].leadId, "lead-1");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].kind, "quote");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].filters.some((item) => item[0] === "center_id" && item[1] === "open"), true);
+  const next = JSON.parse(updates[0].patch.note);
+  assert.equal(next.sentCount, 1);
+  assert.equal(next.nextDueOn, "2026-12-22");
+  assert.equal(next.nextMessage, "");
+});
+
+test("un palier sans texte n'envoie rien et avance", async () => {
+  const sheet = {
+    care: "Laser",
+    seyaFollow: true,
+    sentCount: 1,
+    followups: [
+      { afterDays: 4, date: "2026-12-16", message: "Premier" },
+      { afterDays: 10, date: "2026-12-22", message: "" },
+    ],
+    nextDueOn: "2026-12-16",
+    nextMessage: "",
+  };
+  const calls = [];
+  const updates = [];
+  const supabase = fakeDb({
+    centers: [
+      {
+        id: "open",
+        name: "Ouvert",
+        modules: grantedSeya().modules,
+        negotiation: grantedSeya().negotiation,
+      },
+    ],
+    events: [
+      {
+        id: "event-2",
+        center_id: "open",
+        lead_id: "lead-1",
+        to_value: "2026-12-16",
+        note: serializeQuoteSheet(sheet),
+        created_at: "2026-12-16T08:00:00Z",
+      },
+    ],
+    leads: [],
+    tables: [],
+    updates,
+  });
+  const sent = await sendDueQuoteFollowUps({
+    supabase,
+    now: NOW,
+    isQuiet: () => false,
+    deliver: async (item) => {
+      calls.push(item);
+      return { sent: true };
+    },
+  });
+  assert.equal(calls.length, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(updates.length, 1);
+  assert.equal(JSON.parse(updates[0].patch.note).sentCount, 2);
+});
+
+function fakeDb({ centers, events, leads, tables, updates }) {
+  return {
+    from(table) {
+      tables.push(table);
+      const state = { filters: [], patch: null };
+      const builder = {
+        select() {
+          return builder;
+        },
+        eq(column, value) {
+          state.filters.push([column, value]);
+          return builder;
+        },
+        lte() {
+          return builder;
+        },
+        order() {
+          return builder;
+        },
+        limit() {
+          return builder;
+        },
+        update(patch) {
+          state.patch = patch;
+          return builder;
+        },
+        maybeSingle() {
+          const id = state.filters.find((item) => item[0] === "id")?.[1];
+          const centerId = state.filters.find((item) => item[0] === "center_id")?.[1];
+          const lead = leads.find((item) => item.id === id && item.center_id === centerId) || null;
+          return Promise.resolve({ data: lead, error: null });
+        },
+        then(resolve, reject) {
+          if (state.patch) {
+            updates.push({ table, patch: state.patch, filters: state.filters.slice() });
+            return Promise.resolve({ error: null }).then(resolve, reject);
+          }
+          if (table === "centers") {
+            return Promise.resolve({ data: centers, error: null }).then(resolve, reject);
+          }
+          if (table === "lead_events") {
+            const centerId = state.filters.find((item) => item[0] === "center_id")?.[1];
+            const rows = events.filter((item) => item.center_id === centerId);
+            return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+  };
+}

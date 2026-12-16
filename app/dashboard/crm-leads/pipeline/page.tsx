@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, RefreshCcw, Users } from "lucide-react";
 
+import { QuoteFollowUpDialog, type QuoteRights } from "@/components/crm/quote-follow-up-dialog";
 import { Button } from "@/components/ui/button";
 import { leadStatusClassName, leadStatusSelectOptions } from "@/lib/lead-statuses";
-import { loadCrmLeads, updateCrmLeadStatus } from "@/lib/crm-supabase";
+import { loadCenterQuoteRights, loadCrmLeads, updateCrmLeadStatus } from "@/lib/crm-supabase";
 import { cn } from "@/lib/utils";
 import type { Lead, LeadStatus } from "@/types/lead";
 
@@ -93,14 +94,17 @@ export default function PipelinePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingLeadId, setSavingLeadId] = useState<string | null>(null);
+  const [quoteRights, setQuoteRights] = useState<QuoteRights | null>(null);
+  const [quoteLead, setQuoteLead] = useState<Lead | null>(null);
 
   async function refreshPipeline() {
     setLoading(true);
     setError(null);
 
     try {
-      const { leads: nextLeads } = await loadCrmLeads();
+      const { leads: nextLeads, center } = await loadCrmLeads();
       setLeads(nextLeads);
+      setQuoteRights((await loadCenterQuoteRights(center.centerId)) as QuoteRights);
     } catch (refreshError) {
       setError(
         refreshError instanceof Error
@@ -138,6 +142,9 @@ export default function PipelinePage() {
 
     try {
       await updateCrmLeadStatus(lead, status);
+      if (status === "Devis" && lead.status !== "Devis" && quoteRights?.quotes) {
+        setQuoteLead({ ...lead, status });
+      }
     } catch (statusError) {
       setError(
         statusError instanceof Error
@@ -152,6 +159,23 @@ export default function PipelinePage() {
 
   return (
     <main className="min-h-screen bg-slate-100 p-8" data-sidebar-collapse-area="true">
+      {quoteLead && quoteRights?.quotes ? (
+        <QuoteFollowUpDialog
+          lead={quoteLead}
+          rights={quoteRights}
+          onClose={() => setQuoteLead(null)}
+          onSaved={(sheet) => {
+            setLeads((current) =>
+              current.map((item) =>
+                item.id === quoteLead.id
+                  ? { ...item, dealAmount: typeof sheet.amount === "number" ? sheet.amount : item.dealAmount }
+                  : item,
+              ),
+            );
+            setQuoteLead(null);
+          }}
+        />
+      ) : null}
       <div className="mx-auto max-w-[1800px] space-y-6">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>

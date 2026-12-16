@@ -1,3 +1,4 @@
+import { parseQuoteNote, QUOTE_EVENT, quoteRights } from "@/api/seya/v2/quote-sheet";
 import { getActiveCenterContext, readActiveCenterId } from "@/lib/center-access";
 import { invoicePaymentAmounts } from "@/lib/client-balance";
 import {
@@ -1865,6 +1866,73 @@ export function updateCrmLeadVisitDate(
     if (error) {
       throw new Error(error.message);
     }
+  });
+}
+
+export async function loadCenterQuoteRights(centerId: string) {
+  if (!centerId) {
+    return quoteRights({});
+  }
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("centers")
+    .select("modules:settings->seya->modules,negotiation:settings->seya->negotiation")
+    .eq("id", centerId)
+    .maybeSingle();
+  if (error || !data) {
+    return quoteRights({});
+  }
+  return quoteRights({
+    modules: data.modules,
+    negotiation: data.negotiation,
+  });
+}
+
+export async function loadCrmLeadQuote(leadId: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("lead_events")
+    .select("note")
+    .eq("lead_id", leadId)
+    .eq("event_type", QUOTE_EVENT)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data?.note) {
+    return null;
+  }
+  return parseQuoteNote(data.note);
+}
+
+export function saveCrmLeadQuote(
+  leadId: string,
+  sheet: { note: string; nextDueOn?: string; amount?: number | null },
+) {
+  return queueLeadWrite(leadId, async () => {
+    const supabase = createClient();
+    const centerId = await getLeadCenterId(supabase, leadId);
+    const { error: clearError } = await supabase
+      .from("lead_events")
+      .update({ to_value: null })
+      .eq("lead_id", leadId)
+      .eq("center_id", centerId)
+      .eq("event_type", QUOTE_EVENT)
+      .not("to_value", "is", null);
+    if (clearError) {
+      throw new Error(clearError.message);
+    }
+    await insertLeadEvent(supabase, centerId, leadId, {
+      event_type: QUOTE_EVENT,
+      to_value: sheet.nextDueOn || null,
+      note: sheet.note,
+    });
+    const fields: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (typeof sheet.amount === "number") {
+      fields.amount_cure_ttc = sheet.amount;
+    }
+    await updateLeadFields(supabase, leadId, fields);
   });
 }
 
