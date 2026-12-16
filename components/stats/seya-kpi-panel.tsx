@@ -18,8 +18,19 @@ import {
 
 import type { SeyaKpiResult } from "@/lib/seya-kpi";
 import { formatSeyaKpiDelay } from "@/lib/seya-kpi";
+import {
+  commercialDelta,
+  type SeyaCommercialComparison,
+  type SeyaCommercialMetrics,
+} from "@/lib/seya-commercial-stats";
 
-export function SeyaKpiPanel({ kpi }: { kpi: SeyaKpiResult }) {
+export function SeyaKpiPanel({
+  kpi,
+  commercial,
+}: {
+  kpi: SeyaKpiResult;
+  commercial?: SeyaCommercialComparison | null;
+}) {
   return (
     <div className="grid gap-6">
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -126,6 +137,28 @@ export function SeyaKpiPanel({ kpi }: { kpi: SeyaKpiResult }) {
         </article>
       </section>
 
+      <section className="grid gap-4">
+        <div>
+          <h3 className="font-semibold">Performance commerciale</h3>
+          <p className="mt-1 text-sm font-bold text-slate-500">
+            {commercial
+              ? `${commercial.currentLabel} comparé à ${commercial.previousLabel}`
+              : "Mois en cours, comparé à la même période du mois précédent"}
+          </p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {commercialCards(commercial).map((card) => (
+            <KpiCard key={card.title} {...card} />
+          ))}
+        </div>
+        <p className="text-sm font-bold text-slate-500">
+          Attribuable à Seya : le rendez-vous vient d&apos;elle. Accompagné par Seya : elle a échangé avec le prospect, et la vente a été conclue par l&apos;équipe.
+          {commercial && !commercial.ready
+            ? " Le calcul SQL n'est pas encore installé sur cette base : aucun chiffre n'est estimé, et aucune conversation n'est téléchargée pour cette section."
+            : ""}
+        </p>
+      </section>
+
       <p className="flex items-center gap-2 text-sm font-semibold text-slate-500">
         <Sparkles className="h-4 w-4 text-violet-600" />
         Uniquement les conversations WhatsApp Seya du centre. Le bloc planning n’est
@@ -133,6 +166,96 @@ export function SeyaKpiPanel({ kpi }: { kpi: SeyaKpiResult }) {
       </p>
     </div>
   );
+}
+
+function moneyPair(metrics: SeyaCommercialMetrics | undefined, kind: "signed" | "collected") {
+  if (!metrics) {
+    return "Attribuable — · accompagné —";
+  }
+  const attributable = kind === "signed" ? metrics.signedAttributable : metrics.collectedAttributable;
+  const accompanied = kind === "signed" ? metrics.signedAccompanied : metrics.collectedAccompanied;
+  return `Attribuable ${formatEuro(attributable)} · accompagné ${formatEuro(accompanied)}`;
+}
+
+function compareLine(
+  commercial: SeyaCommercialComparison | null | undefined,
+  pick: (metrics: SeyaCommercialMetrics) => number,
+) {
+  if (!commercial?.ready) {
+    return "Comparaison indisponible";
+  }
+  return `contre ${commercial.previousLabel} : ${commercialDelta(pick(commercial.current), pick(commercial.previous))}`;
+}
+
+function commercialCards(commercial?: SeyaCommercialComparison | null) {
+  const current = commercial?.ready ? commercial.current : null;
+  const value = (pick: (metrics: SeyaCommercialMetrics) => number) =>
+    current ? pick(current) : "—";
+  return [
+    {
+      title: "Devis relancés",
+      value: value((item) => item.quotesFollowed),
+      detail: compareLine(commercial, (item) => item.quotesFollowed),
+      icon: <FileText className="h-5 w-5" />,
+      color: "text-amber-600",
+    },
+    {
+      title: "Devis transformés",
+      value: value((item) => item.quotesConverted),
+      detail: compareLine(commercial, (item) => item.quotesConverted),
+      icon: <Receipt className="h-5 w-5" />,
+      color: "text-emerald-600",
+    },
+    {
+      title: "Taux de conversion",
+      value: current ? `${current.conversionRate}%` : "—",
+      detail: compareLine(commercial, (item) => item.conversionRate),
+      icon: <Percent className="h-5 w-5" />,
+      color: "text-emerald-600",
+    },
+    {
+      title: "CA signé",
+      value: current ? formatEuro(current.signedAttributable + current.signedAccompanied) : "—",
+      detail: `${moneyPair(current || undefined, "signed")} · ${compareLine(commercial, (item) => item.signedAttributable + item.signedAccompanied)}`,
+      icon: <Euro className="h-5 w-5" />,
+      color: "text-amber-600",
+    },
+    {
+      title: "CA encaissé",
+      value: current ? formatEuro(current.collectedAttributable + current.collectedAccompanied) : "—",
+      detail: `${moneyPair(current || undefined, "collected")} · ${compareLine(commercial, (item) => item.collectedAttributable + item.collectedAccompanied)}`,
+      icon: <Euro className="h-5 w-5" />,
+      color: "text-cyan-600",
+    },
+    {
+      title: "Remises accordées",
+      value: current ? formatEuro(current.discounts) : "—",
+      detail: compareLine(commercial, (item) => item.discounts),
+      icon: <Percent className="h-5 w-5" />,
+      color: "text-violet-600",
+    },
+    {
+      title: "Séances offertes",
+      value: value((item) => item.freeSessions),
+      detail: compareLine(commercial, (item) => item.freeSessions),
+      icon: <HeartHandshake className="h-5 w-5" />,
+      color: "text-rose-600",
+    },
+    {
+      title: "RDV récupérés",
+      value: value((item) => item.recoveredAppointments),
+      detail: compareLine(commercial, (item) => item.recoveredAppointments),
+      icon: <CalendarCheck2 className="h-5 w-5" />,
+      color: "text-emerald-600",
+    },
+    {
+      title: "Prospects réactivés",
+      value: value((item) => item.reactivatedProspects),
+      detail: compareLine(commercial, (item) => item.reactivatedProspects),
+      icon: <RefreshCcw className="h-5 w-5" />,
+      color: "text-violet-600",
+    },
+  ];
 }
 
 function KpiCard({

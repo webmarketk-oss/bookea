@@ -40,6 +40,8 @@ import { todayIso } from "@/lib/crm-stats";
 import { loadCrmLeads, loadLeadIdentities } from "@/lib/crm-supabase";
 import { buildRequestedSlots } from "@/lib/requested-slots";
 import { buildSeyaKpi } from "@/lib/seya-kpi";
+import { loadSeyaCommercialStats } from "@/lib/load-seya-commercial-stats";
+import type { SeyaCommercialComparison } from "@/lib/seya-commercial-stats";
 import {
   loadSeyaAgentSettings,
   type SeyaConversation,
@@ -77,6 +79,7 @@ export default function StatisticsPage() {
   const [seyaConversations, setSeyaConversations] = useState<SeyaConversation[]>(
     [],
   );
+  const [commercial, setCommercial] = useState<SeyaCommercialComparison | null>(null);
   const [summary, setSummary] = useState<CenterStats | null>(null);
   const [identityRows, setIdentityRows] = useState<
     Array<{ id: string; phone: string; email: string; createdAt: string }>
@@ -175,6 +178,16 @@ export default function StatisticsPage() {
       void loadSeyaAgentSettings()
         .then((seya) => setSeyaConversations(seya?.conversations || []))
         .catch(() => setSeyaConversations([]));
+      void getActiveCenterContext()
+        .then((context) =>
+          loadSeyaCommercialStats(
+            context.centerId,
+            new Date(),
+            timezoneForCenter({ name: context.centerName, slug: context.centerSlug }) || "Europe/Paris",
+          ),
+        )
+        .then((stats) => setCommercial(stats))
+        .catch(() => setCommercial(null));
     }
     if (activeTab === "practitioners" && !heavyTabLoaded.current.practitioners) {
       heavyTabLoaded.current.practitioners = true;
@@ -627,7 +640,7 @@ export default function StatisticsPage() {
             </Panel>
           </>
         ) : activeTab === "seya" ? (
-          <SeyaKpiPanel kpi={seyaKpi} />
+          <SeyaKpiPanel kpi={seyaKpi} commercial={commercial} />
         ) : (
           <>
 
