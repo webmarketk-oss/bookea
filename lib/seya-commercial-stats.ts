@@ -9,7 +9,6 @@ export type SeyaCommercialMetrics = {
   discounts: number;
   freeSessions: number;
   recoveredAppointments: number;
-  reactivatedProspects: number;
   cancellationsFollowed: number;
   noShowsFollowed: number;
   recoveredAfterCancel: number;
@@ -38,7 +37,6 @@ export function emptyCommercialMetrics(): SeyaCommercialMetrics {
     discounts: 0,
     freeSessions: 0,
     recoveredAppointments: 0,
-    reactivatedProspects: 0,
     cancellationsFollowed: 0,
     noShowsFollowed: 0,
     recoveredAfterCancel: 0,
@@ -111,6 +109,24 @@ export function commercialComparisonFrom(
     current: metricsFrom(row.current),
     previous: metricsFrom(row.previous),
   };
+}
+
+export function isRecordedSale(invoice: { type?: string | null; status?: string | null }) {
+  const type = String(invoice.type || "");
+  const status = String(invoice.status || "");
+  return (type === "finale" || type === "avoir") && status !== "draft" && status !== "cancelled";
+}
+
+export function isConfirmedPayment(invoice: { type?: string | null; status?: string | null }, paidAt?: string | null) {
+  if (!paidAt) {
+    return false;
+  }
+  const type = String(invoice.type || "");
+  return invoice.status === "paid" && (type === "acompte" || type === "finale" || type === "avoir");
+}
+
+export function saleIsAttributableToSeya(appointmentOrigin?: string | null) {
+  return appointmentOrigin === "seya";
 }
 
 export function commercialDelta(current: number, previous: number) {

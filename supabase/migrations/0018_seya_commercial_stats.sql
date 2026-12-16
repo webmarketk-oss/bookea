@@ -63,15 +63,7 @@ seya_leads as (
     l.status,
     bool_or(t.relance_count > 0) as relanced,
     max(t.last_relance_at) as last_relance_at,
-    max(t.last_activity_at) as last_activity_at,
-    exists (
-      select 1
-      from public.appointments a
-      where a.center_id = p_center_id
-        and a.lead_id = l.id
-        and a.origin = 'seya'
-        and a.status not in ('cancelled', 'no_show')
-    ) as attributable
+    max(t.last_activity_at) as last_activity_at
   from threads t
   join public.leads l on l.id = t.lead_id and l.center_id = p_center_id
   group by l.id, l.client_id, l.status
@@ -117,36 +109,66 @@ metrics as (
     coalesce((
       select sum(case when i.type = 'avoir' then -i.total_ttc else i.total_ttc end)
       from public.invoices i
-      join seya_leads s on s.client_id = i.client_id and s.attributable
+      join seya_leads s on s.client_id = i.client_id
       where i.center_id = p_center_id
         and i.type in ('finale', 'avoir')
-        and i.status <> 'cancelled'
+        and i.status not in ('draft', 'cancelled')
         and i.issued_on between w.start_on and w.end_on
+        and exists (
+          select 1 from public.appointments a
+          where a.id = i.appointment_id
+            and a.center_id = p_center_id
+            and a.origin = 'seya'
+        )
     ), 0) as signed_attributable,
     coalesce((
       select sum(case when i.type = 'avoir' then -i.total_ttc else i.total_ttc end)
       from public.invoices i
-      join seya_leads s on s.client_id = i.client_id and not s.attributable
+      join seya_leads s on s.client_id = i.client_id
       where i.center_id = p_center_id
         and i.type in ('finale', 'avoir')
-        and i.status <> 'cancelled'
+        and i.status not in ('draft', 'cancelled')
         and i.issued_on between w.start_on and w.end_on
+        and not exists (
+          select 1 from public.appointments a
+          where a.id = i.appointment_id
+            and a.center_id = p_center_id
+            and a.origin = 'seya'
+        )
     ), 0) as signed_accompanied,
     coalesce((
       select sum(p.amount)
       from public.payments p
       join public.invoices i on i.id = p.invoice_id
-      join seya_leads s on s.client_id = i.client_id and s.attributable
+      join seya_leads s on s.client_id = i.client_id
       where p.center_id = p_center_id
+        and p.paid_at is not null
+        and i.status = 'paid'
+        and i.status <> 'cancelled'
         and (p.paid_at at time zone p_timezone)::date between w.start_on and w.end_on
+        and exists (
+          select 1 from public.appointments a
+          where a.id = i.appointment_id
+            and a.center_id = p_center_id
+            and a.origin = 'seya'
+        )
     ), 0) as collected_attributable,
     coalesce((
       select sum(p.amount)
       from public.payments p
       join public.invoices i on i.id = p.invoice_id
-      join seya_leads s on s.client_id = i.client_id and not s.attributable
+      join seya_leads s on s.client_id = i.client_id
       where p.center_id = p_center_id
+        and p.paid_at is not null
+        and i.status = 'paid'
+        and i.status <> 'cancelled'
         and (p.paid_at at time zone p_timezone)::date between w.start_on and w.end_on
+        and not exists (
+          select 1 from public.appointments a
+          where a.id = i.appointment_id
+            and a.center_id = p_center_id
+            and a.origin = 'seya'
+        )
     ), 0) as collected_accompanied,
     coalesce((
       select sum(greatest(i.discount_amount, line_discount.amount))
@@ -191,14 +213,6 @@ metrics as (
             and missed.appointment_date < recovered.appointment_date
         )
     ) as recovered_appointments,
-    (
-      select count(*)
-      from seya_leads s
-      where s.relanced
-        and s.last_relance_at is not null
-        and s.last_activity_at > s.last_relance_at
-        and (s.last_activity_at at time zone p_timezone)::date between w.start_on and w.end_on
-    ) as reactivated_prospects,
     (
       select count(*)
       from public.appointments missed
@@ -258,8 +272,10 @@ metrics as (
       join public.appointments recovered on recovered.id = i.appointment_id
       join seya_leads s on s.lead_id = recovered.lead_id
       where p.center_id = p_center_id
+        and p.paid_at is not null
+        and i.status = 'paid'
+        and i.type in ('acompte', 'finale')
         and recovered.appointment_date between w.start_on and w.end_on
-        and recovered.status in ('confirmed', 'to_confirm', 'present', 'done', 'sold')
         and exists (
           select 1 from public.appointments missed
           where missed.center_id = p_center_id
@@ -284,7 +300,6 @@ select jsonb_build_object(
       'discounts', discounts,
       'freeSessions', free_sessions,
       'recoveredAppointments', recovered_appointments,
-      'reactivatedProspects', reactivated_prospects,
       'cancellationsFollowed', cancellations_followed,
       'noShowsFollowed', no_shows_followed,
       'recoveredAfterCancel', recovered_after_cancel,
@@ -306,7 +321,6 @@ select jsonb_build_object(
       'discounts', discounts,
       'freeSessions', free_sessions,
       'recoveredAppointments', recovered_appointments,
-      'reactivatedProspects', reactivated_prospects,
       'cancellationsFollowed', cancellations_followed,
       'noShowsFollowed', no_shows_followed,
       'recoveredAfterCancel', recovered_after_cancel,

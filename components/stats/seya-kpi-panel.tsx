@@ -152,7 +152,7 @@ export function SeyaKpiPanel({
           ))}
         </div>
         <p className="text-sm font-bold text-slate-500">
-          Attribuable à Seya : le rendez-vous vient d&apos;elle. Accompagné par Seya : elle a échangé avec le prospect, et la vente a été conclue par l&apos;équipe.
+          Le CA signé est une facture finale enregistrée. Le CA encaissé est un paiement confirmé. Un rendez-vous pris ne compte pas comme une vente. Attribuable à Seya : la facture est liée à un rendez-vous qu&apos;elle a pris. Accompagné : Seya a échangé, et l&apos;équipe a enregistré la vente.
           {commercial && !commercial.ready
             ? " Le calcul SQL n'est pas encore installé sur cette base : aucun chiffre n'est estimé, et aucune conversation n'est téléchargée pour cette section."
             : ""}
@@ -305,13 +305,6 @@ function commercialCards(commercial?: SeyaCommercialComparison | null) {
       detail: compareLine(commercial, (item) => item.recoveredAppointments),
       icon: <CalendarCheck2 className="h-5 w-5" />,
       color: "text-emerald-600",
-    },
-    {
-      title: "Prospects réactivés",
-      value: value((item) => item.reactivatedProspects),
-      detail: compareLine(commercial, (item) => item.reactivatedProspects),
-      icon: <RefreshCcw className="h-5 w-5" />,
-      color: "text-violet-600",
     },
   ];
 }
