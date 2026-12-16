@@ -42,7 +42,14 @@ function publicTemplate(item) {
     category: item?.category || "",
     components: components.map((part) => ({
       type: part?.type || "",
+      format: part?.format || "",
       text: part?.text || "",
+      buttons: Array.isArray(part?.buttons)
+        ? part.buttons.map((button) => ({
+            type: button?.type || "",
+            hasVariable: /\{\{\d+\}\}/.test(`${button?.url || ""} ${button?.phone_number || ""}`),
+          }))
+        : [],
     })),
   });
 }

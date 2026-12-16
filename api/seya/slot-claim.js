@@ -38,17 +38,45 @@ async function reserveSlot(supabase, slot) {
     return { claimed: false, taken: false, row: null };
   }
   try {
-    const { error } = await supabase.from("seya_slot_claims").insert(row);
-    if (!error) {
+  const inserted = await supabase.from("seya_slot_claims").insert(row);
+  if (!inserted.error) {
+    return { claimed: true, taken: false, row };
+  }
+  if (isDuplicate(inserted.error)) {
+    try {
+      const current = await supabase
+        .from("seya_slot_claims")
+        .select("claimed_until")
+        .eq("center_id", row.center_id)
+        .eq("room_key", row.room_key)
+        .eq("appointment_date", row.appointment_date)
+        .eq("starts_at", row.starts_at)
+        .maybeSingle();
+      const until = Date.parse(current?.data?.claimed_until || "");
+      if (!Number.isFinite(until) || until > Date.now()) {
+        return { claimed: false, taken: true, row: null };
+      }
+      const renewed = await supabase
+        .from("seya_slot_claims")
+        .update({ claimed_until: row.claimed_until })
+        .eq("center_id", row.center_id)
+        .eq("room_key", row.room_key)
+        .eq("appointment_date", row.appointment_date)
+        .eq("starts_at", row.starts_at)
+        .lte("claimed_until", new Date().toISOString())
+        .select("center_id");
+      if (renewed.error || !(renewed.data || []).length) {
+        return { claimed: false, taken: true, row: null };
+      }
       return { claimed: true, taken: false, row };
-    }
-    if (isDuplicate(error)) {
+    } catch {
       return { claimed: false, taken: true, row: null };
     }
-    if (!isMissingRelation(error)) {
-      console.error("[seya/slot] claim", error.message);
-    }
-    return { claimed: false, taken: false, row: null };
+  }
+  if (!isMissingRelation(inserted.error)) {
+    console.error("[seya/slot] claim", inserted.error.message);
+  }
+  return { claimed: false, taken: false, row: null };
   } catch (error) {
     console.error("[seya/slot] claim", error instanceof Error ? error.message : error);
     return { claimed: false, taken: false, row: null };

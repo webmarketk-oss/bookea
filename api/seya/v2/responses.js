@@ -44,6 +44,26 @@ function readOutput(payload) {
   return { calls, message: texts.join("\n").trim() };
 }
 
+function readUsage(payload) {
+  const usage = payload?.usage && typeof payload.usage === "object" ? payload.usage : null;
+  if (!usage) {
+    return null;
+  }
+  const input = Number(usage.input_tokens);
+  const output = Number(usage.output_tokens);
+  if (!Number.isFinite(input) && !Number.isFinite(output)) {
+    return null;
+  }
+  const inputDetails = usage.input_tokens_details && typeof usage.input_tokens_details === "object" ? usage.input_tokens_details : {};
+  const outputDetails = usage.output_tokens_details && typeof usage.output_tokens_details === "object" ? usage.output_tokens_details : {};
+  return {
+    input: Number.isFinite(input) ? input : 0,
+    output: Number.isFinite(output) ? output : 0,
+    cached: Number(inputDetails.cached_tokens) || 0,
+    reasoning: Number(outputDetails.reasoning_tokens) || 0,
+  };
+}
+
 async function createResponse({ apiKey, model, instructions, input, tools, fetchImpl, reasoning }) {
   const body = {
     model,
@@ -74,7 +94,7 @@ async function createResponse({ apiKey, model, instructions, input, tools, fetch
     error.status = response.status;
     throw error;
   }
-  return readOutput(payload);
+  return { ...readOutput(payload), usage: readUsage(payload) };
 }
 
 module.exports = {

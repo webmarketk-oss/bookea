@@ -133,6 +133,16 @@ async function claimRow(supabase, row, now) {
   return { claimed: (claimed.data || []).length > 0 };
 }
 
+async function releaseForCorrection(supabase, row) {
+  await supabase
+    .from(TABLE)
+    .update({
+      status: "failed",
+      claimed_until: null,
+    })
+    .eq("id", row.id);
+}
+
 async function drainLane(supabase, lane, process, now = new Date()) {
   const listed = await supabase
     .from(TABLE)
@@ -151,12 +161,29 @@ async function drainLane(supabase, lane, process, now = new Date()) {
     String(left.position).localeCompare(String(right.position)),
   );
   for (const row of rows) {
+    if (row.status === "pending" && Number(row.attempts || 0) >= MAX_ATTEMPTS) {
+      await releaseForCorrection(supabase, row);
+      continue;
+    }
+    if (row.status === "pending") {
+      const readyAt = Date.parse(row.available_at || "");
+      if (Number.isFinite(readyAt) && readyAt > now.getTime()) {
+        if (readyAt - now.getTime() > CLAIM_MS) {
+          await releaseForCorrection(supabase, row);
+        }
+        continue;
+      }
+    }
     const claimOpen = Date.parse(row.claimed_until || "");
     if (
       row.status === "processing" &&
       Number.isFinite(claimOpen) &&
       claimOpen > now.getTime()
     ) {
+      if (claimOpen - now.getTime() > CLAIM_MS) {
+        await releaseForCorrection(supabase, row);
+        continue;
+      }
       return { blocked: true };
     }
     const claim = await claimRow(supabase, row, now);
@@ -188,9 +215,6 @@ async function drainLane(supabase, lane, process, now = new Date()) {
         "[seya/inbound-queue]",
         error instanceof Error ? error.message : "queue_process_failed",
       );
-      if (!failed) {
-        return { retry: true };
-      }
     }
   }
   return { done: true };

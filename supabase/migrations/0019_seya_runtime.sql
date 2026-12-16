@@ -4,9 +4,17 @@
 -- Quand ce sera validé : pooler de session, port 5432, jamais le port 6543.
 -- Cette migration n'efface aucune conversation et ne modifie aucun réglage.
 --
--- Retour arrière :
---   drop table if exists public.seya_inbound_queue;
---   drop table if exists public.seya_runtime_locks;
+-- Sauvegarde avant la première installation, dans l'éditeur SQL :
+--   select to_regclass('public.seya_runtime_locks') as locks,
+--          to_regclass('public.seya_inbound_queue') as queue;
+-- Les deux doivent valoir null : aucune ligne n'existe encore, rien à copier.
+-- Si une installation a déjà écrit des lignes, exporter seulement ces deux tables
+-- avant le retour arrière, avec pg_dump sur le pooler de session, port 5432 :
+--   pg_dump --host=aws-0-eu-central-1.pooler.supabase.com --port=5432
+--     --username=postgres.bthsolaikixpzoglnbht --dbname=postgres
+--     --table=public.seya_runtime_locks --table=public.seya_inbound_queue
+--     --file=seya-runtime-backup.sql
+-- Retour arrière : supabase/migrations/0019_seya_runtime_rollback.sql
 -- Sans ces tables, le code reprend le parcours actuel.
 
 create table if not exists public.seya_runtime_locks (

@@ -28,6 +28,8 @@ function describeBooking({ slot, policy, seya, conversation, text, appointments 
       duration,
       label: slot.label || `${slot.date} ${slot.time}`,
       cabinId,
+      cabinName: String(service?.cabins || "").trim(),
+      practitionerName: String(service?.practitioners || "").trim(),
     },
     depositNotice: notice,
   };

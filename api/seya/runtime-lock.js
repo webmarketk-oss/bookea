@@ -1,5 +1,8 @@
 const TABLE = "seya_runtime_locks";
-const DEFAULT_TTL_MS = 8 * 60 * 1000;
+// Un cron tué ne doit plus retenir les relances pendant huit minutes.
+// Le bail dure 90 secondes et se renouvelle tant que le traitement tourne.
+const LIVE_LEASE_MS = 90 * 1000;
+const DEFAULT_TTL_MS = LIVE_LEASE_MS;
 
 function isMissing(error) {
   const code = String(error?.code || "");
@@ -59,6 +62,46 @@ async function acquireRuntimeLock(supabase, name, ttlMs = DEFAULT_TTL_MS) {
   }
 }
 
+async function renewRuntimeLock(supabase, name, owner, ttlMs = LIVE_LEASE_MS) {
+  if (!supabase || !name || !owner) {
+    return { renewed: false };
+  }
+  const until = new Date(Date.now() + ttlMs).toISOString();
+  try {
+    const updated = await supabase
+      .from(TABLE)
+      .update({ claimed_until: until })
+      .eq("name", name)
+      .eq("owner", owner)
+      .select("name");
+    if (updated.error) {
+      if (!isMissing(updated.error)) {
+        console.error("[seya/lock]", updated.error.message || "lock_renew_failed");
+      }
+      return { renewed: false, skipped: true };
+    }
+    return { renewed: (updated.data || []).length > 0 };
+  } catch (error) {
+    console.error("[seya/lock]", error instanceof Error ? error.message : "lock_renew_failed");
+    return { renewed: false, skipped: true };
+  }
+}
+
+function startLockHeartbeat(supabase, name, owner, ttlMs = LIVE_LEASE_MS, everyMs = 30 * 1000) {
+  if (!owner) {
+    return () => {};
+  }
+  const timer = setInterval(() => {
+    renewRuntimeLock(supabase, name, owner, ttlMs).catch((error) => {
+      console.error("[seya/lock]", error instanceof Error ? error.message : "lock_renew_failed");
+    });
+  }, everyMs);
+  if (typeof timer.unref === "function") {
+    timer.unref();
+  }
+  return () => clearInterval(timer);
+}
+
 async function releaseRuntimeLock(supabase, name, owner) {
   if (!supabase || !name || !owner) {
     return;
@@ -76,6 +119,9 @@ async function releaseRuntimeLock(supabase, name, owner) {
 
 module.exports = {
   DEFAULT_TTL_MS,
+  LIVE_LEASE_MS,
   acquireRuntimeLock,
   releaseRuntimeLock,
+  renewRuntimeLock,
+  startLockHeartbeat,
 };

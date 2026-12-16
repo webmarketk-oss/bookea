@@ -8,6 +8,8 @@ const { createHash } = require("node:crypto");
 
 const TABLE = "seya_outbound_receipts";
 const CALLING_MS = 90 * 1000;
+const PARK_MS = 12 * 60 * 60 * 1000;
+const PARK_RETRY_ATTEMPTS = 9;
 
 function isMissing(error) {
   const code = String(error?.code || "");
@@ -40,7 +42,7 @@ function ageMs(iso, now) {
 async function readReceipt(supabase, centerId, dedupeKey) {
   const result = await supabase
     .from(TABLE)
-    .select("status,provider_id,started_at")
+    .select("status,provider_id,started_at,attempts")
     .eq("center_id", centerId)
     .eq("dedupe_key", dedupeKey)
     .maybeSingle();
@@ -64,16 +66,32 @@ function decideExisting(row, now) {
   if (status === "calling") {
     return { status: "uncertain" };
   }
+  if (status === "needs_correction") {
+    return { status: "needs_correction" };
+  }
+  if (status === "parked" && ageMs(row.started_at, now) < PARK_MS) {
+    return { status: "pending" };
+  }
   return null;
 }
 
 async function claimCalling(supabase, centerId, dedupeKey, now) {
+  let prior = null;
+  try {
+    prior = await readReceipt(supabase, centerId, dedupeKey);
+  } catch {
+    prior = null;
+  }
+  const patch = { status: "calling", started_at: now.toISOString() };
+  if (prior?.row?.status === "parked") {
+    patch.attempts = PARK_RETRY_ATTEMPTS;
+  }
   const claimed = supabase
     .from(TABLE)
-    .update({ status: "calling", started_at: now.toISOString() })
+    .update(patch)
     .eq("center_id", centerId)
     .eq("dedupe_key", dedupeKey)
-    .in("status", ["reserved", "failed"]);
+    .in("status", ["reserved", "failed", "parked"]);
   if (!claimed || typeof claimed.select !== "function") {
     return { bypass: true };
   }
@@ -207,6 +225,64 @@ async function claimVerifiedRetry(supabase, centerId, dedupeKey, now) {
   return { status: "uncertain" };
 }
 
+async function claimParkResume(supabase, centerId, dedupeKey, now) {
+  let query;
+  try {
+    query = supabase
+      .from(TABLE)
+      .update({
+        status: "calling",
+        attempts: PARK_RETRY_ATTEMPTS + 1,
+        started_at: now.toISOString(),
+      })
+      .eq("center_id", centerId)
+      .eq("dedupe_key", dedupeKey)
+      .eq("status", "calling")
+      .eq("attempts", PARK_RETRY_ATTEMPTS);
+  } catch {
+    return { status: "uncertain" };
+  }
+  if (!query || typeof query.select !== "function") {
+    return { status: "uncertain" };
+  }
+  let result;
+  try {
+    result = await query.select("status,attempts").maybeSingle();
+  } catch {
+    return { status: "uncertain" };
+  }
+  if (result?.error) {
+    return { status: "uncertain" };
+  }
+  if (
+    result?.data?.status === "calling" &&
+    Number(result.data.attempts) === PARK_RETRY_ATTEMPTS + 1
+  ) {
+    return { status: "calling" };
+  }
+  return { status: "uncertain" };
+}
+
+async function settlePermanent(supabase, centerId, dedupeKey, now) {
+  let attempts = 1;
+  try {
+    const current = await readReceipt(supabase, centerId, dedupeKey);
+    attempts = Number(current?.row?.attempts || 1);
+  } catch {
+    attempts = 1;
+  }
+  const terminal = attempts >= PARK_RETRY_ATTEMPTS;
+  await markReceipt(
+    supabase,
+    centerId,
+    dedupeKey,
+    terminal
+      ? { status: "needs_correction" }
+      : { status: "parked", started_at: now.toISOString() },
+  ).catch(() => false);
+  return terminal;
+}
+
 async function safeConfirm(confirm) {
   if (typeof confirm !== "function") {
     return "unknown";
@@ -246,6 +322,14 @@ async function deliverOnce({ supabase, centerId, dedupeKey, purpose, send, confi
   if (gate.status === "pending") {
     return { sent: false, pending: true, reason: "pending" };
   }
+  if (gate.status === "needs_correction") {
+    return {
+      sent: false,
+      permanent: true,
+      needsCorrection: true,
+      reason: "needs_correction",
+    };
+  }
   if (gate.status === "uncertain") {
     const verdict = await safeConfirm(confirm);
     if (verdict === "found") {
@@ -257,7 +341,12 @@ async function deliverOnce({ supabase, centerId, dedupeKey, purpose, send, confi
       if (retry.status === "calling") {
         gate = retry;
       } else {
-        return { sent: false, uncertain: true, reason: "unconfirmed" };
+        const resumed = await claimParkResume(supabase, centerId, dedupeKey, now);
+        if (resumed.status === "calling") {
+          gate = resumed;
+        } else {
+          return { sent: false, uncertain: true, reason: "unconfirmed" };
+        }
       }
     } else {
       return { sent: false, uncertain: true, reason: "unconfirmed" };
@@ -276,6 +365,12 @@ async function deliverOnce({ supabase, centerId, dedupeKey, purpose, send, confi
   if (result?.sent) {
     await markSent(supabase, centerId, dedupeKey, result.providerId || result.id || "");
     return result;
+  }
+  if (result?.permanent) {
+    const terminal = await settlePermanent(supabase, centerId, dedupeKey, now);
+    return terminal
+      ? { ...result, needsCorrection: true, reason: "needs_correction" }
+      : result;
   }
   await markReceipt(supabase, centerId, dedupeKey, { status: "failed" }).catch(() => false);
   return result;
@@ -324,6 +419,8 @@ async function confirmOutboundText(supabase, centerId, conversation, text) {
 
 module.exports = {
   CALLING_MS,
+  PARK_MS,
+  PARK_RETRY_ATTEMPTS,
   confirmOutboundText,
   deliverOnce,
   replyDedupeKey,

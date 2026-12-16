@@ -60,6 +60,19 @@ function pickByListedName(items, listed, textOf) {
   );
 }
 
+function matchCenterResource(items, wanted, textOf, fallback) {
+  const list = Array.isArray(items) ? items : [];
+  const id = String(wanted?.id || "").trim();
+  if (id) {
+    return list.find((item) => String(item?.id || "") === id) || null;
+  }
+  const label = String(wanted?.label || "").trim();
+  if (label) {
+    return pickByListedName(list, label, textOf) || null;
+  }
+  return fallback || null;
+}
+
 function pickBookingResources({
   rooms,
   practitioners,
@@ -100,6 +113,7 @@ function pickBookingResources({
 
 module.exports = {
   catalogServices,
+  matchCenterResource,
   pickBookingResources,
   pickCatalogService,
 };

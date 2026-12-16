@@ -102,4 +102,12 @@ test("modèle sans prénom : chaque {{n}} reçoit la bonne valeur (centre, offre
     ],
   };
   assert.deepEqual(handler.templateParameters(classic, vars), ["Isabelle", "JFG Clinic Gaillard", "bilan minceur offert"]);
+  assert.deepEqual(
+    handler.templateParameters(classic, {
+      firstName: "Isa\nbelle",
+      centerName: "Centre    Nord",
+      treatment: "soin\tvisage",
+    }),
+    ["Isa belle", "Centre Nord", "soin visage"],
+  );
 });

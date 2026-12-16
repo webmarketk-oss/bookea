@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { acceptInboundBatch, drainLane } = require("./inbound-queue");
+const { acceptInboundBatch, drainDueInbound, drainLane } = require("./inbound-queue");
 
 function memoryQueue(seed = []) {
   const rows = seed.map((row) => ({ ...row }));
@@ -108,6 +108,78 @@ test("deux messages du même numéro partent dans l'ordre, une seule fois", asyn
   assert.equal(db.rows.every((row) => row.status !== "done" || Object.keys(row.payload || {}).length === 0), true);
 });
 
+test("un message en attente laisse passer les suivants", async () => {
+  const now = Date.now();
+  const db = memoryQueue([
+    {
+      id: 1,
+      message_id: "wamid.wait",
+      lane: "611111111",
+      position: "2026-12-16T10:00:00.000Z",
+      payload: { text: "en attente", phone: "0611111111" },
+      status: "pending",
+      attempts: 1,
+      claimed_until: null,
+      available_at: new Date(now + 30_000).toISOString(),
+    },
+    {
+      id: 2,
+      message_id: "wamid.next",
+      lane: "611111111",
+      position: "2026-12-16T10:00:02.000Z",
+      payload: { text: "suivant", phone: "0611111111" },
+      status: "pending",
+      attempts: 0,
+      claimed_until: null,
+      available_at: new Date(now - 1000).toISOString(),
+    },
+  ]);
+  const seen = [];
+  await drainLane(db, "611111111", async (message) => {
+    seen.push(message.text);
+  });
+  assert.deepEqual(seen, ["suivant"]);
+  assert.equal(db.rows[0].status, "pending");
+  assert.equal(db.rows[0].payload.text, "en attente");
+  assert.equal(db.rows[1].status, "done");
+});
+
+test("une attente trop longue passe en échec et libère les suivants", async () => {
+  const now = Date.now();
+  const db = memoryQueue([
+    {
+      id: 1,
+      message_id: "wamid.stuck",
+      lane: "611111111",
+      position: "2026-12-16T10:00:00.000Z",
+      payload: { text: "bloqué", phone: "0611111111" },
+      status: "pending",
+      attempts: 2,
+      claimed_until: null,
+      available_at: new Date(now + 3 * 60 * 60 * 1000).toISOString(),
+    },
+    {
+      id: 2,
+      message_id: "wamid.after",
+      lane: "611111111",
+      position: "2026-12-16T10:00:02.000Z",
+      payload: { text: "après", phone: "0611111111" },
+      status: "pending",
+      attempts: 0,
+      claimed_until: null,
+      available_at: new Date(now - 1000).toISOString(),
+    },
+  ]);
+  const seen = [];
+  await drainLane(db, "611111111", async (message) => {
+    seen.push(message.text);
+  });
+  assert.deepEqual(seen, ["après"]);
+  assert.equal(db.rows[0].status, "failed");
+  assert.equal(db.rows[0].payload.text, "bloqué");
+  assert.equal(db.rows[1].status, "done");
+});
+
 test("un message déjà en cours bloque le suivant du même numéro", async () => {
   const db = memoryQueue([
     {
@@ -165,4 +237,50 @@ test("sans la table, le message est traité tout de suite", async () => {
   });
   assert.equal(accepted.mode, "inline");
   assert.deepEqual(seen, ["bonjour"]);
+});
+
+test("un message en cours repris après interruption garde l'ordre et ignore le doublon", async () => {
+  const db = memoryQueue([
+    {
+      id: 1,
+      message_id: "wamid.premier",
+      lane: "611111111",
+      position: "2026-12-16T10:00:00.000Z",
+      payload: { text: "premier", phone: "0611111111", messageId: "wamid.premier" },
+      status: "processing",
+      attempts: 1,
+      claimed_until: new Date(Date.now() - 1000).toISOString(),
+      available_at: "2026-12-16T10:00:00.000Z",
+    },
+    {
+      id: 2,
+      message_id: "wamid.second",
+      lane: "611111111",
+      position: "2026-12-16T10:00:02.000Z",
+      payload: { text: "second", phone: "0611111111", messageId: "wamid.second" },
+      status: "pending",
+      attempts: 0,
+      claimed_until: null,
+      available_at: "2026-12-16T10:00:02.000Z",
+    },
+  ]);
+  const seen = [];
+  const recovered = await drainDueInbound(db, async (message) => {
+    seen.push(message.text);
+    return { ok: true };
+  });
+  assert.equal(recovered.lanes, 1);
+  assert.deepEqual(seen, ["premier", "second"]);
+  assert.equal(db.rows.every((row) => row.status === "done"), true);
+  assert.equal(db.rows.every((row) => Object.keys(row.payload || {}).length === 0), true);
+  const replay = await acceptInboundBatch(
+    db,
+    [{ phone: "0611111111", text: "premier", messageId: "wamid.premier", timestamp: 100 }],
+    async () => {
+      seen.push("doublon");
+      return { ok: true };
+    },
+  );
+  await replay.work();
+  assert.deepEqual(seen, ["premier", "second"]);
 });

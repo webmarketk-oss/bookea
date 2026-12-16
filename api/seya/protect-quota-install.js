@@ -4,65 +4,11 @@
  * le client `pg` a besoin de modules Node (tls) que le build Next ne peut pas embarquer.
  */
 
-const PROTECT_SQL = `
-create or replace function public.protect_seya_block()
-returns trigger
-language plpgsql
-set search_path = public
-as $protect$
-declare
-  old_limit text;
-  new_limit text;
-  old_updated text;
-  new_updated text;
-begin
-  if tg_op <> 'UPDATE'
-     or new.settings is null
-     or jsonb_typeof(new.settings) <> 'object' then
-    return new;
-  end if;
+// L'installation se fait à la main, dans Supabase, avec 0020_seya_quota_guard.sql.
+// Ce drapeau reste fermé pour que le cron ne remplace pas le trigger en place.
+const QUOTA_TRIGGER_INSTALL_ENABLED = false;
 
-  if old.settings is not null and jsonb_typeof(old.settings) = 'object' then
-    old_limit := old.settings #>> '{seyaQuota,conversationLimit}';
-    old_updated := coalesce(old.settings #>> '{seyaQuota,updatedAt}', '');
-  end if;
-  new_limit := new.settings #>> '{seyaQuota,conversationLimit}';
-  new_updated := coalesce(new.settings #>> '{seyaQuota,updatedAt}', '');
-
-  if old_limit is not null
-     and old_limit <> ''
-     and (new_limit is null or new_limit = '')
-     and new_updated <= old_updated
-     and old.settings ? 'seyaQuota' then
-    new.settings := jsonb_set(
-      new.settings,
-      '{seyaQuota}',
-      old.settings->'seyaQuota',
-      true
-    );
-  end if;
-
-  if coalesce(new.settings #>> '{seyaQuota,conversationLimit}', '') = '0'
-     and coalesce(new.settings #>> '{seya,whatsappAgentEnabled}', '')
-         is distinct from 'false' then
-    new.settings := jsonb_set(
-      new.settings,
-      '{seya,whatsappAgentEnabled}',
-      'false'::jsonb,
-      true
-    );
-  end if;
-
-  return new;
-end;
-$protect$;
-
-drop trigger if exists protect_seya_block on public.centers;
-create trigger protect_seya_block
-before update of settings on public.centers
-for each row
-execute function public.protect_seya_block();
-`;
+const PROTECT_SQL = "";
 
 let pending = null;
 let installed = false;
@@ -109,8 +55,8 @@ async function installProtection(connectionString) {
 }
 
 function ensureSeyaQuotaProtection() {
-  if (installed || isTestProcess()) {
-    return Promise.resolve(installed);
+  if (!QUOTA_TRIGGER_INSTALL_ENABLED || installed || isTestProcess()) {
+    return Promise.resolve(false);
   }
   const connectionString = postgresUrl();
   if (!connectionString) {

@@ -40,11 +40,11 @@ Enregistrer le moteur ou une option depuis l'aperçu écrit le centre réel. Le 
 ## Dernières étapes avant le déploiement
 
 1. Dire explicitement de déployer. Cette branche ne part pas toute seule.
-2. Attendre le 19 décembre 2026 à 10:00, heure de Paris, avant la seule requête SQL : `0018_seya_commercial_stats.sql`, session pooler port `5432`.
+2. Attendre le 19 décembre 2026 à 10:00, heure de Paris, avant les scripts SQL. Les statistiques et le garde-fou de quota sont prêts, mais le rapport du 16 décembre ne justifie pas de les installer plus tôt.
 3. Vérifier que `OPENAI_API_KEY` est présente sur l'environnement Production de Vercel. Sans elle, un centre passé en V2 reçoit V1 à chaque message.
 4. Publier depuis cet arbre avec `git push origin HEAD:main`. Ne pas pousser la branche locale `main`.
 5. Ne basculer aucun centre tout de suite. Commencer par un centre dont la mission n'est pas la prise de rendez-vous. Le retour à V1 se fait sur la même carte.
-6. Laisser le correctif de quota dans `bookea-quota-production`, déclencheur désarmé. Ne pas l'inclure dans cette publication.
+6. Le garde-fou de quota est `0020_seya_quota_guard.sql`. Il s'installe à la main, séparément de Seya V2. Le cron de cette branche ne le pose plus tout seul.
 7. Laisser les optimisations de Vichy et de Clermont actives. Le serveur reste Large.
 
 ## Ordre le jour de la mise en production
@@ -52,7 +52,7 @@ Enregistrer le moteur ou une option depuis l'aperçu écrit le centre réel. Le 
 À lancer depuis l'arbre de travail de `seya-v2`, après validation.
 
 1. Attendre la fin de la surveillance, le 19 décembre 2026 à 10:00, heure de Paris, avant toute requête SQL.
-2. Installer une seule migration, `supabase/migrations/0018_seya_commercial_stats.sql`, via le session pooler (hôte `aws-0-eu-central-1.pooler.supabase.com`, port `5432`, base `postgres`, utilisateur `postgres.bthsolaikixpzoglnbht`). Le port `6543` ne sert pas pour ce fichier. La page Statistiques affiche ensuite les chiffres. Avant cette installation, elle reste vide.
+2. Avant tout script, enregistrer la définition actuelle de `public.protect_seya_block()` depuis l'éditeur SQL. Installer ensuite, un fichier à la fois, via le session pooler (hôte `aws-0-eu-central-1.pooler.supabase.com`, port `5432`, base `postgres`, utilisateur `postgres.bthsolaikixpzoglnbht`). Le port `6543` ne sert pas. D'abord `0018_seya_commercial_stats.sql`, puis, seulement avec un accord séparé, `0020_seya_quota_guard.sql`. Aucun des deux ne réécrit les centres. La page Statistiques reste vide tant que l'application qui appelle la fonction n'est pas publiée.
 3. Publier la branche validée, depuis cet arbre, avec `git push origin HEAD:main`. La branche locale `main` ne se pousse pas : elle est en retard sur `origin/main`.
 4. Vérifier www.bookeai.fr. Le cron de relance WhatsApp actuel ne change pas de cadence. Tous les centres restent en V1 tant que le Super Admin ne choisit pas V2 pour l'un d'eux. Les confirmations et récupérations répondent dans la conversation V2 lorsque l'option est accordée et que le centre l'a ouverte.
 5. Le suivi des devis, une fois cette branche publiée, utilise ce même cron. À l'enregistrement d'un devis avec la case Seya cochée, la prochaine relance est posée dans la file. Le cron existant l'envoie au jour prévu, avec le message enregistré par le centre, seulement si le centre a l'option et le suivi automatique ouvert. Aucun cron n'est ajouté. Avant cette publication, un devis enregistré depuis l'aperçu reste en file et aucun WhatsApp ne part.
@@ -65,11 +65,11 @@ Enregistrer le moteur ou une option depuis l'aperçu écrit le centre réel. Le 
 | `0015_centers_bookea_admin_update.sql` | Fichier distinct, déjà dans l'arbre. Il ne fait pas partie de cette mise en production. |
 | `0017_seya_v2.sql` | Tables de mémoire et de file. Le simulateur utilise le navigateur, pas ces tables. Elles restent en attente. |
 | `0017_loyalty_program.sql` | Module fidélité « Prochainement ». Il reste en attente. |
-| `0018_seya_commercial_stats.sql` | Seule migration à installer, après le 19 décembre 2026 à 10:00. |
+| `0018_seya_commercial_stats.sql` | Lecture seule. À installer après le 19 décembre 2026 à 10:00, indépendamment de Seya V2. Retour : `0018_seya_commercial_stats_rollback.sql`. |
 | `0019_seya_runtime.sql` | Verrou de cron et file WhatsApp. Pas installée. Sans elle, les crons et WhatsApp gardent le parcours actuel. |
 | Suivi des devis | Aucune migration. Le devis est un événement `seya_quote` sur la fiche déjà existante. |
 | `0014_webk_pilotage.sql` | Reste en pause. |
-| Déclencheur de quota | Préparé dans le worktree `bookea-quota-production`, installation désarmée (`QUOTA_TRIGGER_INSTALL_ENABLED = false`). Il ne part pas avec Seya V2. |
+| `0020_seya_quota_guard.sql` | Garde le plafond existant. Aucune ligne n'est réécrite à l'installation. Retour : `0020_seya_quota_guard_rollback.sql`. Le cron ne l'installe pas. |
 
 ## Après la publication
 

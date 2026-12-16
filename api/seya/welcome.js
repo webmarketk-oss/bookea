@@ -180,6 +180,7 @@ async function sendDueWelcomes(
   const nextConversations = [];
   let uncertain = 0;
   let pending = 0;
+  let failed = 0;
   let changed = false;
   let crmHold = null;
 
@@ -232,7 +233,7 @@ async function sendDueWelcomes(
       continue;
     }
 
-    const { confirmOutboundText, deliverOnce } = require("./outbound-receipt");
+    const { confirmOutboundText, deliverOnce, PARK_MS } = require("./outbound-receipt");
     const { mirrorConversationKey } = require("./conversation-mirror");
     const conversationKey =
       mirrorConversationKey(updated) || String(updated.leadId || updated.phone || "");
@@ -249,6 +250,23 @@ async function sendDueWelcomes(
           preferTemplate: true,
         }),
     });
+    if (result?.needsCorrection) {
+      if (updated.sendError !== "needs_correction") {
+        updated.sendError = "needs_correction";
+        updated.correctionHoldUntil = null;
+        changed = true;
+        failed += 1;
+        console.error("[seya/whatsapp] refus", {
+          centerId: center.id,
+          purpose: "welcome",
+          code: result.code || null,
+          cause: "needs_correction",
+          template: result.template || "",
+        });
+      }
+      nextConversations.push(updated);
+      continue;
+    }
     if (result?.pending || result?.uncertain) {
       if (result.uncertain) {
         uncertain += 1;
@@ -293,7 +311,23 @@ async function sendDueWelcomes(
       }
     } else {
       updated.sendError = result.error || result.reason || "échec WhatsApp";
+      if (result.permanent) {
+        updated.correctionHoldUntil = new Date(now.getTime() + PARK_MS).toISOString();
+      }
       changed = true;
+      failed += 1;
+      if (result?.code && !sent.graph) {
+        Object.defineProperty(sent, "graph", {
+          value: `graph=${result.code} cause=${result.cause || "meta"}`,
+        });
+      }
+      console.error("[seya/whatsapp] refus", {
+        centerId: center.id,
+        purpose: "welcome",
+        code: result?.code || null,
+        cause: result?.cause || "meta",
+        template: result?.template || "",
+      });
     }
     nextConversations.push(updated);
   }
@@ -317,6 +351,7 @@ async function sendDueWelcomes(
 
   Object.defineProperty(sent, "uncertain", { value: uncertain });
   Object.defineProperty(sent, "pending", { value: pending });
+  Object.defineProperty(sent, "failed", { value: failed });
   return sent;
 }
 

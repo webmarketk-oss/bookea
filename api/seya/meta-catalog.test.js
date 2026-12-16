@@ -58,6 +58,18 @@ test("le cache ne conserve ni jeton ni champ secret", () => {
   assert.equal(sealed.token.name, "Bookea");
   assert.equal(sealed.templates[0].components[0].text, "Bonjour");
   assert.equal(Object.hasOwn(sealed.templates[0].components[0], "example"), false);
+  const shaped = publicTemplate({
+    name: "media",
+    status: "APPROVED",
+    components: [
+      { type: "HEADER", format: "IMAGE", example: { header_handle: [token] } },
+      { type: "BUTTONS", buttons: [{ type: "URL", text: "Lien", url: `https://exemple.fr/{{1}}?t=${token}` }] },
+    ],
+  });
+  assert.equal(shaped.components[0].format, "IMAGE");
+  assert.equal(shaped.components[1].buttons[0].hasVariable, true);
+  assert.equal(Object.hasOwn(shaped.components[1].buttons[0], "url"), false);
+  assert.equal(JSON.stringify(shaped).includes(token), false);
   const left = catalogIdentity({
     WHATSAPP_TOKEN: "jeton-alpha-secret",
     WHATSAPP_WABA_ID: "1",
@@ -70,4 +82,49 @@ test("le cache ne conserve ni jeton ni champ secret", () => {
   });
   assert.notEqual(left, right);
   assert.equal(left.includes("jeton-alpha"), false);
+});
+
+test("deux comptes WhatsApp ne partagent pas le cache, et un centre n'y laisse pas ses réglages", async () => {
+  forget();
+  const alpha = catalogIdentity({
+    WHATSAPP_TOKEN: "alpha-token-value",
+    WHATSAPP_WABA_ID: "111",
+    WHATSAPP_PHONE_NUMBER_ID: "222",
+  });
+  const otherPhone = catalogIdentity({
+    WHATSAPP_TOKEN: "alpha-token-value",
+    WHATSAPP_WABA_ID: "111",
+    WHATSAPP_PHONE_NUMBER_ID: "333",
+  });
+  let reads = 0;
+  await remember(`templates:${alpha}`, async () => {
+    reads += 1;
+    return {
+      templates: [
+        publicTemplate({
+          name: "accueil_a",
+          status: "APPROVED",
+          components: [{ type: "BODY", text: "Bonjour {{1}}", example: "secret centre A" }],
+        }),
+      ],
+      error: null,
+    };
+  });
+  const again = await remember(`templates:${alpha}`, async () => {
+    reads += 1;
+    return { templates: [], error: null };
+  });
+  const other = await remember(`templates:${otherPhone}`, async () => {
+    reads += 1;
+    return {
+      templates: [publicTemplate({ name: "accueil_b", status: "APPROVED", components: [{ type: "BODY", text: "Autre" }] })],
+      error: null,
+    };
+  });
+  assert.equal(reads, 2);
+  assert.equal(again.value.templates[0].name, "accueil_a");
+  assert.equal(JSON.stringify(again.value).includes("secret centre A"), false);
+  assert.equal(other.value.templates[0].name, "accueil_b");
+  assert.equal(alpha.includes("alpha-token"), false);
+  forget();
 });

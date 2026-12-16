@@ -1,7 +1,9 @@
 -- Performance commerciale Seya : une seule requête, deux périodes.
--- Ne pas appliquer ce fichier sur la base surveillée tant que Seya V2
--- n'est pas mis en service. La page Statistiques appelle la fonction
--- et n'affiche aucun chiffre si elle n'existe pas encore.
+-- Ce fichier ne modifie aucune ligne de centre, de prospect, de devis ou de paiement.
+-- La production actuelle n'appelle pas encore cette fonction : tant que l'application
+-- qui l'utilise n'est pas publiée, elle reste inactive.
+-- Ne pas l'installer avant le 19 décembre 2026 à 10:00, heure de Paris.
+-- Le retour arrière est 0018_seya_commercial_stats_rollback.sql.
 
 create or replace function public.bookea_seya_commercial_stats(
   p_center_id uuid,
@@ -13,6 +15,10 @@ stable
 security invoker
 set search_path = public
 as $$
+select case
+  when current_user in ('postgres', 'supabase_admin', 'service_role')
+    or public.is_center_member(p_center_id)
+  then (
 with clock as (
   select
     (p_now at time zone p_timezone)::date as today,
@@ -419,7 +425,10 @@ select jsonb_build_object(
     from metrics where period = 'previous'
   )
 )
-from span;
+from span
+  )
+  else jsonb_build_object('ready', false)
+end;
 $$;
 
 revoke all on function public.bookea_seya_commercial_stats(uuid, timestamptz, text) from public;

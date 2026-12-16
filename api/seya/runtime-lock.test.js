@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { acquireRuntimeLock, releaseRuntimeLock } = require("./runtime-lock");
+const { acquireRuntimeLock, releaseRuntimeLock, renewRuntimeLock, LIVE_LEASE_MS } = require("./runtime-lock");
 
 function memoryLocks() {
   const rows = [];
@@ -104,6 +104,28 @@ test("sans la table, le cron continue sur le parcours actuel", async () => {
   const lock = await acquireRuntimeLock(db, "seya_relance");
   assert.equal(lock.acquired, true);
   assert.equal(lock.skipped, true);
+});
+
+test("un cron interrompu libère les relances au bout du bail court, sans les effacer", async () => {
+  const db = memoryLocks();
+  const due = { id: "relance-1", relance_due_at: "2026-12-16T08:00:00.000Z" };
+  const first = await acquireRuntimeLock(db, "seya_relance");
+  const held = Date.parse(db.rows[0].claimed_until) - Date.now();
+  assert.equal(first.acquired, true);
+  assert.ok(held <= LIVE_LEASE_MS);
+  assert.ok(held > 60 * 1000);
+  const blocked = await acquireRuntimeLock(db, "seya_relance");
+  assert.equal(blocked.acquired, false);
+  assert.equal(due.relance_due_at, "2026-12-16T08:00:00.000Z");
+  db.rows[0].claimed_until = new Date(Date.now() - 1000).toISOString();
+  const next = await acquireRuntimeLock(db, "seya_relance");
+  assert.equal(next.acquired, true);
+  assert.notEqual(next.owner, first.owner);
+  assert.equal(due.relance_due_at, "2026-12-16T08:00:00.000Z");
+  const renewed = await renewRuntimeLock(db, "seya_relance", next.owner);
+  assert.equal(renewed.renewed, true);
+  const during = await acquireRuntimeLock(db, "seya_relance");
+  assert.equal(during.acquired, false);
 });
 
 test("les fonctions restent prévues à Francfort, à côté de la base", () => {

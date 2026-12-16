@@ -94,6 +94,79 @@ describe("réservation de créneau", () => {
     assert.equal(result.saved, true);
   });
 
+  it("reprend un verrou expiré sans ouvrir un second rendez-vous", async () => {
+    const claims = new Map();
+    const keyOf = (row) => `${row.center_id}|${row.room_key}|${row.appointment_date}|${row.starts_at}`;
+    const client = {
+      from() {
+        const state = { filters: [] };
+        const chain = {
+          insert(row) {
+            state.row = row;
+            state.action = "insert";
+            return chain;
+          },
+          update(row) {
+            state.patch = row;
+            state.action = "update";
+            return chain;
+          },
+          delete() {
+            state.action = "delete";
+            return chain;
+          },
+          select() {
+            return chain;
+          },
+          eq(column, value) {
+            state.filters.push([column, value]);
+            return chain;
+          },
+          lte() {
+            return chain;
+          },
+          maybeSingle() {
+            const key = state.filters.map((item) => item[1]).join("|");
+            return Promise.resolve({ data: claims.get(key) || null, error: null });
+          },
+          then(resolve, reject) {
+            const key = state.row ? keyOf(state.row) : state.filters.map((item) => item[1]).join("|");
+            if (state.action === "insert") {
+              if (claims.has(key)) {
+                return Promise.resolve({ error: { code: "23505", message: "duplicate key" } }).then(resolve, reject);
+              }
+              claims.set(key, state.row);
+              return Promise.resolve({ error: null }).then(resolve, reject);
+            }
+            if (state.action === "update") {
+              const current = claims.get(key);
+              if (!current) {
+                return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+              }
+              Object.assign(current, state.patch);
+              return Promise.resolve({ data: [{ center_id: current.center_id }], error: null }).then(resolve, reject);
+            }
+            if (state.action === "delete") {
+              claims.delete(key);
+            }
+            return Promise.resolve({ error: null }).then(resolve, reject);
+          },
+        };
+        return chain;
+      },
+    };
+    const { reserveSlot } = require("./slot-claim");
+    const first = await reserveSlot(client, slot);
+    assert.equal(first.claimed, true);
+    const held = await reserveSlot(client, slot);
+    assert.equal(held.taken, true);
+    const [only] = claims.values();
+    only.claimed_until = new Date(Date.now() - 1000).toISOString();
+    const resumed = await reserveSlot(client, slot);
+    assert.equal(resumed.claimed, true);
+    assert.equal(claims.size, 1);
+  });
+
   it("ne prend pas de verrou quand l'interrupteur est éteint", async () => {
     const client = claimsClient("ready");
     const result = await guardBooking(client, false, slot, async () => true);

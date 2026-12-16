@@ -37,7 +37,25 @@ function listViewOf(conversation) {
   return view;
 }
 
+function correctionPause(conversation, now) {
+  if (conversation?.sendError === "needs_correction") {
+    return "stop";
+  }
+  const hold = Date.parse(conversation?.correctionHoldUntil || "");
+  if (Number.isFinite(hold) && hold > now.getTime()) {
+    return new Date(hold).toISOString();
+  }
+  return null;
+}
+
 function nextWelcomeDueAt(conversation, now = new Date(), extras = {}) {
+  const pause = correctionPause(conversation, now);
+  if (pause === "stop") {
+    return null;
+  }
+  if (pause) {
+    return pause;
+  }
   if (extras && extras.welcomeEnabled === false) {
     return null;
   }
@@ -74,6 +92,13 @@ function recallWakeMs(conversation, extras) {
 }
 
 function nextRelanceDueAt(conversation, now = new Date(), extras = {}) {
+  const pause = correctionPause(conversation, now);
+  if (pause === "stop") {
+    return null;
+  }
+  if (pause) {
+    return pause;
+  }
   const rules = relanceRules();
   if (extras && extras.relanceEnabled === false) {
     return null;

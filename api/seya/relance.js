@@ -32,7 +32,7 @@ const {
 } = require("./conversation");
 const { isSeyaOff, readCenterSeya, writeSeyaConversations } = require("./store");
 const { ensureSeyaQuotaProtection } = require("./protect-quota-install");
-const { acquireRuntimeLock, releaseRuntimeLock } = require("./runtime-lock");
+const { acquireRuntimeLock, releaseRuntimeLock, startLockHeartbeat } = require("./runtime-lock");
 const { clockHour, timezoneForCenter } = require("../../lib/center-timezone");
 const { isSameSeyaConversation } = require("./conversation-key");
 const { activeLeadPause, withLeadPause } = require("./lead-pause");
@@ -64,12 +64,16 @@ module.exports = async function handler(req, res) {
   }
 
   let lock = null;
+  let stopHeartbeat = () => {};
   try {
     const supabase = createServiceClient();
     lock = await acquireRuntimeLock(supabase, "seya_relance");
     lock.supabase = supabase;
     if (!lock.acquired) {
       return res.status(200).json({ ok: true, skipped: "busy" });
+    }
+    if (!lock.skipped) {
+      stopHeartbeat = startLockHeartbeat(supabase, "seya_relance", lock.owner);
     }
     await ensureSeyaQuotaProtection();
     const { data: centers, error } = await supabase
@@ -95,6 +99,7 @@ module.exports = async function handler(req, res) {
     let pilotIds = [];
     let pilotRows = 0;
     let pilotFailed = 0;
+    let pilotGraph = "";
     let pilotNote = duePilots.refused ? "refused_too_many_pilots" : "";
     if (!duePilots.refused && duePilots.ids.length) {
       const pilotCenters = flagged.filter((row) => duePilots.ids.includes(String(row.id)));
@@ -116,6 +121,7 @@ module.exports = async function handler(req, res) {
               sent.push(...dueResult.sent);
               pilotRows = dueResult.rowsRead;
               pilotFailed = dueResult.failed;
+              pilotGraph = dueResult.graph || "";
             }
           } catch (pilotError) {
             pilotFailed += 1;
@@ -129,6 +135,12 @@ module.exports = async function handler(req, res) {
       }
     }
     let legacyRows = 0;
+    let graphFailed = pilotFailed;
+    let graphNote = pilotGraph;
+    const absorbSend = (batch) => {
+      graphFailed += Number(batch?.failed) || 0;
+      if (!graphNote && batch?.graph) graphNote = batch.graph;
+    };
     const legacyCenters = centersOnLegacy(centers || [], pilotIds);
     for (const row of legacyCenters) {
       const latest = await readCenterSeya(supabase, row.id);
@@ -147,6 +159,7 @@ module.exports = async function handler(req, res) {
         : [];
       uncertain += welcomed.uncertain || 0;
       pending += welcomed.pending || 0;
+      absorbSend(welcomed);
       sent.push(...welcomed.map((item) => ({ ...item, kind: "welcome" })));
       if (!fullPass) {
         continue;
@@ -155,6 +168,7 @@ module.exports = async function handler(req, res) {
       const result = await relanceCenter(supabase, center, now, welcomeDue ? null : latest);
       uncertain += result.uncertain || 0;
       pending += result.pending || 0;
+      absorbSend(result);
       sent.push(...result);
     }
 
@@ -196,15 +210,16 @@ module.exports = async function handler(req, res) {
       centers: (centers || []).length,
       rowsRead: legacyRows + pilotRows,
       sent: sent.length,
-      failed: pilotFailed,
+      failed: graphFailed,
       note: [
         pilotNote,
+        graphNote,
         `legacy_rows=${legacyRows}`,
         `pilot_rows=${pilotRows}`,
         `pilots=${pilotIds.length}`,
         `uncertain=${uncertain}`,
         `pending=${pending}`,
-        `errors=${pilotFailed}`,
+        `errors=${graphFailed}`,
         `ms=${Date.now() - startedAt}`,
       ]
         .filter(Boolean)
@@ -253,6 +268,7 @@ module.exports = async function handler(req, res) {
     }
     return res.status(500).json({ error: "relance_failed" });
   } finally {
+    stopHeartbeat();
     if (lock?.acquired && !lock.skipped && lock.supabase) {
       await releaseRuntimeLock(lock.supabase, "seya_relance", lock.owner);
     }
@@ -314,6 +330,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
   const sent = [];
   let uncertain = 0;
   let pending = 0;
+  let failed = 0;
   const bookedKeys = await loadBookedVisitKeys(supabase, center.id);
   const leadIds = conversations.map((item) => item?.leadId).filter(Boolean);
   const crmHold =
@@ -387,7 +404,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     }
     const text = decision.text;
     const round = decision.round;
-    const { confirmOutboundText, deliverOnce } = require("./outbound-receipt");
+    const { confirmOutboundText, deliverOnce, PARK_MS } = require("./outbound-receipt");
     const { mirrorConversationKey } = require("./conversation-mirror");
     const conversationKey =
       mirrorConversationKey(conversation) || String(conversation.leadId || conversation.phone || "");
@@ -410,6 +427,23 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
       offerLabel: conversation.offerLabel || "",
     }),
     });
+    if (result?.needsCorrection) {
+      if (updated.sendError !== "needs_correction") {
+        updated.sendError = "needs_correction";
+        updated.correctionHoldUntil = null;
+        closed = true;
+        failed += 1;
+        console.error("[seya/whatsapp] refus", {
+          centerId: center.id,
+          purpose: "relance",
+          code: result.code || null,
+          cause: "needs_correction",
+          template: result.template || "",
+        });
+      }
+      nextConversations.push(updated);
+      continue;
+    }
     if (result?.pending || result?.uncertain) {
       if (result.uncertain) {
         uncertain += 1;
@@ -448,6 +482,24 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
         round,
         via: result.via || "whatsapp",
       });
+    } else if (result) {
+      if (result.permanent) {
+        updated.correctionHoldUntil = new Date(now.getTime() + PARK_MS).toISOString();
+        closed = true;
+      }
+      failed += 1;
+      if (result.code && !sent.graph) {
+        Object.defineProperty(sent, "graph", {
+          value: `graph=${result.code} cause=${result.cause || "meta"}`,
+        });
+      }
+      console.error("[seya/whatsapp] refus", {
+        centerId: center.id,
+        purpose: "relance",
+        code: result.code || null,
+        cause: result.cause || "meta",
+        template: result.template || "",
+      });
     }
 
     nextConversations.push(updated);
@@ -470,6 +522,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
 
   Object.defineProperty(sent, "uncertain", { value: uncertain });
   Object.defineProperty(sent, "pending", { value: pending });
+  Object.defineProperty(sent, "failed", { value: failed });
   return sent;
 }
 

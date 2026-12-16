@@ -262,6 +262,7 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
   }
   const sent = [];
   let failed = 0;
+  let graph = "";
   let uncertain = 0;
   let pending = 0;
   for (const center of centers || []) {
@@ -298,6 +299,8 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
       );
       uncertain += welcomed?.uncertain || 0;
       pending += welcomed?.pending || 0;
+      failed += Number(welcomed?.failed) || 0;
+      if (!graph && welcomed?.graph) graph = welcomed.graph;
       sent.push(...(welcomed || []).map((item) => ({ ...item, kind: "welcome" })));
       if (fullPass) {
         const relanced = await relanceCenter(
@@ -308,6 +311,8 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
         );
         uncertain += relanced?.uncertain || 0;
         pending += relanced?.pending || 0;
+        failed += Number(relanced?.failed) || 0;
+        if (!graph && relanced?.graph) graph = relanced.graph;
         sent.push(...(relanced || []));
       } else {
         await touchSchedule(supabase, center, preloaded.seya.conversations, now);
@@ -318,7 +323,7 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
       await releaseClaims(supabase, claimed);
     }
   }
-  return { handled: true, sent, failed, rowsRead: loaded.rows.length, fullPass, uncertain, pending };
+  return { handled: true, sent, failed, rowsRead: loaded.rows.length, fullPass, uncertain, pending, graph };
 }
 
 function anomalyOf(row) {

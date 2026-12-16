@@ -3,12 +3,20 @@ const { createClient } = require("@supabase/supabase-js");
 const { generateSeyaReply, hasAiKey } = require("./ai");
 const { keepV2Memory, selectLiveReply, tryLiveV2Reply } = require("./v2/live-reply");
 const { cancelOwnedAppointment, notePresence } = require("./v2/agenda-effect");
-const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
-const { pickBookingResources } = require("./axis-resources");
+const { inferCareFamily, isGenericWelcomeTemplate, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
+const { matchCenterResource, pickBookingResources } = require("./axis-resources");
 const { notifyCenterSeyaAction, sendCallbackHandoff } = require("./center-notify");
 const { TEMPLATE_ROLE_ORDER, templateSlotRoles } = require("./template-slots");
 const { withoutTeamQuestion } = require("./center-knowledge");
 const { prospectText } = require("./vocabulary");
+const {
+  graphFailure,
+  headerTextParameter,
+  isGraphRecipient,
+  sanitizeTemplateParameter,
+  toGraphPhone,
+  unsupportedTemplateReason,
+} = require("./graph-error");
 const { isNearDuplicate } = require("./price");
 const {
   BILAN_DURATION_MINUTES,
@@ -269,24 +277,7 @@ function last9Phone(value) {
 }
 
 function toWhatsAppIntl(phone) {
-  let digits = String(phone || "").replace(/\D/g, "");
-  if (digits.startsWith("00")) {
-    digits = digits.slice(2);
-  }
-  if (digits.startsWith("66") && digits.length >= 10) {
-    return digits;
-  }
-  if (digits.startsWith("33") && digits.length >= 11) {
-    return digits;
-  }
-  if (/^0[67]\d{8}$/.test(digits)) {
-    return `33${digits.slice(1)}`;
-  }
-  if (digits.length >= 11) {
-    return digits;
-  }
-  const last9 = digits.slice(-9);
-  return last9.length === 9 ? `33${last9}` : digits;
+  return toGraphPhone(phone);
 }
 
 function alreadyHandledInbound(conversation, incoming) {
@@ -1237,7 +1228,18 @@ async function handleIncoming(
         seya,
         existing.bookedSlot,
       );
-      if (booking?.leadId) {
+      if (booking?.saved !== true) {
+        throw new Error("slot_not_saved");
+      }
+      if (booking.already === true) {
+        next.status = existing.status || "RDV confirmé";
+        next.bookedSlot = existing.bookedSlot || wantedSlot;
+        next.proposedSlots = [];
+        if (booking.leadId) {
+          next.leadId = next.leadId || booking.leadId;
+        }
+      } else {
+      if (booking.leadId) {
         next.leadId = next.leadId || booking.leadId;
         if (booking.leadStatus) {
           Object.assign(next, withCrmStatus(next, booking.leadStatus, null));
@@ -1276,8 +1278,19 @@ async function handleIncoming(
       if (bookedMail?.conversation?.centerNotifyKey) {
         next.centerNotifyKey = bookedMail.conversation.centerNotifyKey;
       }
+      }
     } catch (bookError) {
       console.error("[seya/whatsapp] book failed", bookError);
+      if (bookError?.code === "crm_not_saved" || bookError?.message === "crm_not_saved") {
+        next.status = "RDV pris";
+        next.bookedSlot = wantedSlot;
+        next.proposedSlots = [];
+        if (next.bookingState) {
+          next.bookingState.lastOfferedSlots = [];
+          next.bookingState.appointmentStatus = "recorded";
+          next.bookingState.pendingQuestion = null;
+        }
+      } else {
       result.shouldBook = null;
       if (existing.bookedSlot) {
         next.status = existing.status || "RDV confirmé";
@@ -1324,6 +1337,7 @@ async function handleIncoming(
           ? `Ce créneau n’est plus disponible. ${humanSlotReply(alternatives, next.bookingState)}`
           : "Ce créneau n’est plus disponible. Souhaitez-vous que je regarde un autre horaire ?",
       );
+      }
     }
   }
 
@@ -1710,7 +1724,9 @@ async function markLeadBookedBySeya(supabase, centerId, lead, slot, moved) {
         lead.id,
         error?.message || "aucune ligne",
       );
-      return null;
+      const failure = new Error("crm_not_saved");
+      failure.code = "crm_not_saved";
+      throw failure;
     }
   }
   await supabase.from("lead_events").insert({
@@ -1773,6 +1789,18 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     .eq("center_id", centerId)
     .gte("appointment_date", fromDate);
   const own = findOwnSeyaAppointment(existing, context, { ...conversation, bookedSlot: previous });
+  if (
+    own?.id &&
+    slotDate(own.appointment_date) === slotDate(slot.date) &&
+    slotTime(own.starts_at) === start
+  ) {
+    return {
+      saved: true,
+      already: true,
+      leadId: bookingLead?.id || own.lead_id || null,
+      leadStatus: null,
+    };
+  }
   const durationMinutes = Number(own?.duration_minutes) > 0 ? Number(own.duration_minutes) : duration;
   const ownEndsAt =
     Number(own?.duration_minutes) > 0
@@ -1793,14 +1821,25 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     throw new Error("slot_taken");
   }
 
-  const { flagsFromSettings } = require("./egress-flags");
+  const room = matchCenterResource(
+    rooms,
+    { id: slot.cabinId, label: slot.cabinName },
+    (item) => item?.name,
+    slot.cabinId || slot.cabinName ? null : resources.room,
+  );
+  const practitioner = matchCenterResource(
+    practitioners,
+    { id: slot.practitionerId, label: slot.practitionerName },
+    (item) => `${item?.first_name || ""} ${item?.last_name || item?.name || ""}`.trim(),
+    slot.practitionerId || slot.practitionerName ? null : resources.practitioner,
+  );
   const { guardBooking } = require("./slot-claim");
   await guardBooking(
     supabase,
-    flagsFromSettings({ seya }).singleThread === true,
+    true,
     {
       centerId,
-      roomKey: String(resources.room?.id || resources.cabinId || "none"),
+      roomKey: String(room?.id || resources.cabinId || "none"),
       date: slotDate(slot.date),
       start,
     },
@@ -1843,41 +1882,53 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
   } else if (previous) {
     throw new Error("slot_missing");
   } else {
-    const { error } = await supabase.from("appointments").insert({
-      center_id: centerId,
-      client_id: context.clientId || bookingLead?.client_id || null,
-      lead_id: bookingLead?.id || null,
-      service_id: resources.service?.id || null,
-      room_id: resources.room?.id || rooms?.[0]?.id || null,
-      practitioner_id: resources.practitioner?.id || practitioners?.[0]?.id || null,
-      appointment_date: slotDate(slot.date),
-      starts_at: start,
-      ends_at: endsAt,
-      duration_minutes: durationMinutes,
-      status: dbStatusWhenSlotPositioned(slot.date, start),
-      origin: "seya",
-      notes: `RDV Seya WhatsApp · ${conversation.qualification?.need || context.treatment || "soin"}`,
-      updated_at: new Date().toISOString(),
-    });
+    const { data, error } = await supabase
+      .from("appointments")
+      .insert({
+        center_id: centerId,
+        client_id: context.clientId || bookingLead?.client_id || null,
+        lead_id: bookingLead?.id || null,
+        service_id: resources.service?.id || null,
+        room_id: room?.id || null,
+        practitioner_id: practitioner?.id || null,
+        appointment_date: slotDate(slot.date),
+        starts_at: start,
+        ends_at: endsAt,
+        duration_minutes: durationMinutes,
+        status: dbStatusWhenSlotPositioned(slot.date, start),
+        origin: "seya",
+        notes: `RDV Seya WhatsApp · ${conversation.qualification?.need || context.treatment || "soin"}`,
+        updated_at: new Date().toISOString(),
+      })
+      .select("id,starts_at,appointment_date")
+      .maybeSingle();
     if (error) {
       throw new Error(error.message);
+    }
+    if (!data?.id || slotTime(data.starts_at) !== start) {
+      throw new Error("slot_insert_empty");
     }
   }
   return true;
     },
   );
 
-  const leadStatus = await markLeadBookedBySeya(
-    supabase,
-    centerId,
-    bookingLead,
-    slot,
-    Boolean(own?.id),
-  ).catch((error) => {
-    console.error("[seya/whatsapp] lead RDV pris", error);
-    return null;
-  });
-  return { leadId: bookingLead?.id || null, leadStatus };
+  let leadStatus = null;
+  if (bookingLead?.id) {
+    leadStatus = await markLeadBookedBySeya(
+      supabase,
+      centerId,
+      bookingLead,
+      slot,
+      Boolean(own?.id),
+    );
+    if (!leadStatus) {
+      const failure = new Error("crm_not_saved");
+      failure.code = "crm_not_saved";
+      throw failure;
+    }
+  }
+  return { saved: true, leadId: bookingLead?.id || null, leadStatus };
 }
 
 function asRecord(value) {
@@ -2140,10 +2191,12 @@ async function sendGraphMessage(phoneNumberId, token, body) {
   );
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const failure = graphFailure(data?.error);
     console.error("[seya/whatsapp] graph send", {
       status: response.status,
-      code: data?.error?.code || null,
-      message: data?.error?.message || null,
+      code: failure.code,
+      cause: failure.cause,
+      template: body?.template?.name || body?.type || "",
     });
   }
   return { ok: response.ok, data };
@@ -2286,9 +2339,9 @@ function pickWelcomeTemplate(templates, extras) {
 function templateParameters(template, vars) {
   const count = templateVarCount(template);
   const values = {
-    firstName: String(vars.firstName || "").trim() || "bonjour",
-    centerName: String(vars.centerName || "").trim() || "notre centre",
-    treatment: String(vars.treatment || "").trim() || "votre soin",
+    firstName: sanitizeTemplateParameter(vars.firstName, "bonjour"),
+    centerName: sanitizeTemplateParameter(vars.centerName, "notre centre"),
+    treatment: sanitizeTemplateParameter(vars.treatment, "votre soin"),
   };
   const roles = templateSlotRoles(template);
   const used = new Set(roles.values());
@@ -2325,13 +2378,22 @@ async function sendTemplateMessage(phoneNumberId, token, intl, template, vars) {
       language: { code: normalizeTemplateLanguage(template.language) },
     },
   };
+  const components = [];
+  const headerText = headerTextParameter(template, vars);
+  if (headerText) {
+    components.push({
+      type: "header",
+      parameters: [{ type: "text", text: headerText }],
+    });
+  }
   if (count > 0) {
-    body.template.components = [
-      {
-        type: "body",
-        parameters: padded.slice(0, count).map((text) => ({ type: "text", text })),
-      },
-    ];
+    components.push({
+      type: "body",
+      parameters: padded.slice(0, count).map((text) => ({ type: "text", text })),
+    });
+  }
+  if (components.length) {
+    body.template.components = components;
   }
 
   return sendGraphMessage(phoneNumberId, token, body);
@@ -2354,6 +2416,16 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
   }
 
   const intl = toWhatsAppIntl(phone);
+  if (!isGraphRecipient(intl)) {
+    return {
+      sent: false,
+      permanent: true,
+      reason: "phone",
+      code: 131009,
+      cause: "phone",
+      error: "Le numéro destinataire n'est pas utilisable sur WhatsApp.",
+    };
+  }
   text = prospectText(text);
   const vars = Object.fromEntries(
     Object.entries(welcomeTemplateVars(extras)).map(([key, value]) => [
@@ -2375,11 +2447,14 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
     }
 
     textError = textResult.data?.error || {};
+    const textFailure = graphFailure(textError);
     if (!isTemplateRequired(textError)) {
       return {
         sent: false,
+        permanent: textFailure.kind === "permanent",
         reason: "send_failed",
-        code: textError.code || null,
+        code: textFailure.code,
+        cause: textFailure.cause,
         error: frenchSendError(textError),
         to: intl,
       };
@@ -2421,6 +2496,31 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
     }
   }
 
+  const blocked = unsupportedTemplateReason(template);
+  if (blocked) {
+    const generic = (listed.templates || []).find(
+      (item) =>
+        isGenericWelcomeTemplate(item.name) &&
+        String(item.status || "").toUpperCase() === "APPROVED" &&
+        item.name !== template.name &&
+        !unsupportedTemplateReason(item),
+    );
+    if (generic) {
+      template = generic;
+    } else {
+      return {
+        sent: false,
+        permanent: true,
+        reason: "template_unsupported",
+        code: 131009,
+        cause: blocked,
+        template: template.name,
+        error: "Ce modèle demande une image ou un bouton variable. Il n'est pas envoyé à Meta.",
+        to: intl,
+      };
+    }
+  }
+
   const templateResult = await sendTemplateMessage(
     phoneNumberId,
     token,
@@ -2439,10 +2539,13 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
     };
   }
 
+  const templateFailure = graphFailure(templateResult.data?.error);
   return {
     sent: false,
+    permanent: templateFailure.kind === "permanent",
     reason: "template_failed",
-    code: templateResult.data?.error?.code || null,
+    code: templateFailure.code,
+    cause: templateFailure.cause,
     error: frenchSendError(templateResult.data?.error, textError.message),
     template: template.name,
     to: intl,
@@ -2470,6 +2573,7 @@ handler.alreadyHandledInbound = alreadyHandledInbound;
 handler.inboundTextFromWhatsApp = inboundTextFromWhatsApp;
 handler.sendWithRetry = sendWithRetry;
 handler.isRetryableSend = isRetryableSend;
+handler.bookSeyaAppointment = bookSeyaAppointment;
 handler.resolveBookingLead = resolveBookingLead;
 handler.markLeadBookedBySeya = markLeadBookedBySeya;
 handler.drainQueuedInbound = drainQueuedInbound;

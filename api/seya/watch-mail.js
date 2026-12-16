@@ -368,6 +368,9 @@ function buildCriticalMail({ anomaly, metric, when }) {
     labels[anomaly] || "Une anomalie critique a été détectée.",
     `Heure de Paris : ${when}.`,
     `Échecs comptés : ${formatInt(metric?.failed)}.`,
+    ...(/graph=\d+/.test(String(metric?.note || ""))
+      ? ["Un rejet WhatsApp non récupérable a été compté. Le même envoi est suspendu douze heures, sans être effacé."]
+      : []),
     `Détail : ${publicNote(metric?.note) || "aucun détail conservé"}.`,
     "",
     "Les messages, numéros et noms des clients ne sont pas dans cet e-mail.",
