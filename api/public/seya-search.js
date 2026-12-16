@@ -1,20 +1,6 @@
 const { createServiceClient, rateLimit } = require("../appointments/service");
 const { replyPublicSeya } = require("../../lib/seya-public-search");
-
-function publishedCenter(row) {
-  const settings = row?.settings && typeof row.settings === "object" ? row.settings : {};
-  const profile = settings.center && typeof settings.center === "object" ? settings.center : {};
-  if (row?.public_profile_enabled === false || profile.published === false) {
-    return null;
-  }
-  return {
-    name: profile.name || row.name || "Centre",
-    city: profile.city || row.city || "",
-    hours: Array.isArray(settings.hours) ? settings.hours : [],
-    services: Array.isArray(settings.services) ? settings.services : [],
-    offers: Array.isArray(settings.offers) ? settings.offers : [],
-  };
-}
+const { PUBLIC_CENTER_COLUMNS, cachedPublicCenters } = require("../../lib/marketplace-catalog");
 
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -39,13 +25,13 @@ module.exports = async function handler(req, res) {
 
   try {
     const supabase = createServiceClient();
-    const { data, error } = await supabase
-      .from("centers")
-      .select("id,name,city,settings,public_profile_enabled");
-    if (error) {
-      throw new Error(error.message);
-    }
-    const centers = (data || []).map(publishedCenter).filter(Boolean);
+    const centers = await cachedPublicCenters(async () => {
+      const { data, error } = await supabase.from("centers").select(PUBLIC_CENTER_COLUMNS);
+      if (error) {
+        throw new Error(error.message);
+      }
+      return data || [];
+    });
     const result = replyPublicSeya({
       text,
       catalog: centers,

@@ -69,6 +69,13 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     const excludedWeekdays = Array.isArray(args.excludedWeekdays)
       ? args.excludedWeekdays.map(Number)
       : [];
+    const bounds = {};
+    if (Number.isFinite(afterHour) && afterHour >= 0) {
+      bounds.afterMinutes = afterHour * 60;
+    }
+    if (Number.isFinite(beforeHour) && beforeHour >= 0 && beforeHour <= 23) {
+      bounds.beforeMinutes = beforeHour * 60;
+    }
     const found = suggestAvailableSlots(agenda?.appointments || [], policy.hours, {
       count: 48,
       duration,
@@ -85,6 +92,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       }),
       dayPart: String(args.dayPart || ""),
       cabinId: String(args.cabinId || ""),
+      ...bounds,
     });
     const slots = found
       .filter((slot) => {

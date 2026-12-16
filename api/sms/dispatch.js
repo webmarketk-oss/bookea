@@ -17,6 +17,7 @@ const {
   withConfirmationLink,
 } = require("./brevo");
 const { ensureSeyaQuotaProtection } = require("../seya/protect-quota-install");
+const { acquireRuntimeLock, releaseRuntimeLock } = require("../seya/runtime-lock");
 
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;
@@ -87,8 +88,22 @@ module.exports = async function handler(req, res) {
 
   await ensureSeyaQuotaProtection();
 
+  let lock = null;
   try {
     const supabase = createServiceClient();
+    lock = await acquireRuntimeLock(supabase, "sms_dispatch");
+    lock.supabase = supabase;
+    if (!lock.acquired) {
+      return res.status(200).json({
+        ok: true,
+        endpoint: "sms/dispatch",
+        skipped: "busy",
+        sent: 0,
+        cancelled: 0,
+        failed: 0,
+        replies: 0,
+      });
+    }
     const replies = await importBrevoReplies(supabase).catch(() => 0);
     const { data: centers, error } = await supabase
       .from("centers")
@@ -440,5 +455,9 @@ module.exports = async function handler(req, res) {
       ok: false,
       error: error instanceof Error ? error.message : "Unable to dispatch SMS",
     });
+  } finally {
+    if (lock?.acquired && !lock.skipped && lock.supabase) {
+      await releaseRuntimeLock(lock.supabase, "sms_dispatch", lock.owner);
+    }
   }
 };

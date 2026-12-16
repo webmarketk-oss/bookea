@@ -157,18 +157,56 @@ async function handler(req, res) {
     }
 
     const supabase = createServiceClient();
-    const results = [];
-
-    for (const message of incoming) {
-      results.push(await handleIncomingQueued(supabase, message));
+    const { acceptInboundBatch } = require("./inbound-queue");
+    const accepted = await acceptInboundBatch(supabase, incoming, (message) =>
+      handleIncomingQueued(supabase, message),
+    );
+    if (accepted.mode === "inline") {
+      return res.status(200).json({
+        received: true,
+        handled: accepted.results.length,
+        results: accepted.results,
+      });
     }
-
-    return res.status(200).json({ received: true, handled: results.length, results });
+    res.status(200).json({
+      received: true,
+      handled: incoming.length,
+      queued: true,
+    });
+    const work = () =>
+      accepted.work().catch((error) => {
+        console.error(
+          "[seya/inbound-queue]",
+          error instanceof Error ? error.message : "queue_failed",
+        );
+      });
+    if (!scheduleAfterAck(work)) {
+      await work();
+    }
+    return;
   } catch (error) {
     console.error("[seya/whatsapp]", error);
     return res.status(500).json({ error: "Unable to handle WhatsApp message" });
   }
 };
+
+function scheduleAfterAck(work) {
+  try {
+    const vercel = require("@vercel/functions");
+    if (typeof vercel.waitUntil === "function") {
+      vercel.waitUntil(Promise.resolve().then(work));
+      return true;
+    }
+  } catch {
+    // Sans le paquet Vercel, le message déjà enregistré est traité avant la fin de l'invocation.
+  }
+  return false;
+}
+
+async function drainQueuedInbound(supabase) {
+  const { drainDueInbound } = require("./inbound-queue");
+  return drainDueInbound(supabase, (message) => handleIncomingQueued(supabase, message));
+}
 
 function parseBody(body) {
   if (!body) {
@@ -1881,6 +1919,15 @@ function diagnoseFromParts({ me, debug, phone, waba, phones }) {
 }
 
 async function diagnoseGraph() {
+  const { catalogIdentity, remember, sealPublic } = require("./meta-catalog");
+  const identity = catalogIdentity();
+  const remembered = await remember(`diagnosis:${identity}`, async () =>
+    sealPublic(await diagnoseGraphFresh(), process.env.WHATSAPP_TOKEN || ""),
+  );
+  return remembered.value;
+}
+
+async function diagnoseGraphFresh() {
   const token = process.env.WHATSAPP_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
   if (!token || !phoneNumberId) {
@@ -1921,11 +1968,7 @@ async function diagnoseGraph() {
     phones: phonesOnWaba,
   });
 
-  const templates = phone.ok
-    ? await graphGet(
-        `${waba}/message_templates?limit=80&fields=name,status,language,category`,
-      )
-    : { ok: false, data: {} };
+  const templates = phone.ok ? await listTemplates() : { templates: [], error: null };
 
   return {
     reachable: Boolean(phone.ok),
@@ -1955,17 +1998,13 @@ async function diagnoseGraph() {
     phonesOnWabaError: phoneList.ok
       ? null
       : phoneList.data?.error?.message || "phones_failed",
-    templates: Array.isArray(templates.data?.data)
-      ? templates.data.data.map((item) => ({
-          name: item.name,
-          status: item.status,
-          language: item.language,
-          category: item.category,
-        }))
-      : [],
-    templatesError: templates.ok
-      ? null
-      : templates.data?.error?.message || null,
+    templates: (templates.templates || []).map((item) => ({
+      name: item.name,
+      status: item.status,
+      language: item.language,
+      category: item.category,
+    })),
+    templatesError: templates.error ? templates.error.message || "templates_failed" : null,
     error: phonePart.error,
     code: phonePart.code,
   };
@@ -2059,12 +2098,9 @@ async function templateByName(name) {
   if (!wanted) {
     return null;
   }
-  const listed = await graphGet(
-    `${wabaId()}/message_templates?name=${encodeURIComponent(wanted)}&fields=name,status,language,category,components`,
-  );
-  const rows = Array.isArray(listed.data?.data) ? listed.data.data : [];
+  const listed = await listTemplates();
   return (
-    rows.find(
+    (listed.templates || []).find(
       (item) =>
         item.name === wanted &&
         String(item.status || "").toUpperCase() === "APPROVED",
@@ -2072,7 +2108,7 @@ async function templateByName(name) {
   );
 }
 
-async function listTemplates() {
+async function fetchTemplatePages() {
   const fields = "name,status,language,category,components";
   const templates = [];
   let path = `${wabaId()}/message_templates?limit=100&fields=${fields}`;
@@ -2090,6 +2126,18 @@ async function listTemplates() {
     path = listed.data?.paging?.next || "";
   }
   return { templates, error: null };
+}
+
+async function listTemplates() {
+  const { catalogIdentity, publicTemplates, remember } = require("./meta-catalog");
+  const remembered = await remember(`templates:${catalogIdentity()}`, async () => {
+    const loaded = await fetchTemplatePages();
+    if (loaded.error) {
+      return loaded;
+    }
+    return { templates: publicTemplates(loaded.templates), error: null };
+  });
+  return remembered.value;
 }
 
 async function ensureSeyaTemplate() {
@@ -2141,6 +2189,7 @@ async function ensureSeyaTemplate() {
   if (!response.ok) {
     return { template: null, error: data?.error || { message: "template_create_failed" } };
   }
+  require("./meta-catalog").forget(require("./meta-catalog").catalogIdentity());
   return {
     template: {
       name: "seya_accueil",
@@ -2367,4 +2416,5 @@ handler.sendWithRetry = sendWithRetry;
 handler.isRetryableSend = isRetryableSend;
 handler.resolveBookingLead = resolveBookingLead;
 handler.markLeadBookedBySeya = markLeadBookedBySeya;
+handler.drainQueuedInbound = drainQueuedInbound;
 module.exports = handler;

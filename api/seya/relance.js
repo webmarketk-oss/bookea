@@ -32,6 +32,7 @@ const {
 } = require("./conversation");
 const { isSeyaOff, readCenterSeya, writeSeyaConversations } = require("./store");
 const { ensureSeyaQuotaProtection } = require("./protect-quota-install");
+const { acquireRuntimeLock, releaseRuntimeLock } = require("./runtime-lock");
 const { clockHour, timezoneForCenter } = require("../../lib/center-timezone");
 const { isSameSeyaConversation } = require("./conversation-key");
 const { activeLeadPause, withLeadPause } = require("./lead-pause");
@@ -62,10 +63,15 @@ module.exports = async function handler(req, res) {
     return res.status(401).json({ error: "unauthorized" });
   }
 
-  await ensureSeyaQuotaProtection();
-
+  let lock = null;
   try {
     const supabase = createServiceClient();
+    lock = await acquireRuntimeLock(supabase, "seya_relance");
+    lock.supabase = supabase;
+    if (!lock.acquired) {
+      return res.status(200).json({ ok: true, skipped: "busy" });
+    }
+    await ensureSeyaQuotaProtection();
     const { data: centers, error } = await supabase
       .from("centers")
       .select("id,name,slug,email,egress:settings->seya->egress");
@@ -215,6 +221,16 @@ module.exports = async function handler(req, res) {
       );
     }
 
+    try {
+      const { drainQueuedInbound } = require("./whatsapp");
+      await drainQueuedInbound(supabase);
+    } catch (queueError) {
+      console.error(
+        "[seya/inbound-queue]",
+        queueError instanceof Error ? queueError.message : "queue_failed",
+      );
+    }
+
     return res
       .status(200)
       .json({ ok: true, fullPass, sent: sent.length, results: sent });
@@ -236,6 +252,10 @@ module.exports = async function handler(req, res) {
       // L'alerte ne doit pas masquer l'échec du cron.
     }
     return res.status(500).json({ error: "relance_failed" });
+  } finally {
+    if (lock?.acquired && !lock.skipped && lock.supabase) {
+      await releaseRuntimeLock(lock.supabase, "seya_relance", lock.owner);
+    }
   }
 };
 

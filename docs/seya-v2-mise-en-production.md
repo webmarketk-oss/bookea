@@ -31,7 +31,9 @@ Les options s'accordent une par une sur la même carte : récupération des annu
 
 Le suivi des devis, une fois l'option et le suivi du centre ouverts, part par le cron de relance déjà en place. La négociation, la confirmation et la récupération agissent dans la réponse V2 quand la personne écrit. Elles n'ajoutent pas de cron.
 
-La prise de rendez-vous réelle n'est pas encore branchée sur V2. Un centre en V2 propose les créneaux dans la réponse et n'enregistre pas le rendez-vous. Un centre dont la mission est de poser le rendez-vous reste en V1 jusqu'à ce branchement.
+La prise de rendez-vous réelle n'est pas encore branchée sur V2. Un centre en V2 propose les créneaux dans la réponse et n'enregistre pas le rendez-vous. Deux centres qui ont les mêmes horaires et les mêmes rendez-vous reçoivent les mêmes propositions, même si les lignes de l'agenda ne sont pas rangées pareil. Un jour fermé ou un créneau déjà pris est exclu. Un centre dont la mission est de poser le rendez-vous reste en V1 jusqu'à ce branchement.
+
+Les optimisations de lecture de Vichy et de Clermont-Ferrand ne sont pas étendues par cette publication. Leur généralisation attend la décision prise sur le rapport du 16 décembre.
 
 Enregistrer le moteur ou une option depuis l'aperçu écrit le centre réel. Le WhatsApp de production n'en tient compte qu'après la publication de cette branche.
 
@@ -64,6 +66,7 @@ Enregistrer le moteur ou une option depuis l'aperçu écrit le centre réel. Le 
 | `0017_seya_v2.sql` | Tables de mémoire et de file. Le simulateur utilise le navigateur, pas ces tables. Elles restent en attente. |
 | `0017_loyalty_program.sql` | Module fidélité « Prochainement ». Il reste en attente. |
 | `0018_seya_commercial_stats.sql` | Seule migration à installer, après le 19 décembre 2026 à 10:00. |
+| `0019_seya_runtime.sql` | Verrou de cron et file WhatsApp. Pas installée. Sans elle, les crons et WhatsApp gardent le parcours actuel. |
 | Suivi des devis | Aucune migration. Le devis est un événement `seya_quote` sur la fiche déjà existante. |
 | `0014_webk_pilotage.sql` | Reste en pause. |
 | Déclencheur de quota | Préparé dans le worktree `bookea-quota-production`, installation désarmée (`QUOTA_TRIGGER_INSTALL_ENABLED = false`). Il ne part pas avec Seya V2. |

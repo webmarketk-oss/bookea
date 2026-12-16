@@ -77,6 +77,14 @@ module.exports = async function handler(req, res) {
   }
 
   if (req.method === "GET") {
+    if (String(req.query?.setup || "") !== "1") {
+      return res.status(200).json({
+        ok: true,
+        endpoint: "sms/inbound",
+        method: "POST",
+        webhook: { checked: false },
+      });
+    }
     const webhook = await ensureBrevoReplyWebhook().catch((error) => ({
       configured: false,
       error: error instanceof Error ? error.message : "webhook_failed",

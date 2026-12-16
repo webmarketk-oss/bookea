@@ -55,7 +55,6 @@ export function NotificationsBell({
 
   const refresh = useCallback(async () => {
     try {
-      void fetch("/api/sms/inbound").catch(() => null);
       const next = await loadCenterNotifications();
       setItems(next);
     } catch {

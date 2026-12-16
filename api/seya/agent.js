@@ -736,6 +736,12 @@ function currentMinutes(now) {
   return hour * 60 + minute;
 }
 
+function parisWeekday(dateIso) {
+  const date = String(dateIso || "").slice(0, 10);
+  const parsed = new Date(`${date}T12:00:00Z`);
+  return Number.isNaN(parsed.getTime()) ? 0 : parsed.getUTCDay();
+}
+
 function daysBetweenIso(fromIso, toIso) {
   const start = new Date(`${fromIso}T12:00:00`).getTime();
   const end = new Date(`${toIso}T12:00:00`).getTime();
@@ -810,7 +816,7 @@ function isSlotBusy(appointments, date, time, duration = BILAN_DURATION_MINUTES,
 }
 
 function formatSlotLabel(date, time) {
-  const weekday = new Date(`${date}T12:00:00`).getDay();
+  const weekday = parisWeekday(date);
   const [, month, day] = date.split("-");
   return `${weekdayShort[weekday]} ${day}/${month} à ${time.replace(":", "h")}`;
 }
@@ -818,7 +824,7 @@ function formatSlotLabel(date, time) {
 function formatConfirmedSlot(slot) {
   const date = String(slot?.date || "");
   const time = String(slot?.time || "").replace(":", "h");
-  const weekday = date ? new Date(`${date}T12:00:00`).getDay() : 0;
+  const weekday = date ? parisWeekday(date) : 0;
   const [, month, day] = date.split("-");
   const rawDay = weekdayNames[weekday] || "";
   return {
@@ -1711,6 +1717,38 @@ function pickSlotsForMessage(appointments, hours, conversation, text, now, seya)
   );
 }
 
+function normalizedAgendaHours(hours) {
+  const week = Array.isArray(hours) && hours.length ? hours : defaultHours();
+  const byDay = new Map();
+  for (const item of week) {
+    const weekday = Number(item?.weekday);
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) {
+      continue;
+    }
+    const next = {
+      weekday,
+      startTime: String(item.startTime || "09:00").slice(0, 5),
+      endTime: String(item.endTime || "19:00").slice(0, 5),
+      closed: Boolean(item.closed),
+    };
+    const current = byDay.get(weekday);
+    if (!current || (current.closed && !next.closed)) {
+      byDay.set(weekday, next);
+      continue;
+    }
+    if (current.closed || next.closed) {
+      continue;
+    }
+    byDay.set(weekday, {
+      weekday,
+      startTime: current.startTime < next.startTime ? current.startTime : next.startTime,
+      endTime: current.endTime > next.endTime ? current.endTime : next.endTime,
+      closed: false,
+    });
+  }
+  return [...byDay.values()].sort((left, right) => left.weekday - right.weekday);
+}
+
 function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration = BILAN_DURATION_MINUTES) {
   const options =
     countOrOptions && typeof countOrOptions === "object"
@@ -1734,7 +1772,7 @@ function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration
   const clock = options.now instanceof Date ? options.now : new Date();
   const today = todayIso(clock);
   const nowMinutes = currentMinutes(clock);
-  const week = Array.isArray(hours) && hours.length ? hours : defaultHours();
+  const week = normalizedAgendaHours(hours);
   const preferredList = (
     Array.isArray(options.preferredTimes) && options.preferredTimes.length
       ? options.preferredTimes
@@ -1765,7 +1803,7 @@ function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration
     if (fromDate && date < fromDate) {
       continue;
     }
-    const weekday = new Date(`${date}T12:00:00`).getDay();
+    const weekday = parisWeekday(date);
     if (onlyDate && date !== onlyDate) {
       continue;
     }
@@ -1796,6 +1834,12 @@ function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration
       if (date === today && minutes < nowMinutes + 60) {
         continue;
       }
+      if (Number.isFinite(options.afterMinutes) && minutes < options.afterMinutes) {
+        continue;
+      }
+      if (Number.isFinite(options.beforeMinutes) && minutes > options.beforeMinutes) {
+        continue;
+      }
       const time = minutesToTime(minutes);
       if (excludeSlots.has(`${date}|${time}`)) {
         continue;
@@ -1815,6 +1859,9 @@ function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration
       preferredList.some((preferred) => timeToMinutes(slot.time) === preferred),
     );
   }
+  result.sort((left, right) =>
+    left.date === right.date ? left.time.localeCompare(right.time) : left.date.localeCompare(right.date),
+  );
   return result.slice(0, count);
 }
 

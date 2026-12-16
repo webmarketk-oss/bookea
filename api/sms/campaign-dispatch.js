@@ -10,6 +10,8 @@ const {
   sendBrevoSms,
 } = require("./brevo");
 const { ensureSeyaQuotaProtection } = require("../seya/protect-quota-install");
+const { acquireRuntimeLock, releaseRuntimeLock } = require("../seya/runtime-lock");
+const { selectDueCampaignCenters } = require("./due-campaigns");
 
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;
@@ -58,11 +60,21 @@ module.exports = async function handler(req, res) {
 
   await ensureSeyaQuotaProtection();
 
+  let lock = null;
   try {
     const supabase = createServiceClient();
-    const { data: centers, error } = await supabase
-      .from("centers")
-      .select("id,name,settings");
+    lock = await acquireRuntimeLock(supabase, "sms_campaign");
+    lock.supabase = supabase;
+    if (!lock.acquired) {
+      return res.status(200).json({
+        ok: true,
+        endpoint: "sms/campaign-dispatch",
+        skipped: "busy",
+        sent: 0,
+        failed: 0,
+      });
+    }
+    const { data: centers, error } = await selectDueCampaignCenters(supabase);
     if (error) {
       throw new Error(error.message);
     }
@@ -71,7 +83,7 @@ module.exports = async function handler(req, res) {
     let failed = 0;
 
     for (const center of centers || []) {
-      const sms = parseCenterSmsSettings(center.settings);
+      const sms = parseCenterSmsSettings({ sms: center.sms });
       const pending = (sms.jobs || []).filter(
         (job) =>
           job?.kind === "campaign" &&
@@ -183,5 +195,9 @@ module.exports = async function handler(req, res) {
       ok: false,
       error: error instanceof Error ? error.message : "campaign_dispatch_failed",
     });
+  } finally {
+    if (lock?.acquired && !lock.skipped && lock.supabase) {
+      await releaseRuntimeLock(lock.supabase, "sms_campaign", lock.owner);
+    }
   }
 };
