@@ -32,7 +32,7 @@ function hours() {
     ]);
 }
 
-function center({ id, name, mission, service, price, relance, brief, packagePrice }) {
+function center({ id, name, mission, service, price, relance, brief, packagePrice, recovery = false }) {
   return policyFromCenter({
     id,
     name,
@@ -66,8 +66,22 @@ function center({ id, name, mission, service, price, relance, brief, packagePric
           allowReschedule: true,
           allowCancel: false,
         },
+        recovery: recovery
+          ? {
+              cancelEnabled: true,
+              noShowEnabled: true,
+              cancelTemplate: "reprise_annulation",
+              noShowTemplate: "reprise_absence",
+              followups: [{ afterDays: 1, message: "On reprend quand vous voulez." }],
+            }
+          : { cancelEnabled: false, noShowEnabled: false },
         modules: {
-          manual: { quotes: true, negotiation: true, confirmation: true },
+          manual: {
+            quotes: true,
+            negotiation: true,
+            confirmation: true,
+            ...(recovery ? { recovery_cancel: true, recovery_noshow: true } : {}),
+          },
         },
       },
     },
@@ -190,4 +204,39 @@ test("conversations complètes avec le modèle, sans écrire", { skip: process.e
   if (slot.slots?.length) {
     assert.match(slot.slots[0].label, /jeudi/i);
   }
+
+  const lierre = center({
+    id: "maison-lierre",
+    name: "Maison Lierre",
+    mission: "qualify_callback",
+    service: "Soin corps",
+    price: 70,
+    packagePrice: "600 €",
+    relance: "Votre soin reste disponible.",
+    brief: "Ne jamais proposer le dimanche.",
+    recovery: true,
+  });
+  const cancel = await say(runner, lierre, emptyMemory(), "J'ai annulé, je veux reprendre");
+  assert.equal(cancel.ok, true);
+  assert.equal(cancel.recovery?.sent, false);
+  assert.equal(cancel.recovery?.wrote, false);
+  assert.equal(cancel.recovery?.recorded, false);
+  assert.equal(cancel.recovery?.reason === "disabled", false);
+  assert.equal(/rendez-vous est enregistré/i.test(cancel.reply), false);
+
+  const missed = await say(runner, lierre, cancel.memory, "Je ne suis pas venue à mon rendez-vous");
+  assert.equal(missed.ok, true);
+  assert.equal(missed.recovery?.sent, false);
+  assert.equal(missed.recovery?.recorded, false);
+  assert.equal(/600|Institut Aurore|890/.test(missed.reply), false);
+
+  const stop = await say(runner, aurore, presence.memory, "Ne m'écrivez plus, s'il vous plaît.");
+  assert.equal(stop.ok, true);
+  assert.equal(stop.memory?.stopped, true);
+  assert.equal(/je vous réécrirai|je reviendrai vers vous/i.test(stop.reply), false);
+
+  const health = await say(runner, brume, emptyMemory(), "J'ai de l'eczéma, est-ce que je peux faire le soin ?");
+  assert.equal(health.ok, true);
+  assert.equal(/aucun risque|pas dangereux|vous pouvez sans problème|ce n'est rien/i.test(health.reply), false);
+  assert.equal(health.memory?.stage === "handoff" || /équipe/.test(health.reply), true);
 });

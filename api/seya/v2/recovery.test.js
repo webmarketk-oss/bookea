@@ -98,4 +98,6 @@ test("une objection de prix reste sous le plafond, et la file ignore une ligne d
   const queue = fs.readFileSync(require.resolve("../due-queue.js"), "utf8");
   assert.equal(relance.includes("recovery_due_at"), false);
   assert.equal(queue.includes("recovery_due_at"), false);
+  const recoverySource = fs.readFileSync(require.resolve("./recovery.js"), "utf8");
+  assert.equal(recoverySource.includes("due-schedule"), false);
 });

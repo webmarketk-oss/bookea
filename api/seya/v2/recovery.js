@@ -1,4 +1,4 @@
-const { quietEndIso } = require("../due-schedule");
+const { quietEndIso } = require("../quiet-hours");
 const { decideCommercial } = require("./negotiation");
 
 function plain(text) {

@@ -13,3 +13,7 @@ export function keepFilledSeya<T extends Record<string, unknown>>(
   current?: T | null,
   incoming?: T | null,
 ): T;
+export function displayedSeyaSettings(
+  serverReadOk: boolean,
+  remote?: Record<string, unknown> | null,
+): Record<string, unknown>;
