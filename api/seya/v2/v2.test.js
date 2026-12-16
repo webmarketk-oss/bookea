@@ -153,6 +153,22 @@ describe("Seya V2", () => {
     });
     assert.equal(plan.send, false);
     assert.equal(plan.reason, "stopped");
+    const belt = createToolbelt({
+      policy,
+      memory: emptyMemory(),
+      agenda: { appointments: [] },
+      now: NOW,
+      simulator: true,
+      text: "Ne m'écrivez plus, s'il vous plaît.",
+      history: [],
+    });
+    const forced = belt.execute("commit", {
+      reply: "Bien compris. Nous ne vous relancerons pas.",
+      action: "reply",
+    });
+    assert.equal(forced.accepted, true);
+    assert.equal(forced.action, "stop");
+    assert.equal(forced.memory.stopped, true);
   });
 
   it("transmet une situation de santé sans donner d'avis", async () => {

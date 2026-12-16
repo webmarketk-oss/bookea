@@ -1,6 +1,6 @@
 const { isSlotBusy, suggestAvailableSlots } = require("../agent");
 const { classifyHealthMessage } = require("../health");
-const { decideConfirmation } = require("./confirmation");
+const { decideConfirmation, isStop } = require("./confirmation");
 const { decideCommercial } = require("./negotiation");
 const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
@@ -303,7 +303,8 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
   }
 
   function commit(args = {}) {
-    const action = String(args.action || "reply");
+    const askedStop = state.memory.stopped === true || isStop(turnText);
+    const action = askedStop ? "stop" : String(args.action || "reply");
     const reply = String(args.reply || "").trim();
     const verdict = guardReply({
       reply,

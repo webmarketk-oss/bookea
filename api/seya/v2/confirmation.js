@@ -524,6 +524,7 @@ module.exports = {
   confirmationDueAt,
   confirmationStatsFromConversations,
   decideConfirmation,
+  isStop,
   normalizeConfirmation,
   secondReminderDueAt,
   selectConfirmationDue,
