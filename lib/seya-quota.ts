@@ -8,6 +8,17 @@ export type SeyaQuota = {
   subscribedAt: string | null;
   renewsAt: string | null;
   updatedAt: string | null;
+  explicitUnlimited: boolean;
+  explicitBlock: boolean;
+  reason: string;
+};
+
+export type SeyaAccessEvent = {
+  at: string;
+  author: string;
+  reason: string;
+  from: number | null;
+  to: number | null;
 };
 
 function asRecord(value: unknown) {
@@ -37,7 +48,78 @@ export function normalizeSeyaQuota(value?: unknown): SeyaQuota {
     subscribedAt: record.subscribedAt ? String(record.subscribedAt) : null,
     renewsAt: record.renewsAt ? String(record.renewsAt) : null,
     updatedAt: record.updatedAt ? String(record.updatedAt) : null,
+    explicitUnlimited: record.explicitUnlimited === true,
+    explicitBlock: record.explicitBlock === true,
+    reason: String(record.reason || "").trim(),
   };
+}
+
+export function describeSeyaAccess(value?: unknown) {
+  const quota = normalizeSeyaQuota(value);
+  if (quota.conversationLimit === 0) {
+    return {
+      status: "blocked" as const,
+      label: "Bloqué",
+      reason: quota.explicitBlock
+        ? quota.reason || "Blocage demandé par le super admin."
+        : "Plafond à zéro sans demande explicite enregistrée.",
+    };
+  }
+  if (quota.conversationLimit == null) {
+    return quota.explicitUnlimited
+      ? {
+          status: "unlimited" as const,
+          label: "Illimité",
+          reason: quota.reason || "Autorisé explicitement par le super admin.",
+        }
+      : {
+          status: "untraced" as const,
+          label: "Illimité non tracé",
+          reason: quota.packLeads
+            ? `Pack souscrit de ${quota.packLeads} conversations, sans plafond confirmé.`
+            : "Aucune autorisation Illimité n’est enregistrée. Le droit en place n’est pas modifié.",
+        };
+  }
+  return {
+    status: "pack" as const,
+    label: `${quota.conversationLimit} conversations`,
+    reason: quota.reason || "Plafond enregistré.",
+  };
+}
+
+export function auditSeyaAccess(input: {
+  quota?: unknown;
+  whatsappAgentEnabled?: boolean | null;
+}) {
+  const quota = normalizeSeyaQuota(input.quota);
+  const issues: string[] = [];
+  if (quota.conversationLimit == null && !quota.explicitUnlimited) {
+    issues.push("illimité sans autorisation enregistrée");
+  }
+  if (quota.conversationLimit === 0 && !quota.explicitBlock) {
+    issues.push("bloqué sans demande explicite");
+  }
+  if (
+    quota.packLeads != null &&
+    quota.conversationLimit != null &&
+    quota.packLeads !== quota.conversationLimit
+  ) {
+    issues.push("le pack souscrit et le plafond diffèrent");
+  }
+  if (quota.packLeads != null && quota.conversationLimit == null) {
+    issues.push("pack souscrit sans plafond");
+  }
+  if (quota.conversationLimit === 0 && input.whatsappAgentEnabled !== false) {
+    issues.push("bloqué alors que l’agent reste marqué actif");
+  }
+  if (
+    quota.conversationLimit != null &&
+    quota.conversationLimit > 0 &&
+    input.whatsappAgentEnabled === false
+  ) {
+    issues.push("plafond actif alors que l’agent est coupé");
+  }
+  return issues;
 }
 
 export function seyaConversationCount(

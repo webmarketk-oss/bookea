@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  auditSeyaAccess,
+  describeSeyaAccess,
   isNewSeyaConversationBlocked,
   normalizeSeyaQuota,
   seyaRemainingConversations,
@@ -25,6 +27,21 @@ test("un plafond atteint bloque seulement les nouveaux fils", () => {
     false,
   );
   assert.equal(seyaRemainingConversations(2, 2), 0);
+});
+
+test("une valeur vide n’est pas une autorisation Illimité, et un zéro isolé n’est pas un blocage demandé", () => {
+  assert.equal(describeSeyaAccess({ conversationLimit: null }).status, "untraced");
+  assert.equal(describeSeyaAccess({ conversationLimit: null, explicitUnlimited: true }).status, "unlimited");
+  assert.equal(describeSeyaAccess({ conversationLimit: 0 }).reason.includes("sans demande"), true);
+  assert.equal(describeSeyaAccess({ conversationLimit: 0, explicitBlock: true }).status, "blocked");
+  assert.deepEqual(
+    auditSeyaAccess({ quota: { conversationLimit: null, packLeads: 200 }, whatsappAgentEnabled: true }),
+    ["illimité sans autorisation enregistrée", "pack souscrit sans plafond"],
+  );
+  assert.equal(
+    auditSeyaAccess({ quota: { conversationLimit: 100, packLeads: 100, explicitUnlimited: false }, whatsappAgentEnabled: true }).length,
+    0,
+  );
 });
 
 test("bloqué à 0 empêche toute nouvelle conversation", () => {

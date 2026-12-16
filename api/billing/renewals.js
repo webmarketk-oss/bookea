@@ -109,7 +109,7 @@ async function processCenter(supabase, center, now) {
 
   const { data, error } = await supabase
     .from("centers")
-    .select("settings")
+    .select("settings, updated_at")
     .eq("id", center.id)
     .maybeSingle();
   if (error) {
@@ -117,7 +117,7 @@ async function processCenter(supabase, center, now) {
   }
   const latest = asRecord(data?.settings);
   const currentAlerts = Array.isArray(latest.adminAlerts) ? latest.adminAlerts : [];
-  const { error: updateError } = await supabase
+  const { data: written, error: updateError } = await supabase
     .from("centers")
     .update({
       settings: {
@@ -133,9 +133,14 @@ async function processCenter(supabase, center, now) {
           : {}),
       },
     })
-    .eq("id", center.id);
+    .eq("id", center.id)
+    .eq("updated_at", data?.updated_at)
+    .select("id");
   if (updateError) {
     throw new Error(updateError.message);
+  }
+  if (!written?.length) {
+    return results.map((item) => ({ ...item, skipped: "settings_changed" }));
   }
   return results;
 }

@@ -151,13 +151,31 @@ function applyPaidOffer(settings, input) {
       renewsAt = period.renewsAt;
       alertOffer = "seya";
     }
-    next.seyaQuota = {
-      conversationLimit: offer.quantity,
-      packLeads: offer.quantity,
-      subscribedAt,
-      renewsAt,
-      updatedAt: subscribedAt,
-    };
+    const quantity = positiveInt(offer.quantity);
+    if (quantity) {
+      next.seyaQuota = {
+        ...asRecord(current.seyaQuota),
+        conversationLimit: quantity,
+        packLeads: quantity,
+        subscribedAt,
+        renewsAt,
+        updatedAt: subscribedAt,
+        explicitUnlimited: false,
+        explicitBlock: false,
+        reason: offer.type === "renew_seya" ? "renouvellement" : "paiement",
+      };
+      const history = Array.isArray(current.seyaAccessHistory) ? current.seyaAccessHistory : [];
+      next.seyaAccessHistory = [
+        {
+          at: subscribedAt,
+          author: "paiement",
+          reason: offer.type === "renew_seya" ? "renouvellement" : "paiement",
+          from: asRecord(current.seyaQuota).conversationLimit ?? null,
+          to: quantity,
+        },
+        ...history,
+      ].slice(0, 40);
+    }
     const verb = offer.type === "renew_seya" ? "renouvelé" : "souscrit";
     title = `${centerName} a ${verb} ${offer.quantity} conversations Seya`;
     message = `${title} — ${formatEuro(offer.price)}${

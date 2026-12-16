@@ -92,13 +92,39 @@ export async function setCenterSeyaQuota(
 ) {
   const center = await loadCenterSettings(centerId);
   const current = normalizeSeyaQuota(center.settings.seyaQuota);
+  const now = new Date().toISOString();
+  const reason =
+    conversationLimit == null
+      ? "super_admin_unlimited"
+      : conversationLimit === 0
+        ? "super_admin_block"
+        : "super_admin_pack";
+  const {
+    data: { user },
+  } = await center.supabase.auth.getUser();
   const nextQuota: SeyaQuota = {
     conversationLimit,
-    packLeads: current.packLeads,
+    packLeads: conversationLimit != null && conversationLimit > 0 ? conversationLimit : current.packLeads,
     subscribedAt: current.subscribedAt,
     renewsAt: current.renewsAt,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
+    explicitUnlimited: conversationLimit == null,
+    explicitBlock: conversationLimit === 0,
+    reason,
   };
+  const previousHistory = Array.isArray(center.settings.seyaAccessHistory)
+    ? center.settings.seyaAccessHistory
+    : [];
+  const history = [
+    {
+      at: now,
+      author: user?.id ? `super_admin:${user.id}` : "super_admin",
+      reason,
+      from: current.conversationLimit,
+      to: conversationLimit,
+    },
+    ...previousHistory,
+  ].slice(0, 40);
 
   const seya = {
     ...asRecord(center.settings.seya),
@@ -109,6 +135,7 @@ export async function setCenterSeyaQuota(
     ...center.settings,
     seya,
     seyaQuota: nextQuota,
+    seyaAccessHistory: history,
   });
   await clearScheduledSends(center.supabase, center.id);
 

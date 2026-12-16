@@ -21,11 +21,6 @@ function limitText(settings) {
   return String(value);
 }
 
-function updatedAtText(settings) {
-  const quota = quotaRecord(settings);
-  return quota ? String(quota.updatedAt || "") : "";
-}
-
 function applySeyaBlockProtection(stored, next) {
   const previous =
     stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
@@ -33,15 +28,16 @@ function applySeyaBlockProtection(stored, next) {
     next && typeof next === "object" && !Array.isArray(next) ? { ...next } : {};
   const oldLimit = limitText(previous);
   const newLimit = limitText(draft);
-  const oldUpdated = updatedAtText(previous);
-  const newUpdated = updatedAtText(draft);
 
-  if (
-    oldLimit &&
-    !newLimit &&
-    newUpdated <= oldUpdated &&
-    quotaRecord(previous)
-  ) {
+  const incomingQuota = quotaRecord(draft);
+  const explicitUnlimited = incomingQuota?.explicitUnlimited === true;
+  const explicitBlock = incomingQuota?.explicitBlock === true;
+  // Une valeur vide, nulle ou plus récente ne devient pas Illimité toute seule.
+  if (oldLimit && !newLimit && !explicitUnlimited && quotaRecord(previous)) {
+    draft.seyaQuota = previous.seyaQuota;
+  }
+  // Un zéro n'est un blocage que s'il est demandé explicitement.
+  if (newLimit === "0" && oldLimit !== "0" && !explicitBlock && quotaRecord(previous)) {
     draft.seyaQuota = previous.seyaQuota;
   }
 

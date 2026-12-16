@@ -38,6 +38,7 @@ import {
 } from "@/lib/center-offers";
 import {
   SEYA_PACK_LIMITS,
+  describeSeyaAccess,
   normalizeSeyaQuota,
   seyaConversationCount,
   seyaRemainingConversations,
@@ -126,6 +127,9 @@ type CenterCardData = Omit<CenterRow, "settings" | "phone"> & {
   smsUsedThisMonth: number;
   seyaUsed: number;
   seyaLimit: number | null;
+  seyaStatus: string;
+  seyaReason: string;
+  seyaLastChange: { at?: string; author?: string; reason?: string; from?: number | null; to?: number | null } | null;
   whatsappOffer: ReturnType<typeof seyaOfferFromQuota>;
   bookeaPlan: BookeaPlan | null;
   offerHistory: OfferHistoryItem[];
@@ -204,7 +208,7 @@ export default function AdminCentresPage() {
     try {
       const { data: centerRows, error: centersError } = await supabase
         .from("centers")
-        .select("id,name,slug,city,email,phone,address_line1,postal_code,public_profile_enabled,owner_profile_id,created_at,sms:settings->sms,admin:settings->admin,seya:settings->seya,seyaQuota:settings->seyaQuota,bookeaPlan:settings->bookeaPlan,offerHistory:settings->offerHistory,adminAlerts:settings->adminAlerts,legal:settings->legal,publicCenter:settings->public->center")
+        .select("id,name,slug,city,email,phone,address_line1,postal_code,public_profile_enabled,owner_profile_id,created_at,sms:settings->sms,admin:settings->admin,seya:settings->seya,seyaQuota:settings->seyaQuota,accessHistory:settings->seyaAccessHistory,bookeaPlan:settings->bookeaPlan,offerHistory:settings->offerHistory,adminAlerts:settings->adminAlerts,legal:settings->legal,publicCenter:settings->public->center")
         .order("created_at", { ascending: false });
 
       if (centersError) throw new Error(centersError.message);
@@ -244,6 +248,7 @@ export default function AdminCentresPage() {
             admin?: { isActive?: boolean } | null;
             seya?: { conversations?: unknown[] } | null;
             seyaQuota?: { conversationLimit?: number | null } | null;
+            accessHistory?: Array<{ at?: string; author?: string; reason?: string; from?: number | null; to?: number | null }> | null;
             bookeaPlan?: unknown;
             offerHistory?: unknown;
             adminAlerts?: unknown;
@@ -252,9 +257,10 @@ export default function AdminCentresPage() {
           }
         >).map((center) => {
           const quota = normalizeSmsQuota(center.settings?.sms?.quota ?? center.sms?.quota);
-          const seyaQuota = normalizeSeyaQuota(
-            center.settings?.seyaQuota ?? center.seyaQuota,
-          );
+          const rawQuota = center.settings?.seyaQuota ?? center.seyaQuota;
+          const seyaQuota = normalizeSeyaQuota(rawQuota);
+          const seyaDescribed = describeSeyaAccess(rawQuota);
+          const seyaLastChange = Array.isArray(center.accessHistory) ? center.accessHistory[0] || null : null;
           const bookeaPlan = normalizeBookeaPlan(
             center.settings?.bookeaPlan ?? center.bookeaPlan,
           );
@@ -314,6 +320,9 @@ export default function AdminCentresPage() {
               seyaQuota,
             ),
             seyaLimit: seyaQuota.conversationLimit,
+            seyaStatus: seyaDescribed.label,
+            seyaReason: seyaDescribed.reason,
+            seyaLastChange,
             whatsappOffer,
             bookeaPlan,
             offerHistory,
@@ -1268,7 +1277,23 @@ function CenterCard({
 
   function submitSeyaQuota(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSetSeyaQuota(seyaLimit === "unlimited" ? null : Number(seyaLimit));
+    const stored = center.seyaLimit == null ? "unlimited" : String(center.seyaLimit);
+    if (seyaLimit === stored) {
+      return;
+    }
+    if (seyaLimit === "unlimited") {
+      onSetSeyaQuota(null);
+      return;
+    }
+    if (seyaLimit === "0") {
+      onSetSeyaQuota(0);
+      return;
+    }
+    const limit = Number(seyaLimit);
+    if (!Number.isFinite(limit) || limit <= 0) {
+      return;
+    }
+    onSetSeyaQuota(limit);
   }
 
   function submitIdentity(event: FormEvent<HTMLFormElement>) {
@@ -1602,20 +1627,24 @@ function CenterCard({
               <p className="text-xs font-medium text-slate-400">Seya / WhatsApp</p>
               <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700">
                 {center.seyaLimit == null
-                  ? `${center.seyaUsed} · illimité`
+                  ? `${center.seyaUsed} · ${center.seyaStatus}`
                   : center.seyaLimit === 0
-                    ? "bloqué"
+                    ? center.seyaStatus
                     : `${center.seyaUsed} / ${center.seyaLimit}`}
               </span>
             </div>
+            <p className="text-xs font-semibold text-slate-500">{center.seyaReason}</p>
+            <p className="mt-1 text-xs font-medium text-slate-400">
+              {center.seyaLastChange?.at
+                ? `Dernière modification : ${center.seyaLastChange.reason || "changement"} · ${center.seyaLastChange.author || "auteur non indiqué"} · ${formatOfferDate(center.seyaLastChange.at)}`
+                : "Aucune modification de quota enregistrée."}
+            </p>
             <p className="text-xs font-semibold text-slate-500">
-              {center.seyaLimit == null
-                ? "Illimité : le centre utilise Seya avec ses propres réglages."
-                : center.seyaLimit === 0
-                  ? "Bloqué : Seya ne prend plus de nouveau fil."
-                  : `${seyaRemaining ?? 0} conversation${
-                      (seyaRemaining ?? 0) > 1 ? "s" : ""
-                    } restante${(seyaRemaining ?? 0) > 1 ? "s" : ""}.`}
+              {center.seyaLimit != null && center.seyaLimit > 0
+                ? `${seyaRemaining ?? 0} conversation${
+                    (seyaRemaining ?? 0) > 1 ? "s" : ""
+                  } restante${(seyaRemaining ?? 0) > 1 ? "s" : ""}.`
+                : ""}
             </p>
             <label className="mt-3 block text-sm font-medium text-slate-500">
               Plafond de conversations
@@ -1628,6 +1657,13 @@ function CenterCard({
               >
                 <option value="unlimited">Illimité</option>
                 <option value="0">Bloqué</option>
+                {center.seyaLimit != null &&
+                center.seyaLimit > 0 &&
+                !(SEYA_PACK_LIMITS as readonly number[]).includes(center.seyaLimit) ? (
+                  <option value={String(center.seyaLimit)}>
+                    {center.seyaLimit} conversations
+                  </option>
+                ) : null}
                 {SEYA_PACK_LIMITS.map((limit) => (
                   <option key={limit} value={limit}>
                     {limit} conversations
@@ -1636,7 +1672,7 @@ function CenterCard({
               </select>
               <button
                 type="submit"
-                disabled={savingSeya}
+                disabled={savingSeya || seyaLimit === (center.seyaLimit == null ? "unlimited" : String(center.seyaLimit))}
                 className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {savingSeya ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
