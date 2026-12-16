@@ -1,5 +1,6 @@
 const { createClient } = require("@supabase/supabase-js");
 const { normalizeBillingPolicy } = require("./billing-policy");
+const { engineChoice } = require("./engine");
 const { applyGrantPatch, normalizeModules } = require("./modules");
 const { mutateCenterSettings } = require("../settings-write");
 
@@ -22,11 +23,14 @@ function settingsAfterAdminAccess(settings, payload) {
         ...asRecord(request.billingPolicy),
       })
     : seya.billingPolicy;
+  const requestedEngine = engineChoice(request.engine);
+  const engine = requestedEngine || engineChoice(seya.engine);
   return {
     ...current,
     seya: {
       ...seya,
       modules,
+      ...(engine ? { engine } : {}),
       ...(billingPolicy ? { billingPolicy } : {}),
     },
   };
@@ -90,13 +94,15 @@ async function handler(req, res) {
     }
     let modules = null;
     let billingPolicy = null;
+    let engine = "v1";
     await mutateCenterSettings(supabase, centerId, (current) => {
       const next = settingsAfterAdminAccess(current, payload);
       modules = asRecord(next.seya).modules;
       billingPolicy = asRecord(next.seya).billingPolicy || null;
+      engine = asRecord(next.seya).engine === "v2" ? "v2" : "v1";
       return next;
     }, { settingsOnly: true });
-    return res.status(200).json({ ok: true, modules, billingPolicy });
+    return res.status(200).json({ ok: true, modules, billingPolicy, engine });
   } catch (error) {
     console.error("[seya/modules]", error instanceof Error ? error.message : error);
     return res.status(500).json({ ok: false, error: "Impossible d'enregistrer les options." });

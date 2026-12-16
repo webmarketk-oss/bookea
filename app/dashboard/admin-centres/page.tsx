@@ -137,6 +137,7 @@ type CenterCardData = Omit<CenterRow, "settings" | "phone"> & {
   facebookPage: { pageId: string; pageName: string } | null;
   seyaAccess: ReturnType<typeof normalizeModules>;
   billingPolicy: { expired?: string; unpaid?: string } | null;
+  conversationEngine: "v1" | "v2";
 };
 
 const defaultSources = [
@@ -335,6 +336,8 @@ export default function AdminCentresPage() {
             billingPolicy:
               ((center.settings?.seya as { billingPolicy?: { expired?: string; unpaid?: string } } | undefined)
                 ?.billingPolicy) || null,
+            conversationEngine:
+              (center.settings?.seya as { engine?: string } | undefined)?.engine === "v2" ? "v2" : "v1",
           };
         }),
       );
@@ -685,6 +688,7 @@ export default function AdminCentresPage() {
       gifted?: Record<string, boolean>;
       prices?: Record<string, number>;
       billingPolicy?: { expired?: string; unpaid?: string };
+      engine?: "v1" | "v2";
     },
   ) {
     setSavingAccessCenterId(centerId);
@@ -706,6 +710,7 @@ export default function AdminCentresPage() {
         error?: string;
         modules?: ReturnType<typeof normalizeModules>;
         billingPolicy?: { expired?: string; unpaid?: string } | null;
+        engine?: "v1" | "v2";
       };
       if (!response.ok || !body.ok || !body.modules) {
         throw new Error(body.error || "Impossible d'enregistrer les options Seya.");
@@ -717,11 +722,19 @@ export default function AdminCentresPage() {
                 ...center,
                 seyaAccess: normalizeModules(body.modules),
                 billingPolicy: body.billingPolicy || center.billingPolicy,
+                conversationEngine: body.engine === "v2" ? "v2" : "v1",
               }
             : center,
         ),
       );
-      setNotice({ type: "success", message: "Options Seya enregistrées, sans changer la facturation." });
+      setNotice({
+        type: "success",
+        message: payload.engine
+          ? payload.engine === "v2"
+            ? "Ce centre utilisera Seya V2 au prochain message, une fois cette version publiée."
+            : "Ce centre reste sur le moteur V1."
+          : "Options Seya enregistrées, sans changer la facturation.",
+      });
     } catch (error) {
       setNotice({
         type: "error",
@@ -1702,6 +1715,7 @@ function CenterCard({
           <SeyaV2Access
             access={center.seyaAccess}
             billingPolicy={center.billingPolicy}
+            engine={center.conversationEngine}
             saving={savingAccess}
             onSave={onSaveAccess}
           />

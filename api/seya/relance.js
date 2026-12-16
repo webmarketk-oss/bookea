@@ -681,6 +681,9 @@ const HEALTH_REVIEWED_NOTE = /^Vérification santé faite\. Seya peut reprendre 
 
 function shouldSkipRelance(conversation, extras = {}) {
   const status = String(conversation?.status || "");
+  if (conversation?.v2Memory?.stopped === true || conversation?.stopped === true) {
+    return true;
+  }
   if (activeLeadPause(conversation)) {
     return true;
   }

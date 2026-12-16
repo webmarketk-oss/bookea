@@ -111,6 +111,7 @@ const STICKY_SEYA_KEYS = [
   "modules",
   "priceDisclosure",
   "billingPolicy",
+  "engine",
 ];
 
 function keepFilledSeya(current, incoming) {

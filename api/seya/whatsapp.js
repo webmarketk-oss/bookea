@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { createClient } = require("@supabase/supabase-js");
 const { generateSeyaReply, hasAiKey } = require("./ai");
+const { tryLiveV2Reply } = require("./v2/live-reply");
 const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
 const { pickBookingResources } = require("./axis-resources");
 const { notifyCenterSeyaAction, sendCallbackHandoff } = require("./center-notify");
@@ -1047,24 +1048,35 @@ async function handleIncoming(
   let result;
   trace.stage = "generate";
   try {
-    result = await generateSeyaReplyWithRetry({
-      conversation: existing,
-      text: incoming.text,
-      seya,
-      slots: pickSlotsForMessage(
-        appointments,
-        hours,
-        existing,
-        incoming.text,
-        undefined,
-        seya,
-      ),
+    const offeredSlots = pickSlotsForMessage(
       appointments,
       hours,
-      centerName: center.name,
-      centerAddress: readCenterAddress(center),
-      centerId: center.id,
-    });
+      existing,
+      incoming.text,
+      undefined,
+      seya,
+    );
+    result =
+      (await tryLiveV2Reply({
+        center,
+        seya,
+        conversation: existing,
+        text: incoming.text,
+        appointments,
+        slots: offeredSlots,
+        now: new Date(),
+      })) ||
+      (await generateSeyaReplyWithRetry({
+        conversation: existing,
+        text: incoming.text,
+        seya,
+        slots: offeredSlots,
+        appointments,
+        hours,
+        centerName: center.name,
+        centerAddress: readCenterAddress(center),
+        centerId: center.id,
+      }));
   } catch (generateError) {
     console.error("[seya/whatsapp] generate failed", generateError);
     const next = {

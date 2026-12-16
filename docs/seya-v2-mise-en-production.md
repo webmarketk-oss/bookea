@@ -18,6 +18,33 @@ Cet aperçu lit et écrit la même base que www.bookeai.fr. Le simulateur lui-m�
 
 Le moteur premium appelle OpenAI seulement si `OPENAI_API_KEY` est présente sur l'environnement Vercel de l'aperçu. Elle n'est pas dans `.env.local`. Sans cette clé, chaque message premium affiche l'aperçu de secours.
 
+## Passage progressif, centre par centre
+
+Aucun centre ne change de moteur à la publication. Le champ `settings.seya.engine` absent, ou toute valeur autre que `v2`, laisse le WhatsApp sur V1.
+
+Depuis le Super Admin, carte du centre, « Moteur WhatsApp de ce centre » :
+
+- V1 : le moteur actuel. Le message suivant reprend V1, sans redéploiement.
+- V2 : le moteur validé dans le simulateur. Le message suivant utilise V2. Si le modèle ne répond pas, ce message-là reprend V1 et le centre reste en V2 pour le suivant.
+
+Les options s'accordent une par une sur la même carte : récupération des annulations, récupération des No show, confirmation, suivi des devis, négociation. Une option fermée ne change pas la conversation. La fidélisation reste « Prochainement » et ne s'ouvre pas.
+
+Le suivi des devis, une fois l'option et le suivi du centre ouverts, part par le cron de relance déjà en place. La négociation, la confirmation et la récupération agissent dans la réponse V2 quand la personne écrit. Elles n'ajoutent pas de cron.
+
+La prise de rendez-vous réelle n'est pas encore branchée sur V2. Un centre en V2 propose les créneaux dans la réponse et n'enregistre pas le rendez-vous. Un centre dont la mission est de poser le rendez-vous reste en V1 jusqu'à ce branchement.
+
+Enregistrer le moteur ou une option depuis l'aperçu écrit le centre réel. Le WhatsApp de production n'en tient compte qu'après la publication de cette branche.
+
+## Dernières étapes avant le déploiement
+
+1. Dire explicitement de déployer. Cette branche ne part pas toute seule.
+2. Attendre le 19 décembre 2026 à 10:00, heure de Paris, avant la seule requête SQL : `0018_seya_commercial_stats.sql`, session pooler port `5432`.
+3. Vérifier que `OPENAI_API_KEY` est présente sur l'environnement Production de Vercel. Sans elle, un centre passé en V2 reçoit V1 à chaque message.
+4. Publier depuis cet arbre avec `git push origin HEAD:main`. Ne pas pousser la branche locale `main`.
+5. Ne basculer aucun centre tout de suite. Commencer par un centre dont la mission n'est pas la prise de rendez-vous. Le retour à V1 se fait sur la même carte.
+6. Laisser le correctif de quota dans `bookea-quota-production`, déclencheur désarmé. Ne pas l'inclure dans cette publication.
+7. Laisser les optimisations de Vichy et de Clermont actives. Le serveur reste Large.
+
 ## Ordre le jour de la mise en production
 
 À lancer depuis l'arbre de travail de `seya-v2`, après validation.
@@ -25,7 +52,7 @@ Le moteur premium appelle OpenAI seulement si `OPENAI_API_KEY` est présente sur
 1. Attendre la fin de la surveillance, le 19 décembre 2026 à 10:00, heure de Paris, avant toute requête SQL.
 2. Installer une seule migration, `supabase/migrations/0018_seya_commercial_stats.sql`, via le session pooler (hôte `aws-0-eu-central-1.pooler.supabase.com`, port `5432`, base `postgres`, utilisateur `postgres.bthsolaikixpzoglnbht`). Le port `6543` ne sert pas pour ce fichier. La page Statistiques affiche ensuite les chiffres. Avant cette installation, elle reste vide.
 3. Publier la branche validée, depuis cet arbre, avec `git push origin HEAD:main`. La branche locale `main` ne se pousse pas : elle est en retard sur `origin/main`.
-4. Vérifier www.bookeai.fr. Le cron de relance WhatsApp actuel ne change pas de cadence. Les confirmations et récupérations V2 répondent dans le simulateur tant qu'elles ne sont pas activées pour un centre depuis le Super Admin, sur la production déjà publiée.
+4. Vérifier www.bookeai.fr. Le cron de relance WhatsApp actuel ne change pas de cadence. Tous les centres restent en V1 tant que le Super Admin ne choisit pas V2 pour l'un d'eux. Les confirmations et récupérations répondent dans la conversation V2 lorsque l'option est accordée et que le centre l'a ouverte.
 5. Le suivi des devis, une fois cette branche publiée, utilise ce même cron. À l'enregistrement d'un devis avec la case Seya cochée, la prochaine relance est posée dans la file. Le cron existant l'envoie au jour prévu, avec le message enregistré par le centre, seulement si le centre a l'option et le suivi automatique ouvert. Aucun cron n'est ajouté. Avant cette publication, un devis enregistré depuis l'aperçu reste en file et aucun WhatsApp ne part.
 
 ## Fichiers SQL

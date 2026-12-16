@@ -24,6 +24,8 @@ type BillingPolicy = {
   unpaid?: string;
 };
 
+type Engine = "v1" | "v2";
+
 function formulaName(id: string | null | undefined) {
   if (id === "custom") return "Formule personnalisée";
   return FORMULAS.find((item) => item.id === id)?.label || "";
@@ -59,11 +61,13 @@ function originText(access: Access, id: string) {
 export function SeyaV2Access({
   access,
   billingPolicy,
+  engine,
   saving,
   onSave,
 }: {
   access: Access;
   billingPolicy?: BillingPolicy | null;
+  engine?: Engine | null;
   saving: boolean;
   onSave: (payload: {
     grants?: Record<string, boolean>;
@@ -71,9 +75,11 @@ export function SeyaV2Access({
     gifted?: Record<string, boolean>;
     prices?: Record<string, number>;
     billingPolicy?: BillingPolicy;
+    engine?: Engine;
   }) => void;
 }) {
   const [formula, setFormula] = useState(access.formula || "essential");
+  const [chosenEngine, setChosenEngine] = useState<Engine>(engine === "v2" ? "v2" : "v1");
   const [expired, setExpired] = useState(billingPolicy?.expired || "alert");
   const [unpaid, setUnpaid] = useState(billingPolicy?.unpaid || "keep");
   const [prices, setPrices] = useState<Record<string, string>>(() => {
@@ -90,6 +96,10 @@ export function SeyaV2Access({
     setUnpaid(billingPolicy?.unpaid || "keep");
   }, [billingPolicy?.expired, billingPolicy?.unpaid]);
 
+  useEffect(() => {
+    setChosenEngine(engine === "v2" ? "v2" : "v1");
+  }, [engine]);
+
   function priceNumber(key: string) {
     const text = prices[key]?.trim();
     if (!text) return undefined;
@@ -100,7 +110,29 @@ export function SeyaV2Access({
   return (
     <div className="mt-5 border-t border-slate-200 pt-4">
       <p className="text-xs font-medium text-slate-400">Seya V2 · autorisations</p>
+      <label className="mt-3 block text-sm font-medium text-slate-500">
+        Moteur WhatsApp de ce centre
+        <select
+          value={chosenEngine}
+          onChange={(event) => setChosenEngine(event.target.value === "v2" ? "v2" : "v1")}
+          className="mt-2 h-12 w-full rounded-xl border border-slate-200 bg-white px-3 font-bold text-slate-950 outline-none"
+        >
+          <option value="v1">V1 · moteur actuel</option>
+          <option value="v2">V2 · moteur validé dans le simulateur</option>
+        </select>
+      </label>
       <p className="mt-1 text-xs font-semibold leading-5 text-slate-500">
+        Sans choix, le centre reste en V1. Le retour à V1 concerne uniquement ce centre et s&apos;applique au message suivant. Si V2 ne répond pas, ce message reprend V1.
+      </p>
+      <button
+        type="button"
+        disabled={saving || chosenEngine === (engine === "v2" ? "v2" : "v1")}
+        onClick={() => onSave({ engine: chosenEngine })}
+        className="mt-2 inline-flex h-11 items-center rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
+      >
+        {saving ? "Enregistrement..." : "Enregistrer ce moteur"}
+      </button>
+      <p className="mt-3 text-xs font-semibold leading-5 text-slate-500">
         Les tarifs de cette grille restent hors de la facturation actuelle. {accessNote(access)}
       </p>
       <label className="mt-3 block text-sm font-medium text-slate-500">
