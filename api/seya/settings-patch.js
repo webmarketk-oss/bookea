@@ -105,6 +105,8 @@ const STICKY_SEYA_KEYS = [
   "relanceDays",
   "relances",
   "egress",
+  "negotiation",
+  "recovery",
 ];
 
 function keepFilledSeya(current, incoming) {

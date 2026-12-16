@@ -475,7 +475,7 @@ export default function SeyaCrmPage() {
   const [notifyTesting, setNotifyTesting] = useState(false);
   const [notifyFeedback, setNotifyFeedback] = useState("");
   const [view, setView] = useState<"inbox" | "settings">(readSeyaView);
-  const [settingsPane, setSettingsPane] = useState<"general" | "negotiation">("general");
+  const [settingsPane, setSettingsPane] = useState<"general" | "negotiation" | "recovery">("general");
   const [settingsReady, setSettingsReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminCenters, setAdminCenters] = useState<AccessibleCenter[]>([]);
@@ -1612,7 +1612,24 @@ export default function SeyaCrmPage() {
           >
             Négociation commerciale
           </button>
+          <button
+            type="button"
+            onClick={() => setSettingsPane("recovery")}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ${settingsPane === "recovery" ? "bg-slate-950 text-white" : "bg-slate-100 text-slate-600"}`}
+          >
+            Récupération
+          </button>
         </div>
+        {settingsPane === "recovery" ? (
+          <RecoverySettings
+            settings={agentSettings}
+            onChange={(recovery) => {
+              setAgentSettings((current) => ({ ...current, recovery }));
+              agentSettingsRef.current = { ...agentSettingsRef.current, recovery };
+            }}
+            onSave={persistCurrentAgentSettings}
+          />
+        ) : null}
         {settingsPane === "negotiation" ? (
           <NegotiationSettings
             settings={agentSettings}
@@ -2587,6 +2604,154 @@ function NegotiationSettings({
           placeholder="Ne jamais commencer par une remise. Valoriser le bilan, puis les facilités de paiement."
           className="rounded-2xl border border-slate-200 px-3 py-2"
         />
+      </label>
+    </div>
+  );
+}
+
+function RecoverySettings({
+  settings,
+  onChange,
+  onSave,
+}: {
+  settings: SeyaAgentSettings;
+  onChange: (recovery: SeyaAgentSettings["recovery"]) => void;
+  onSave: () => void;
+}) {
+  const recovery = settings.recovery;
+  function patch(partial: Partial<SeyaAgentSettings["recovery"]>) {
+    onChange({ ...recovery, ...partial });
+  }
+  return (
+    <div className="mt-5 grid gap-3">
+      <p className="text-sm font-medium text-slate-500">
+        Ces relances restent propres à ce centre. Rien n&apos;est envoyé tant que Seya V2 n&apos;est pas en service. Un nouveau rendez-vous, un refus ou une demande d&apos;arrêt les coupe.
+      </p>
+      <ToggleRow
+        title="Relances après une annulation"
+        hint="Seya reprend contact seulement si ce centre l'autorise."
+        enabled={recovery.cancelEnabled}
+        onToggle={() => {
+          patch({ cancelEnabled: !recovery.cancelEnabled });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <ToggleRow
+        title="Relances après un No show"
+        hint="Indépendant des relances d'annulation."
+        enabled={recovery.noShowEnabled}
+        onToggle={() => {
+          patch({ noShowEnabled: !recovery.noShowEnabled });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <label className="grid gap-1 text-sm">
+        Nombre maximal de relances
+        <input
+          type="number"
+          min={1}
+          max={3}
+          value={recovery.maxCount}
+          onChange={(event) => patch({ maxCount: Number(event.target.value) || 1 })}
+          onBlur={onSave}
+          className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500"
+        />
+      </label>
+      <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+        <p className="text-xs font-semibold text-slate-600">Délais</p>
+        {recovery.followups.map((item, index) => (
+          <div key={`recovery-${index}`} className="grid gap-3 md:grid-cols-[88px_1fr]">
+            <label className="grid gap-1">
+              <span className="text-[11px] font-semibold text-slate-500">J+</span>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={item.afterDays}
+                onChange={(event) =>
+                  patch({
+                    followups: recovery.followups.map((row, rowIndex) =>
+                      rowIndex === index ? { ...row, afterDays: Number(event.target.value) || 1 } : row,
+                    ),
+                  })
+                }
+                onBlur={onSave}
+                className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-violet-500"
+              />
+            </label>
+            <label className="grid gap-1">
+              <span className="text-[11px] font-semibold text-slate-500">Message</span>
+              <textarea
+                value={item.message}
+                onChange={(event) =>
+                  patch({
+                    followups: recovery.followups.map((row, rowIndex) =>
+                      rowIndex === index ? { ...row, message: event.target.value } : row,
+                    ),
+                  })
+                }
+                onBlur={onSave}
+                rows={2}
+                className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-violet-500"
+              />
+            </label>
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="grid gap-1 text-sm">
+          Modèle WhatsApp annulation
+          <input value={recovery.cancelTemplate} onChange={(event) => patch({ cancelTemplate: event.target.value })} onBlur={onSave} className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500" />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Modèle WhatsApp No show
+          <input value={recovery.noShowTemplate} onChange={(event) => patch({ noShowTemplate: event.target.value })} onBlur={onSave} className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500" />
+        </label>
+      </div>
+      <label className="grid gap-1 text-sm">
+        Instructions
+        <textarea value={recovery.instructions} onChange={(event) => patch({ instructions: event.target.value })} onBlur={onSave} rows={3} className="rounded-2xl border border-slate-200 px-3 py-2 text-sm font-medium outline-none focus:border-violet-500" />
+      </label>
+      <ToggleRow
+        title="Avantages commerciaux autorisés"
+        hint="Utilisés seulement si le motif est le prix, dans les plafonds ci-dessous."
+        enabled={recovery.advantagesAllowed}
+        onToggle={() => {
+          patch({ advantagesAllowed: !recovery.advantagesAllowed });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="grid gap-1 text-sm">
+          Remise maximale (%)
+          <input type="number" min={0} max={100} value={recovery.maxDiscountPercent} onChange={(event) => patch({ maxDiscountPercent: Number(event.target.value) || 0 })} onBlur={onSave} className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500" />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Séances pouvant être offertes
+          <input type="number" min={0} max={20} value={recovery.freeSessions} onChange={(event) => patch({ freeSessions: Number(event.target.value) || 0 })} onBlur={onSave} className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500" />
+        </label>
+      </div>
+      <ToggleRow
+        title="Cumul des avantages"
+        hint="Sinon un seul avantage peut être noté."
+        enabled={recovery.stackAdvantages}
+        onToggle={() => {
+          patch({ stackAdvantages: !recovery.stackAdvantages });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <ToggleRow
+        title="Acompte pour reposer le rendez-vous"
+        hint="Seya rappelle la condition et ne confirme pas le rendez-vous sans l'encaissement réel."
+        enabled={recovery.depositRequired}
+        onToggle={() => {
+          patch({ depositRequired: !recovery.depositRequired });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <label className="grid gap-1 text-sm">
+        Condition d&apos;acompte
+        <textarea value={recovery.depositCondition} onChange={(event) => patch({ depositCondition: event.target.value })} onBlur={onSave} rows={2} className="rounded-2xl border border-slate-200 px-3 py-2 text-sm font-medium outline-none focus:border-violet-500" />
       </label>
     </div>
   );

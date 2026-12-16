@@ -3,6 +3,7 @@ const { centerNotifyEmails } = require("../center-notify");
 const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
 const { normalizeNegotiation } = require("./negotiation");
+const { normalizeRecovery } = require("./recovery");
 
 const MISSIONS = ["book", "welcome_relance", "welcome_relance_book", "qualify_callback"];
 
@@ -83,6 +84,7 @@ function policyFromCenter(center) {
       })),
     notifyEmails: notifyEmails(center, seya),
     negotiation: normalizeNegotiation(seya.negotiation),
+    recovery: normalizeRecovery(seya.recovery),
   };
 }
 

@@ -1,6 +1,7 @@
 const { isSlotBusy, suggestAvailableSlots } = require("../agent");
 const { classifyHealthMessage } = require("../health");
 const { decideCommercial } = require("./negotiation");
+const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
 const { applyMemoryPatch, knownSummary } = require("./memory");
@@ -26,7 +27,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
   let hold = null;
   let facts = [];
   const health = { personal: false, general: false };
-  const state = { memory: applyMemoryPatch(memory, {}), plan: null, commercial: null };
+  const state = { memory: applyMemoryPatch(memory, {}), plan: null, commercial: null, recovery: null };
   const turnText = String(text || "");
 
   function rememberCrm(plan) {
@@ -143,6 +144,16 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
       known: knownSummary(state.memory),
       instructions: policy.centerInstructions || "",
       health,
+      recovery: policy.recovery
+        ? {
+            cancelEnabled: policy.recovery.cancelEnabled,
+            noShowEnabled: policy.recovery.noShowEnabled,
+            maxCount: policy.recovery.maxCount,
+            depositRequired: policy.recovery.depositRequired,
+            advantagesAllowed: policy.recovery.advantagesAllowed,
+            instructions: policy.recovery.instructions,
+          }
+        : null,
       negotiation: policy.negotiation
         ? {
             enabled: policy.negotiation.enabled,
@@ -192,6 +203,27 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     return { ok: true, dryRun: true, recorded: false, slot: hold };
   }
 
+  function recover(args = {}) {
+    const kind = args.kind === "no_show" || /no show|no-show|pas venue|absente|absent/.test(turnText) ? "no_show" : "cancel";
+    const plan = decideRecovery({
+      recovery: policy?.recovery,
+      text: turnText,
+      history: [],
+      kind,
+      sentCount: Number(state.memory.recoveryCount || 0),
+      newAppointmentRecorded: state.memory.appointmentRecorded === true,
+      slots: offered,
+      depositConfirmed: false,
+      now,
+      duplicate: state.memory.recoveryKey === `recovery:${kind}:${Number(state.memory.recoveryCount || 0) + 1}`,
+    });
+    state.recovery = plan;
+    if (plan.dueAt) {
+      state.memory = { ...state.memory, recoveryKey: plan.dedupeKey, recoveryCount: Number(state.memory.recoveryCount || 0) };
+    }
+    return plan;
+  }
+
   function commit(args = {}) {
     const action = String(args.action || "reply");
     const reply = String(args.reply || "").trim();
@@ -203,7 +235,10 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
       action,
       stopped: state.memory.stopped || action === "stop",
       health,
-      advantages: state.memory.quote?.advantages || [],
+      advantages: [
+        ...(state.memory.quote?.advantages || []),
+        ...(state.recovery?.advantage ? [state.recovery.advantage] : []),
+      ],
     });
     if (!verdict.ok) {
       return { accepted: false, errors: verdict.errors };
@@ -242,6 +277,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     if (name === "negotiate") {
       return negotiate(args);
     }
+    if (name === "recover") {
+      return recover(args);
+    }
     if (name === "commit") {
       return commit(args);
     }
@@ -263,6 +301,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     sync: () => syncCrm({}),
     crm: () => state.plan,
     commercial: () => state.commercial,
+    recovery: () => state.recovery,
     setOffer(offer) {
       state.offer = offer;
     },
@@ -318,6 +357,16 @@ function definitions() {
         additionalProperties: false,
         properties: { status: { type: "string" } },
         required: ["status"],
+      },
+    },
+    {
+      name: "recover",
+      description: "Décide une relance d'annulation ou de No show. Le serveur choisit l'échéance, les créneaux réels et les limites du centre. Aucun message n'est envoyé.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: { kind: { type: "string" } },
+        required: [],
       },
     },
     {

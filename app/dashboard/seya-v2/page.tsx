@@ -49,6 +49,15 @@ type Turn = {
   crm?: CrmPlan | null;
   quote?: QuoteSheet | null;
   commercial?: Commercial | null;
+  recovery?: {
+    reason?: string;
+    dueAt?: string | null;
+    replyHint?: string;
+    channel?: string;
+    template?: string;
+    sent?: boolean;
+    slots?: Array<{ label?: string }>;
+  } | null;
   wroteCrm?: boolean;
 };
 
@@ -353,6 +362,19 @@ export default function SeyaV2Page() {
                   ))}
                 </ul>
                 <p className="mt-2 text-xs text-slate-500">Écriture dans le CRM réel : {turn?.wroteCrm ? "oui" : "non"}.</p>
+              </article>
+              <article className="rounded-3xl border border-slate-200 bg-white p-5">
+                <h2 className="font-medium">Récupération</h2>
+                <p className="mt-2 text-sm">{turn?.recovery?.replyHint || "Une annulation ou un No show apparaîtra ici."}</p>
+                <p className="mt-1 text-sm text-slate-600">
+                  {turn?.recovery?.dueAt ? `Échéance prévue : ${turn.recovery.dueAt}` : "Pas d'échéance."}
+                  {turn?.recovery?.channel ? ` · canal ${turn.recovery.channel}` : ""}
+                  {turn?.recovery?.template ? ` · modèle ${turn.recovery.template}` : ""}
+                </p>
+                <p className="mt-1 text-sm text-slate-600">
+                  {(turn?.recovery?.slots || []).map((slot) => slot.label).filter(Boolean).join(" · ") || "Aucun créneau proposé."}
+                </p>
+                <p className="mt-2 text-xs text-slate-500">Message envoyé : {turn?.recovery?.sent ? "oui" : "non"}.</p>
               </article>
               <article className="rounded-3xl border border-slate-200 bg-white p-5">
                 <h2 className="font-medium">Fiche devis</h2>

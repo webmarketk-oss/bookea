@@ -159,6 +159,15 @@ export function SeyaKpiPanel({
         </p>
       </section>
 
+      <section className="grid gap-4">
+        <h3 className="font-semibold">Récupération des rendez-vous</h3>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {recoveryCards(commercial).map((card) => (
+            <KpiCard key={card.title} {...card} />
+          ))}
+        </div>
+      </section>
+
       <p className="flex items-center gap-2 text-sm font-semibold text-slate-500">
         <Sparkles className="h-4 w-4 text-violet-600" />
         Uniquement les conversations WhatsApp Seya du centre. Le bloc planning n’est
@@ -166,6 +175,55 @@ export function SeyaKpiPanel({
       </p>
     </div>
   );
+}
+
+function recoveryCards(commercial?: SeyaCommercialComparison | null) {
+  const current = commercial?.ready ? commercial.current : null;
+  const value = (pick: (metrics: SeyaCommercialMetrics) => number) => (current ? pick(current) : "—");
+  return [
+    {
+      title: "Annulations relancées",
+      value: value((item) => item.cancellationsFollowed),
+      detail: compareLine(commercial, (item) => item.cancellationsFollowed),
+      icon: <RefreshCcw className="h-5 w-5" />,
+      color: "text-violet-600",
+    },
+    {
+      title: "No show relancés",
+      value: value((item) => item.noShowsFollowed),
+      detail: compareLine(commercial, (item) => item.noShowsFollowed),
+      icon: <RefreshCcw className="h-5 w-5" />,
+      color: "text-rose-600",
+    },
+    {
+      title: "RDV récupérés après annulation",
+      value: value((item) => item.recoveredAfterCancel),
+      detail: compareLine(commercial, (item) => item.recoveredAfterCancel),
+      icon: <CalendarCheck2 className="h-5 w-5" />,
+      color: "text-emerald-600",
+    },
+    {
+      title: "RDV récupérés après No show",
+      value: value((item) => item.recoveredAfterNoShow),
+      detail: compareLine(commercial, (item) => item.recoveredAfterNoShow),
+      icon: <CalendarCheck2 className="h-5 w-5" />,
+      color: "text-emerald-600",
+    },
+    {
+      title: "Taux de récupération",
+      value: current ? `${current.recoveryRate}%` : "—",
+      detail: compareLine(commercial, (item) => item.recoveryRate),
+      icon: <Percent className="h-5 w-5" />,
+      color: "text-emerald-600",
+    },
+    {
+      title: "CA des rendez-vous récupérés",
+      value: current ? formatEuro(current.recoveredRevenue) : "—",
+      detail: compareLine(commercial, (item) => item.recoveredRevenue),
+      icon: <Euro className="h-5 w-5" />,
+      color: "text-amber-600",
+    },
+  ];
 }
 
 function moneyPair(metrics: SeyaCommercialMetrics | undefined, kind: "signed" | "collected") {

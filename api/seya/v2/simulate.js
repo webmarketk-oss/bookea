@@ -239,6 +239,7 @@ async function runTurn({ policy, seya, body, agenda, env }) {
     crm: v2.crm || null,
     quote: v2.commercial?.quote || v2.memory?.quote || null,
     commercial: v2.commercial || null,
+    recovery: v2.recovery || null,
     wroteCrm: false,
     wroteAppointment: false,
     sentMessage: false,

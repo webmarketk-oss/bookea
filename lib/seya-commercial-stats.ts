@@ -10,6 +10,12 @@ export type SeyaCommercialMetrics = {
   freeSessions: number;
   recoveredAppointments: number;
   reactivatedProspects: number;
+  cancellationsFollowed: number;
+  noShowsFollowed: number;
+  recoveredAfterCancel: number;
+  recoveredAfterNoShow: number;
+  recoveryRate: number;
+  recoveredRevenue: number;
 };
 
 export type SeyaCommercialComparison = {
@@ -33,6 +39,12 @@ export function emptyCommercialMetrics(): SeyaCommercialMetrics {
     freeSessions: 0,
     recoveredAppointments: 0,
     reactivatedProspects: 0,
+    cancellationsFollowed: 0,
+    noShowsFollowed: 0,
+    recoveredAfterCancel: 0,
+    recoveredAfterNoShow: 0,
+    recoveryRate: 0,
+    recoveredRevenue: 0,
   };
 }
 

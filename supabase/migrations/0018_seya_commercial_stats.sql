@@ -198,7 +198,76 @@ metrics as (
         and s.last_relance_at is not null
         and s.last_activity_at > s.last_relance_at
         and (s.last_activity_at at time zone p_timezone)::date between w.start_on and w.end_on
-    ) as reactivated_prospects
+    ) as reactivated_prospects,
+    (
+      select count(*)
+      from public.appointments missed
+      join seya_leads s on s.lead_id = missed.lead_id
+      where missed.center_id = p_center_id
+        and missed.status = 'cancelled'
+        and missed.appointment_date between w.start_on and w.end_on
+        and s.relanced
+        and s.last_relance_at is not null
+        and (s.last_relance_at at time zone p_timezone)::date >= missed.appointment_date
+    ) as cancellations_followed,
+    (
+      select count(*)
+      from public.appointments missed
+      join seya_leads s on s.lead_id = missed.lead_id
+      where missed.center_id = p_center_id
+        and missed.status = 'no_show'
+        and missed.appointment_date between w.start_on and w.end_on
+        and s.relanced
+        and s.last_relance_at is not null
+        and (s.last_relance_at at time zone p_timezone)::date >= missed.appointment_date
+    ) as no_shows_followed,
+    (
+      select count(*)
+      from public.appointments recovered
+      join seya_leads s on s.lead_id = recovered.lead_id
+      where recovered.center_id = p_center_id
+        and recovered.appointment_date between w.start_on and w.end_on
+        and recovered.status in ('confirmed', 'to_confirm', 'present', 'done', 'sold')
+        and exists (
+          select 1 from public.appointments missed
+          where missed.center_id = p_center_id
+            and missed.lead_id = recovered.lead_id
+            and missed.status = 'cancelled'
+            and missed.appointment_date < recovered.appointment_date
+        )
+    ) as recovered_after_cancel,
+    (
+      select count(*)
+      from public.appointments recovered
+      join seya_leads s on s.lead_id = recovered.lead_id
+      where recovered.center_id = p_center_id
+        and recovered.appointment_date between w.start_on and w.end_on
+        and recovered.status in ('confirmed', 'to_confirm', 'present', 'done', 'sold')
+        and exists (
+          select 1 from public.appointments missed
+          where missed.center_id = p_center_id
+            and missed.lead_id = recovered.lead_id
+            and missed.status = 'no_show'
+            and missed.appointment_date < recovered.appointment_date
+        )
+    ) as recovered_after_no_show,
+    coalesce((
+      select sum(p.amount)
+      from public.payments p
+      join public.invoices i on i.id = p.invoice_id
+      join public.appointments recovered on recovered.id = i.appointment_id
+      join seya_leads s on s.lead_id = recovered.lead_id
+      where p.center_id = p_center_id
+        and recovered.appointment_date between w.start_on and w.end_on
+        and recovered.status in ('confirmed', 'to_confirm', 'present', 'done', 'sold')
+        and exists (
+          select 1 from public.appointments missed
+          where missed.center_id = p_center_id
+            and missed.lead_id = recovered.lead_id
+            and missed.status in ('cancelled', 'no_show')
+            and missed.appointment_date < recovered.appointment_date
+        )
+    ), 0) as recovered_revenue
   from windows w
 )
 select jsonb_build_object(
@@ -215,7 +284,13 @@ select jsonb_build_object(
       'discounts', discounts,
       'freeSessions', free_sessions,
       'recoveredAppointments', recovered_appointments,
-      'reactivatedProspects', reactivated_prospects
+      'reactivatedProspects', reactivated_prospects,
+      'cancellationsFollowed', cancellations_followed,
+      'noShowsFollowed', no_shows_followed,
+      'recoveredAfterCancel', recovered_after_cancel,
+      'recoveredAfterNoShow', recovered_after_no_show,
+      'recoveryRate', case when cancellations_followed + no_shows_followed = 0 then 0 else round(100.0 * (recovered_after_cancel + recovered_after_no_show) / (cancellations_followed + no_shows_followed)) end,
+      'recoveredRevenue', recovered_revenue
     )
     from metrics where period = 'current'
   ),
@@ -231,7 +306,13 @@ select jsonb_build_object(
       'discounts', discounts,
       'freeSessions', free_sessions,
       'recoveredAppointments', recovered_appointments,
-      'reactivatedProspects', reactivated_prospects
+      'reactivatedProspects', reactivated_prospects,
+      'cancellationsFollowed', cancellations_followed,
+      'noShowsFollowed', no_shows_followed,
+      'recoveredAfterCancel', recovered_after_cancel,
+      'recoveredAfterNoShow', recovered_after_no_show,
+      'recoveryRate', case when cancellations_followed + no_shows_followed = 0 then 0 else round(100.0 * (recovered_after_cancel + recovered_after_no_show) / (cancellations_followed + no_shows_followed)) end,
+      'recoveredRevenue', recovered_revenue
     )
     from metrics where period = 'previous'
   )

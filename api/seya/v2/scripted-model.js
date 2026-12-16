@@ -76,6 +76,13 @@ function scriptedComplete({ input }) {
   if (!done.sync_crm) {
     return call("sync_crm", { status: "" });
   }
+  const recoveryCue = /annul|no show|no-show|pas venue|absente|absent/;
+  if (recoveryCue.test(value) && !done.recover) {
+    if (facts.missionCanBook && !done.search_slots) {
+      return call("search_slots", { offer: "", ...constraintsFrom(text) });
+    }
+    return call("recover", { kind: /no show|no-show|pas venue|absente|absent/.test(value) ? "no_show" : "cancel" });
+  }
   const commercialCue = /combien|prix|tarif|cher|plusieurs fois|paiement|seance offerte/;
   if (commercialCue.test(value) && !done.negotiate) {
     const kind = /seance offerte/.test(value) ? "sessions" : /plusieurs fois|paiement/.test(value) ? "payment" : /cher/.test(value) ? "discount" : "none";
@@ -130,6 +137,16 @@ function scriptedComplete({ input }) {
   if (/cher/.test(value)) {
     parts.push("Je comprends que le budget compte.");
     patch.objections.push("prix");
+  }
+  if (done.recover?.reason === "stop" || done.recover?.reason === "rdv_pris") {
+    return call("commit", {
+      action: "stop",
+      reply: done.recover.replyHint,
+      memoryPatch: { stopped: done.recover.reason === "stop", stage: "stop" },
+    });
+  }
+  if (done.recover?.replyHint) {
+    parts.push(done.recover.replyHint);
   }
   if (done.negotiate?.advantage?.label) {
     parts.push(done.negotiate.replyHint);

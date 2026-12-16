@@ -22,6 +22,7 @@ import {
 } from "@/api/seya/mission";
 import { mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch } from "@/api/seya/settings-patch";
 import { normalizeNegotiation } from "@/api/seya/v2/negotiation";
+import { normalizeRecovery } from "@/api/seya/v2/recovery";
 import { mutateCenterSettings } from "@/api/seya/settings-write";
 import { loadConversationList, withConversationSource } from "@/api/seya/conversation-source";
 import { readCenterEgressFlags } from "@/lib/center-egress";
@@ -143,6 +144,23 @@ export const emptySeyaCenterProfile: SeyaCenterProfile = {
   supportEmail: "",
 };
 
+export type SeyaRecovery = {
+  cancelEnabled: boolean;
+  noShowEnabled: boolean;
+  maxCount: number;
+  followups: SeyaRelance[];
+  instructions: string;
+  cancelTemplate: string;
+  noShowTemplate: string;
+  advantagesAllowed: boolean;
+  maxDiscountPercent: number;
+  freeSessions: number;
+  perks: Array<{ id: string; label: string }>;
+  stackAdvantages: boolean;
+  depositRequired: boolean;
+  depositCondition: string;
+};
+
 export type SeyaNegotiation = {
   enabled: boolean;
   followups: SeyaRelance[];
@@ -171,6 +189,7 @@ export type SeyaAgentSettings = {
   treatmentBriefs: SeyaTreatmentBrief[];
   offerMaps: SeyaOfferMap[];
   negotiation: SeyaNegotiation;
+  recovery: SeyaRecovery;
 };
 
 export type SeyaConversationStatus =
@@ -400,6 +419,7 @@ export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   treatmentBriefs: defaultTreatmentBriefs,
   offerMaps: defaultSeyaOfferMaps,
   negotiation: normalizeNegotiation({}) as SeyaNegotiation,
+  recovery: normalizeRecovery({}) as SeyaRecovery,
 };
 
 export function isJunkTreatmentName(value?: string | null) {
@@ -803,6 +823,7 @@ export function normalizeSeyaAgentSettings(
     treatmentBriefs: normalizeTreatmentBriefs(value?.treatmentBriefs),
     offerMaps: normalizeOfferMaps(value?.offerMaps),
     negotiation: normalizeNegotiation(value?.negotiation) as SeyaNegotiation,
+    recovery: normalizeRecovery(value?.recovery) as SeyaRecovery,
   };
 }
 
