@@ -475,6 +475,7 @@ export default function SeyaCrmPage() {
   const [notifyTesting, setNotifyTesting] = useState(false);
   const [notifyFeedback, setNotifyFeedback] = useState("");
   const [view, setView] = useState<"inbox" | "settings">(readSeyaView);
+  const [settingsPane, setSettingsPane] = useState<"general" | "negotiation">("general");
   const [settingsReady, setSettingsReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminCenters, setAdminCenters] = useState<AccessibleCenter[]>([]);
@@ -1596,6 +1597,34 @@ export default function SeyaCrmPage() {
           </div>
         </div>
 
+        <div className="mt-5 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setSettingsPane("general")}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ${settingsPane === "general" ? "bg-slate-950 text-white" : "bg-slate-100 text-slate-600"}`}
+          >
+            Réglages Seya
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsPane("negotiation")}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ${settingsPane === "negotiation" ? "bg-slate-950 text-white" : "bg-slate-100 text-slate-600"}`}
+          >
+            Négociation commerciale
+          </button>
+        </div>
+        {settingsPane === "negotiation" ? (
+          <NegotiationSettings
+            settings={agentSettings}
+            onChange={(negotiation) => {
+              setAgentSettings((current) => ({ ...current, negotiation }));
+              agentSettingsRef.current = { ...agentSettingsRef.current, negotiation };
+            }}
+            onSave={persistCurrentAgentSettings}
+          />
+        ) : null}
+        {settingsPane === "general" ? (
+        <>
         {ficheGaps.length > 0 ? (
           <div className="mt-5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3">
             <p className="text-sm font-semibold text-amber-950">
@@ -2391,6 +2420,8 @@ export default function SeyaCrmPage() {
             Ajouter un soin
           </button>
         </div>
+        </>
+        ) : null}
         <p className="mt-2 text-xs font-semibold text-violet-600">
           Enregistrement Seya 15 nov — ce centre uniquement
         </p>
@@ -2400,6 +2431,164 @@ export default function SeyaCrmPage() {
       </section>
       ) : null}
     </main>
+  );
+}
+
+function NegotiationSettings({
+  settings,
+  onChange,
+  onSave,
+}: {
+  settings: SeyaAgentSettings;
+  onChange: (negotiation: SeyaAgentSettings["negotiation"]) => void;
+  onSave: () => void;
+}) {
+  const negotiation = settings.negotiation;
+  function patch(partial: Partial<SeyaAgentSettings["negotiation"]>) {
+    onChange({ ...negotiation, ...partial });
+  }
+  return (
+    <div className="mt-5 grid gap-3">
+      <p className="text-sm font-medium text-slate-500">
+        Ces limites valent pour ce centre. Seya ne peut pas les dépasser : le serveur refuse toute remise, séance offerte ou avantage hors cadre.
+      </p>
+      <ToggleRow
+        title="Suivi automatique des devis"
+        hint="Seya relance un devis ouvert selon les délais ci-dessous. Rien n'est envoyé tant que Seya V2 n'est pas en service."
+        enabled={negotiation.enabled}
+        onToggle={() => {
+          patch({ enabled: !negotiation.enabled });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+        <p className="text-xs font-semibold text-slate-600">Relances du devis</p>
+        {negotiation.followups.map((item, index) => (
+          <div key={`devis-relance-${index}`} className="grid gap-3 md:grid-cols-[88px_1fr]">
+            <label className="grid gap-1">
+              <span className="text-[11px] font-semibold text-slate-500">J+</span>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={item.afterDays}
+                onChange={(event) =>
+                  patch({
+                    followups: negotiation.followups.map((row, rowIndex) =>
+                      rowIndex === index ? { ...row, afterDays: Number(event.target.value) || 1 } : row,
+                    ),
+                  })
+                }
+                onBlur={onSave}
+                className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-violet-500"
+              />
+            </label>
+            <label className="grid gap-1">
+              <span className="text-[11px] font-semibold text-slate-500">Message</span>
+              <textarea
+                value={item.message}
+                onChange={(event) =>
+                  patch({
+                    followups: negotiation.followups.map((row, rowIndex) =>
+                      rowIndex === index ? { ...row, message: event.target.value } : row,
+                    ),
+                  })
+                }
+                onBlur={onSave}
+                rows={2}
+                placeholder="Laisser vide pour ne pas imposer de texte"
+                className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-violet-500"
+              />
+            </label>
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="grid gap-1 text-sm">
+          Remise maximale (%)
+          <input
+            type="number"
+            min={0}
+            max={100}
+            value={negotiation.maxDiscountPercent}
+            onChange={(event) => patch({ maxDiscountPercent: Number(event.target.value) })}
+            onBlur={onSave}
+            className="h-11 rounded-2xl border border-slate-200 px-3"
+          />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Séances pouvant être offertes
+          <input
+            type="number"
+            min={0}
+            max={20}
+            value={negotiation.freeSessions}
+            onChange={(event) => patch({ freeSessions: Number(event.target.value) })}
+            onBlur={onSave}
+            className="h-11 rounded-2xl border border-slate-200 px-3"
+          />
+        </label>
+      </div>
+      <label className="grid gap-1 text-sm">
+        Autres avantages autorisés, un par ligne
+        <textarea
+          value={negotiation.perks.map((item) => item.label).join("\n")}
+          onChange={(event) =>
+            patch({
+              perks: event.target.value
+                .split("\n")
+                .map((label) => label.trim())
+                .filter(Boolean)
+                .map((label) => ({ id: label.toLowerCase(), label })),
+            })
+          }
+          onBlur={onSave}
+          rows={3}
+          placeholder="Bilan offert"
+          className="rounded-2xl border border-slate-200 px-3 py-2"
+        />
+      </label>
+      <ToggleRow
+        title="Cumuler les avantages"
+        hint="Si c'est off, Seya s'arrête au premier avantage accordé."
+        enabled={negotiation.stackAdvantages}
+        onToggle={() => {
+          patch({ stackAdvantages: !negotiation.stackAdvantages });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <label className="grid gap-1 text-sm">
+        Facilités de paiement
+        <textarea
+          value={negotiation.paymentOptions}
+          onChange={(event) => patch({ paymentOptions: event.target.value })}
+          onBlur={onSave}
+          rows={2}
+          className="rounded-2xl border border-slate-200 px-3 py-2"
+        />
+      </label>
+      <label className="grid gap-1 text-sm">
+        Conditions pour réserver la première séance
+        <textarea
+          value={negotiation.firstSession}
+          onChange={(event) => patch({ firstSession: event.target.value })}
+          onBlur={onSave}
+          rows={2}
+          className="rounded-2xl border border-slate-200 px-3 py-2"
+        />
+      </label>
+      <label className="grid gap-1 text-sm">
+        Instructions de négociation
+        <textarea
+          value={negotiation.instructions}
+          onChange={(event) => patch({ instructions: event.target.value })}
+          onBlur={onSave}
+          rows={4}
+          placeholder="Ne jamais commencer par une remise. Valoriser le bilan, puis les facilités de paiement."
+          className="rounded-2xl border border-slate-200 px-3 py-2"
+        />
+      </label>
+    </div>
   );
 }
 

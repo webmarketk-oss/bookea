@@ -29,6 +29,17 @@ type CrmPlan = {
   lead?: { history?: Array<{ at?: string; origin?: string; from?: string; to?: string; note?: string }> };
 };
 type Line = { author: "lead" | "v2" | "v1"; text: string };
+type QuoteAdvantage = { at?: string; origin?: string; kind?: string; label?: string; percent?: number; amount?: number | null; sessions?: number };
+type QuoteSheet = {
+  care?: string;
+  amount?: number | null;
+  sessions?: number | null;
+  date?: string;
+  payment?: string;
+  comment?: string;
+  advantages?: QuoteAdvantage[];
+};
+type Commercial = { reason?: string; replyHint?: string; net?: number | null; wrote?: boolean; recorded?: boolean; followups?: Array<{ afterDays?: number; date?: string }> };
 type Turn = {
   v1?: { reply?: string; ms?: number };
   v2?: { ok?: boolean; reply?: string; ms?: number; action?: string; preview?: boolean; model?: string; modelError?: string };
@@ -36,6 +47,8 @@ type Turn = {
   slots?: Array<{ label?: string; time?: string }>;
   hold?: { label?: string; recorded?: boolean } | null;
   crm?: CrmPlan | null;
+  quote?: QuoteSheet | null;
+  commercial?: Commercial | null;
   wroteCrm?: boolean;
 };
 
@@ -97,6 +110,7 @@ export default function SeyaV2Page() {
   const [templates, setTemplates] = useState<string[]>([]);
   const [whatsappEnabled, setWhatsappEnabled] = useState<boolean | null>(null);
   const [hasInstructions, setHasInstructions] = useState(false);
+  const [negotiation, setNegotiation] = useState<{ enabled?: boolean; maxDiscountPercent?: number; freeSessions?: number; stackAdvantages?: boolean } | null>(null);
   const [thread, setThread] = useState<Line[]>([]);
   const [text, setText] = useState("C'est combien, et je peux venir jeudi après 18h ?");
   const [memory, setMemory] = useState<Record<string, unknown> | null>(null);
@@ -143,6 +157,7 @@ export default function SeyaV2Page() {
       setTemplates(Array.isArray(payload.policy.templates) ? payload.policy.templates : []);
       setWhatsappEnabled(typeof payload.policy.whatsappEnabled === "boolean" ? payload.policy.whatsappEnabled : null);
       setHasInstructions(payload.policy.hasInstructions === true);
+      setNegotiation(payload.policy.negotiation || null);
       setMemory(readLab(centerId));
       setThread(readThread(centerId));
       setTurn(null);
@@ -259,6 +274,9 @@ export default function SeyaV2Page() {
               </p>
               <p className="text-sm text-slate-500">Consignes du centre : {hasInstructions ? "oui" : "aucune consigne propre"}</p>
               <p className="text-sm text-slate-500">
+                Négociation : {negotiation?.enabled ? `active, remise max ${negotiation.maxDiscountPercent ?? 0} %, ${negotiation.freeSessions ?? 0} séance offerte, cumul ${negotiation.stackAdvantages ? "oui" : "non"}` : "non activée pour ce centre"}
+              </p>
+              <p className="text-sm text-slate-500">
                 Destinataires e-mail : {notifyCount == null ? "…" : notifyCount}
               </p>
               <label className="block text-sm">
@@ -335,6 +353,32 @@ export default function SeyaV2Page() {
                   ))}
                 </ul>
                 <p className="mt-2 text-xs text-slate-500">Écriture dans le CRM réel : {turn?.wroteCrm ? "oui" : "non"}.</p>
+              </article>
+              <article className="rounded-3xl border border-slate-200 bg-white p-5">
+                <h2 className="font-medium">Fiche devis</h2>
+                <p className="mt-2 text-sm">{turn?.quote?.care ? `Soin : ${turn.quote.care}` : "Le devis apparaîtra ici."}</p>
+                <p className="mt-1 text-sm text-slate-600">
+                  {turn?.quote?.amount != null ? `Montant : ${turn.quote.amount} €` : "Montant : —"}
+                  {turn?.quote?.sessions ? ` · ${turn.quote.sessions} séance${turn.quote.sessions > 1 ? "s" : ""}` : ""}
+                  {turn?.commercial?.net != null ? ` · net ${turn.commercial.net} €` : ""}
+                </p>
+                <p className="mt-1 text-sm text-slate-600">{turn?.quote?.date ? `Date : ${turn.quote.date}` : "Pas de date de devis."}</p>
+                <p className="mt-1 text-sm text-slate-600">{turn?.quote?.payment ? `Paiement : ${turn.quote.payment}` : "Pas de facilité de paiement notée."}</p>
+                {turn?.quote?.comment ? <p className="mt-1 text-sm">{turn.quote.comment}</p> : null}
+                <p className="mt-2 text-sm">{turn?.commercial?.replyHint || "Aucune concession pour l'instant."}</p>
+                <ul className="mt-3 space-y-1 text-xs text-slate-500">
+                  {(turn?.quote?.advantages || []).map((item, index) => (
+                    <li key={`${item.at}-${index}`}>
+                      {item.at} · {item.origin} · {item.label}{item.amount != null ? ` · ${item.amount} €` : ""}
+                    </li>
+                  ))}
+                </ul>
+                <ul className="mt-2 space-y-1 text-xs text-slate-500">
+                  {(turn?.commercial?.followups || []).map((item) => (
+                    <li key={`${item.date}-${item.afterDays}`}>Relance devis J+{item.afterDays} · {item.date}</li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-slate-500">Écriture dans le CRM réel : {turn?.commercial?.wrote || turn?.commercial?.recorded ? "oui" : "non"}.</p>
               </article>
               <article className="rounded-3xl border border-slate-200 bg-white p-5">
                 <h2 className="font-medium">Mémoire</h2>

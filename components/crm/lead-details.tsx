@@ -50,7 +50,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-type LeadDetailsTab = "information" | "history" | "comments" | "ai";
+type LeadDetailsTab = "information" | "history" | "comments" | "devis" | "ai";
 
 type LeadInfoForm = {
   firstName: string;
@@ -663,7 +663,7 @@ export default function LeadDetails({
         </div>
 
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2 min-[1700px]:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 min-[1700px]:grid-cols-5">
             <LeadTabButton
               active={activeTab === "information"}
               onClick={() => setActiveTab("information")}
@@ -681,6 +681,12 @@ export default function LeadDetails({
               onClick={() => setActiveTab("comments")}
             >
               Commentaires
+            </LeadTabButton>
+            <LeadTabButton
+              active={activeTab === "devis"}
+              onClick={() => setActiveTab("devis")}
+            >
+              Devis
             </LeadTabButton>
             <LeadTabButton
               active={activeTab === "ai"}
@@ -760,6 +766,8 @@ export default function LeadDetails({
             />
             </div>
           )}
+
+          {activeTab === "devis" ? <ProspectQuote leadId={lead.id} treatment={lead.treatment} amount={lead.dealAmount} /> : null}
 
           {activeTab === "information" && (
             <form
@@ -1367,6 +1375,92 @@ function WhatsAppHistory({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function ProspectQuote({
+  leadId,
+  treatment,
+  amount,
+}: {
+  leadId: string;
+  treatment: string;
+  amount: number;
+}) {
+  const storageKey = `bookea-seya-v2-quote:${leadId}`;
+  const [draft, setDraft] = useState({
+    care: treatment || "",
+    amount: amount ? String(amount) : "",
+    sessions: "",
+    date: "",
+    payment: "",
+    comment: "",
+  });
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(storageKey) || "null") as typeof draft | null;
+      if (stored) {
+        setDraft(stored);
+        return;
+      }
+    } catch {
+      // Le formulaire repart des informations déjà visibles sur la fiche.
+    }
+    setDraft({
+      care: treatment || "",
+      amount: amount ? String(amount) : "",
+      sessions: "",
+      date: "",
+      payment: "",
+      comment: "",
+    });
+  }, [storageKey, treatment, amount]);
+
+  function update(partial: Partial<typeof draft>) {
+    setDraft((current) => {
+      const next = { ...current, ...partial };
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // La fiche reste affichée si le navigateur bloque le stockage.
+      }
+      return next;
+    });
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+      <p className="text-sm font-semibold text-slate-800">Fiche devis</p>
+      <p className="text-xs font-medium leading-5 text-slate-500">
+        Soin, montant, séances, date, facilités de paiement et commentaire de la praticienne. Cette fiche reste associée à ce prospect dans l&apos;onglet. Seya V2 n&apos;écrit pas le devis dans la base de production.
+      </p>
+      <label className="grid gap-1 text-xs font-semibold text-slate-500">
+        Soin proposé
+        <input value={draft.care} onChange={(event) => update({ care: event.target.value })} className="h-10 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-800" />
+      </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs font-semibold text-slate-500">
+          Montant
+          <input value={draft.amount} onChange={(event) => update({ amount: event.target.value })} className="h-10 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-800" />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold text-slate-500">
+          Nombre de séances
+          <input value={draft.sessions} onChange={(event) => update({ sessions: event.target.value })} className="h-10 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-800" />
+        </label>
+      </div>
+      <label className="grid gap-1 text-xs font-semibold text-slate-500">
+        Date
+        <input type="date" value={draft.date} onChange={(event) => update({ date: event.target.value })} className="h-10 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-800" />
+      </label>
+      <label className="grid gap-1 text-xs font-semibold text-slate-500">
+        Facilités de paiement
+        <textarea value={draft.payment} onChange={(event) => update({ payment: event.target.value })} rows={2} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800" />
+      </label>
+      <label className="grid gap-1 text-xs font-semibold text-slate-500">
+        Commentaire de la praticienne
+        <textarea value={draft.comment} onChange={(event) => update({ comment: event.target.value })} rows={3} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800" />
+      </label>
     </div>
   );
 }

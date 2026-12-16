@@ -237,6 +237,8 @@ async function runTurn({ policy, seya, body, agenda, env }) {
     hold: v2.hold || null,
     memory: v2.memory || body.memory || null,
     crm: v2.crm || null,
+    quote: v2.commercial?.quote || v2.memory?.quote || null,
+    commercial: v2.commercial || null,
     wroteCrm: false,
     wroteAppointment: false,
     sentMessage: false,
@@ -261,6 +263,12 @@ function publicPolicy(policy) {
     whatsappEnabled: policy.whatsappEnabled,
     templates: (policy.offerMaps || []).map((item) => item.template).filter(Boolean),
     hasInstructions: Boolean(policy.centerInstructions),
+    negotiation: {
+      enabled: policy.negotiation?.enabled === true,
+      maxDiscountPercent: policy.negotiation?.maxDiscountPercent || 0,
+      freeSessions: policy.negotiation?.freeSessions || 0,
+      stackAdvantages: policy.negotiation?.stackAdvantages === true,
+    },
   };
 }
 

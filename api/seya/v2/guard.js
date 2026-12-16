@@ -33,7 +33,23 @@ function allowedAmounts(facts) {
   return amounts;
 }
 
-function guardReply({ reply, policy, facts, slots, action, stopped, health }) {
+function concessionPercents(text) {
+  const source = String(text || "");
+  const found = [];
+  const patterns = [
+    /(\d+(?:[.,]\d+)?)\s*%\s*(?:de\s+)?(?:remise|r[ée]duction)/gi,
+    /(?:remise|r[ée]duction)\s*(?:de\s+|accord[ée]e\s*:\s*)?(\d+(?:[.,]\d+)?)\s*%/gi,
+    /(?:fais|faire|accorder|accord[ée])\s+(?:\w+\s+){0,4}(\d+(?:[.,]\d+)?)\s*%/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      found.push(Number(String(match[1]).replace(",", ".")));
+    }
+  }
+  return found;
+}
+
+function guardReply({ reply, policy, facts, slots, action, stopped, health, advantages }) {
   const errors = [];
   const text = String(reply || "").trim();
   if (!text) {
@@ -75,6 +91,18 @@ function guardReply({ reply, policy, facts, slots, action, stopped, health }) {
   }
   if (health?.personal && action !== "handoff" && action !== "stop") {
     errors.push("une situation de santé doit être transmise à l'équipe");
+  }
+  const grantedDiscount = (advantages || [])
+    .filter((item) => item?.kind === "discount")
+    .reduce((sum, item) => sum + Number(item.percent || 0), 0);
+  const grantedSessions = (advantages || [])
+    .filter((item) => item?.kind === "sessions")
+    .reduce((sum, item) => sum + Number(item.sessions || 0), 0);
+  if (concessionPercents(text).some((percent) => percent > grantedDiscount + 0.01)) {
+    errors.push("remise au-dessus du plafond du centre");
+  }
+  if (/s[ée]ances?\s+offertes?/i.test(text) && grantedSessions <= 0) {
+    errors.push("séance offerte non autorisée");
   }
   const address = String(policy?.address || "").trim();
   if (/\b\d{1,4}\s+(rue|avenue|av\.|bd|boulevard|place|chemin)\b/i.test(text)) {

@@ -76,6 +76,11 @@ function scriptedComplete({ input }) {
   if (!done.sync_crm) {
     return call("sync_crm", { status: "" });
   }
+  const commercialCue = /combien|prix|tarif|cher|plusieurs fois|paiement|seance offerte/;
+  if (commercialCue.test(value) && !done.negotiate) {
+    const kind = /seance offerte/.test(value) ? "sessions" : /plusieurs fois|paiement/.test(value) ? "payment" : /cher/.test(value) ? "discount" : "none";
+    return call("negotiate", { kind, percent: kind === "discount" ? 50 : 0, sessions: 1 });
+  }
   const facts = done.read_facts;
   const stop =
     facts.stopped ||
@@ -125,6 +130,11 @@ function scriptedComplete({ input }) {
   if (/cher/.test(value)) {
     parts.push("Je comprends que le budget compte.");
     patch.objections.push("prix");
+  }
+  if (done.negotiate?.advantage?.label) {
+    parts.push(done.negotiate.replyHint);
+  } else if (done.negotiate?.reason === "paiement" && done.negotiate.quote?.payment) {
+    parts.push(`Pour le règlement : ${done.negotiate.quote.payment}`);
   }
   if (/peur|douloureux|fait mal|j'ai peur|jai peur/.test(value)) {
     parts.push("Je ne peux pas vous garantir ce que vous ressentirez. L'équipe du centre pourra vous l'expliquer.");

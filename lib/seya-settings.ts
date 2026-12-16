@@ -21,6 +21,7 @@ import {
   resolveSeyaMission as resolveSeyaMissionFromRecord,
 } from "@/api/seya/mission";
 import { mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch } from "@/api/seya/settings-patch";
+import { normalizeNegotiation } from "@/api/seya/v2/negotiation";
 import { mutateCenterSettings } from "@/api/seya/settings-write";
 import { loadConversationList, withConversationSource } from "@/api/seya/conversation-source";
 import { readCenterEgressFlags } from "@/lib/center-egress";
@@ -142,6 +143,18 @@ export const emptySeyaCenterProfile: SeyaCenterProfile = {
   supportEmail: "",
 };
 
+export type SeyaNegotiation = {
+  enabled: boolean;
+  followups: SeyaRelance[];
+  maxDiscountPercent: number;
+  freeSessions: number;
+  perks: Array<{ id: string; label: string }>;
+  stackAdvantages: boolean;
+  instructions: string;
+  firstSession: string;
+  paymentOptions: string;
+};
+
 export type SeyaAgentSettings = {
   whatsappAgentEnabled: boolean;
   autoMessageOnNewLead: boolean;
@@ -157,6 +170,7 @@ export type SeyaAgentSettings = {
   centerProfile: SeyaCenterProfile;
   treatmentBriefs: SeyaTreatmentBrief[];
   offerMaps: SeyaOfferMap[];
+  negotiation: SeyaNegotiation;
 };
 
 export type SeyaConversationStatus =
@@ -385,6 +399,7 @@ export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   centerProfile: { ...emptySeyaCenterProfile },
   treatmentBriefs: defaultTreatmentBriefs,
   offerMaps: defaultSeyaOfferMaps,
+  negotiation: normalizeNegotiation({}) as SeyaNegotiation,
 };
 
 export function isJunkTreatmentName(value?: string | null) {
@@ -787,6 +802,7 @@ export function normalizeSeyaAgentSettings(
     centerProfile: normalizeCenterProfile(value?.centerProfile),
     treatmentBriefs: normalizeTreatmentBriefs(value?.treatmentBriefs),
     offerMaps: normalizeOfferMaps(value?.offerMaps),
+    negotiation: normalizeNegotiation(value?.negotiation) as SeyaNegotiation,
   };
 }
 

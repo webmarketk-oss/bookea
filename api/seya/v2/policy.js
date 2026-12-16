@@ -2,6 +2,7 @@ const { readHours } = require("../agent");
 const { centerNotifyEmails } = require("../center-notify");
 const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
+const { normalizeNegotiation } = require("./negotiation");
 
 const MISSIONS = ["book", "welcome_relance", "welcome_relance_book", "qualify_callback"];
 
@@ -81,6 +82,7 @@ function policyFromCenter(center) {
         message: String(item.message || "").trim(),
       })),
     notifyEmails: notifyEmails(center, seya),
+    negotiation: normalizeNegotiation(seya.negotiation),
   };
 }
 

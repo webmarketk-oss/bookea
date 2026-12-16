@@ -1,5 +1,6 @@
 const { isSlotBusy, suggestAvailableSlots } = require("../agent");
 const { classifyHealthMessage } = require("../health");
+const { decideCommercial } = require("./negotiation");
 const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
 const { applyMemoryPatch, knownSummary } = require("./memory");
@@ -25,7 +26,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
   let hold = null;
   let facts = [];
   const health = { personal: false, general: false };
-  const state = { memory: applyMemoryPatch(memory, {}), plan: null };
+  const state = { memory: applyMemoryPatch(memory, {}), plan: null, commercial: null };
   const turnText = String(text || "");
 
   function rememberCrm(plan) {
@@ -142,7 +143,34 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
       known: knownSummary(state.memory),
       instructions: policy.centerInstructions || "",
       health,
+      negotiation: policy.negotiation
+        ? {
+            enabled: policy.negotiation.enabled,
+            maxDiscountPercent: policy.negotiation.maxDiscountPercent,
+            freeSessions: policy.negotiation.freeSessions,
+            stackAdvantages: policy.negotiation.stackAdvantages,
+            perks: policy.negotiation.perks,
+            paymentOptions: policy.negotiation.paymentOptions,
+            firstSession: policy.negotiation.firstSession,
+            instructions: policy.negotiation.instructions,
+          }
+        : null,
     };
+  }
+
+  function negotiate(args = {}) {
+    const plan = decideCommercial({
+      negotiation: policy?.negotiation,
+      quote: state.memory.quote,
+      text: turnText,
+      proposal: args,
+      now,
+      origin: "seya",
+      service: serviceForOffer(policy, args.offer || state.offer || ""),
+    });
+    state.memory = { ...state.memory, quote: plan.quote };
+    state.commercial = plan;
+    return plan;
   }
 
   function holdSlot(args = {}) {
@@ -175,6 +203,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
       action,
       stopped: state.memory.stopped || action === "stop",
       health,
+      advantages: state.memory.quote?.advantages || [],
     });
     if (!verdict.ok) {
       return { accepted: false, errors: verdict.errors };
@@ -210,6 +239,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     if (name === "sync_crm") {
       return syncCrm(args);
     }
+    if (name === "negotiate") {
+      return negotiate(args);
+    }
     if (name === "commit") {
       return commit(args);
     }
@@ -230,6 +262,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     memory: () => state.memory,
     sync: () => syncCrm({}),
     crm: () => state.plan,
+    commercial: () => state.commercial,
     setOffer(offer) {
       state.offer = offer;
     },
@@ -285,6 +318,24 @@ function definitions() {
         additionalProperties: false,
         properties: { status: { type: "string" } },
         required: ["status"],
+      },
+    },
+    {
+      name: "negotiate",
+      description: "Décide un devis ou un avantage. Le serveur applique les plafonds du centre et peut refuser. N'annonce que ce que l'outil accorde.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          kind: { type: "string" },
+          percent: { type: "integer" },
+          sessions: { type: "integer" },
+          sessionsCount: { type: "integer" },
+          perkId: { type: "string" },
+          comment: { type: "string" },
+          offer: { type: "string" },
+        },
+        required: [],
       },
     },
     {
