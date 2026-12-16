@@ -121,12 +121,118 @@ export function isConfirmedPayment(invoice: { type?: string | null; status?: str
   if (!paidAt) {
     return false;
   }
+  const status = String(invoice.status || "");
+  if (status === "draft" || status === "cancelled") {
+    return false;
+  }
   const type = String(invoice.type || "");
-  return invoice.status === "paid" && (type === "acompte" || type === "finale" || type === "avoir");
+  return type === "acompte" || type === "finale" || type === "avoir";
 }
 
-export function saleIsAttributableToSeya(appointmentOrigin?: string | null) {
-  return appointmentOrigin === "seya";
+export function saleIsAttributableToSeya(
+  origin?:
+    | string
+    | null
+    | {
+        appointmentOrigin?: string | null;
+        quoteFollowedBySeya?: boolean | null;
+        negotiatedBySeya?: boolean | null;
+      },
+) {
+  if (origin && typeof origin === "object") {
+    return (
+      origin.appointmentOrigin === "seya" ||
+      origin.quoteFollowedBySeya === true ||
+      origin.negotiatedBySeya === true
+    );
+  }
+  return origin === "seya";
+}
+
+type CashInvoice = {
+  id?: string;
+  type?: string | null;
+  status?: string | null;
+  total?: number | null;
+  clientId?: string | null;
+};
+
+type CashPayment = {
+  amount?: number | null;
+  paidAt?: string | null;
+  externalReference?: string | null;
+};
+
+export function collectedCash(
+  entries: Array<{ invoice: CashInvoice; payment?: CashPayment | null }>,
+) {
+  const rows: Array<{ clientId: string; type: string; amount: number; day: string; effect: number }> = [];
+  const seenReference = new Set<string>();
+  const credited = new Set<string>();
+  for (const entry of entries) {
+    const invoice = entry.invoice;
+    const payment = entry.payment;
+    if (!payment?.paidAt || !isConfirmedPayment(invoice, payment.paidAt)) {
+      continue;
+    }
+    const reference = String(payment.externalReference || "").trim();
+    if (reference) {
+      if (seenReference.has(reference)) {
+        continue;
+      }
+      seenReference.add(reference);
+    }
+    const type = String(invoice.type || "");
+    const amount = Number(payment.amount);
+    if (!Number.isFinite(amount) || amount === 0) {
+      continue;
+    }
+    rows.push({
+      clientId: String(invoice.clientId || ""),
+      type,
+      amount,
+      day: String(payment.paidAt).slice(0, 10),
+      effect: type === "avoir" ? -Math.abs(amount) : amount,
+    });
+    if (invoice.id && type === "avoir") {
+      credited.add(invoice.id);
+    }
+  }
+  const paired = new Set<number>();
+  const dropped = new Set<number>();
+  rows.forEach((row, index) => {
+    if (row.type !== "finale" || row.effect <= 0 || !row.clientId) {
+      return;
+    }
+    const match = rows.findIndex(
+      (other, otherIndex) =>
+        other.type === "acompte" &&
+        other.effect > 0 &&
+        other.clientId === row.clientId &&
+        other.day === row.day &&
+        Math.abs(other.amount - row.amount) < 0.001 &&
+        !paired.has(otherIndex),
+    );
+    if (match >= 0) {
+      paired.add(match);
+      dropped.add(index);
+    }
+  });
+  let total = rows.reduce((sum, row, index) => (dropped.has(index) ? sum : sum + row.effect), 0);
+  const seenInvoice = new Set<string>();
+  for (const entry of entries) {
+    const invoice = entry.invoice;
+    if (!invoice.id || seenInvoice.has(invoice.id) || String(invoice.type || "") !== "avoir") {
+      continue;
+    }
+    seenInvoice.add(invoice.id);
+    const status = String(invoice.status || "");
+    if (status === "draft" || status === "cancelled" || credited.has(invoice.id)) {
+      continue;
+    }
+    total -= Math.abs(Number(invoice.total) || 0);
+  }
+  return Math.round(total * 100) / 100;
 }
 
 export function commercialDelta(current: number, previous: number) {

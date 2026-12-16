@@ -1,0 +1,16 @@
+---
+description: Aucune lecture, écriture ou exécution inutile pour Bookéa et Seya V2
+alwaysApply: true
+---
+
+# Aucun travail inutile
+
+Chaque fonctionnalité Bookéa et Seya V2 ne lit, n'écrit et n'exécute que ce que l'action en cours exige.
+
+- Une action concerne un centre. La requête porte son identifiant. Aucun parcours de tous les centres, de tous les fils ou du corps des conversations.
+- Aucun nouveau cron et aucun polling. Le cron de relance déjà en production reste à sa fréquence actuelle.
+- Si la valeur enregistrée est déjà celle demandée, l'écriture n'a pas lieu.
+- Un conflit relit cette seule ligne, puis réapplique uniquement la modification en cours.
+- Le plafond, l'abonnement, les options, les réglages Seya et les optimisations restent des champs indépendants. L'un ne réécrit pas les autres.
+- Seya utilise la fiche enregistrée en base. Un brouillon affiché à l'écran ne remplace pas cette fiche.
+- Tant que la surveillance Supabase n'est pas terminée, ne pas modifier la production, les drapeaux des centres observés, ni le déclencheur de quota.

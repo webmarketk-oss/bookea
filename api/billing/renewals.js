@@ -145,7 +145,7 @@ async function processCenter(supabase, center, now) {
   return results;
 }
 
-module.exports = async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
@@ -207,4 +207,7 @@ module.exports = async function handler(req, res) {
       error: error instanceof Error ? error.message : "renewals_failed",
     });
   }
-};
+}
+
+handler.processCenter = processCenter;
+module.exports = handler;

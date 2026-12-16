@@ -58,6 +58,21 @@ type Turn = {
     sent?: boolean;
     slots?: Array<{ label?: string }>;
   } | null;
+  confirmation?: {
+    reason?: string;
+    dueAt?: string | null;
+    replyHint?: string;
+    channel?: string;
+    template?: string;
+    sent?: boolean;
+    wrote?: boolean;
+    recorded?: boolean;
+    confirmed?: boolean;
+    moved?: boolean;
+    cancelled?: boolean;
+    crmStatus?: string;
+    agendaStatus?: string;
+  } | null;
   wroteCrm?: boolean;
 };
 
@@ -120,7 +135,15 @@ export default function SeyaV2Page() {
   const [whatsappEnabled, setWhatsappEnabled] = useState<boolean | null>(null);
   const [hasInstructions, setHasInstructions] = useState(false);
   const [negotiation, setNegotiation] = useState<{ enabled?: boolean; maxDiscountPercent?: number; freeSessions?: number; stackAdvantages?: boolean } | null>(null);
+  const [confirmationSettings, setConfirmationSettings] = useState<{ enabled?: boolean; delayHours?: number; secondReminder?: boolean; allowReschedule?: boolean; allowCancel?: boolean; template?: string } | null>(null);
   const [priceDisclosure, setPriceDisclosure] = useState("");
+  const [recoverySettings, setRecoverySettings] = useState<{ cancelEnabled?: boolean; noShowEnabled?: boolean } | null>(null);
+  const [quotesEnabled, setQuotesEnabled] = useState<boolean | null>(null);
+  const [negotiationEnabled, setNegotiationEnabled] = useState<boolean | null>(null);
+  const [trial, setTrial] = useState("recorded");
+  const [engine, setEngine] = useState("preview");
+  const [appointmentDate, setAppointmentDate] = useState("");
+  const [appointmentTime, setAppointmentTime] = useState("");
   const [thread, setThread] = useState<Line[]>([]);
   const [text, setText] = useState("C'est combien, et je peux venir jeudi après 18h ?");
   const [memory, setMemory] = useState<Record<string, unknown> | null>(null);
@@ -168,7 +191,11 @@ export default function SeyaV2Page() {
       setWhatsappEnabled(typeof payload.policy.whatsappEnabled === "boolean" ? payload.policy.whatsappEnabled : null);
       setHasInstructions(payload.policy.hasInstructions === true);
       setNegotiation(payload.policy.negotiation || null);
+      setConfirmationSettings(payload.policy.confirmation || null);
       setPriceDisclosure(String(payload.policy.priceDisclosure || ""));
+      setRecoverySettings(payload.policy.recovery || null);
+      setQuotesEnabled(payload.policy.quotesEnabled === true);
+      setNegotiationEnabled(payload.policy.negotiationEnabled === true);
       setMemory(readLab(centerId));
       setThread(readThread(centerId));
       setTurn(null);
@@ -195,6 +222,10 @@ export default function SeyaV2Page() {
       offer,
       text: message,
       memory,
+      trial,
+      engine,
+      appointmentDate,
+      appointmentTime,
       prospectKey: "session-navigateur",
       v2Messages: asDialogue(thread, "v2"),
       v1Messages: asDialogue(thread, "v1"),
@@ -285,7 +316,45 @@ export default function SeyaV2Page() {
               </p>
               <p className="text-sm text-slate-500">Consignes du centre : {hasInstructions ? "oui" : "aucune consigne propre"}</p>
               <p className="text-sm text-slate-500">
-                Négociation : {negotiation?.enabled ? `active, remise max ${negotiation.maxDiscountPercent ?? 0} %, ${negotiation.freeSessions ?? 0} séance offerte, cumul ${negotiation.stackAdvantages ? "oui" : "non"}` : "non activée pour ce centre"}
+                Devis : {quotesEnabled == null ? "…" : quotesEnabled ? "suivi ouvert" : "fermé sur ce centre"}
+                {" · "}
+                Négociation : {negotiationEnabled ? `active, remise max ${negotiation?.maxDiscountPercent ?? 0} %` : "fermée, le plafond enregistré reste en place"}
+              </p>
+              <p className="text-sm text-slate-500">
+                Récupération enregistrée : annulations {recoverySettings?.cancelEnabled ? "oui" : "non"}, absences {recoverySettings?.noShowEnabled ? "oui" : "non"}
+              </p>
+              <label className="block text-sm">
+                Scène d&apos;essai
+                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" value={trial} onChange={(event) => setTrial(event.target.value)}>
+                  <option value="recorded">Réglages enregistrés</option>
+                  <option value="performance">Essai Performance</option>
+                  <option value="business">Essai Business</option>
+                </select>
+              </label>
+              <label className="block text-sm">
+                Moteur
+                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" value={engine} onChange={(event) => setEngine(event.target.value)}>
+                  <option value="preview">Aperçu rapide, sans appel au modèle</option>
+                  <option value="premium">Modèle premium, un appel pour ce message</option>
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-sm">
+                  Rendez-vous fictif
+                  <input className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" type="date" value={appointmentDate} onChange={(event) => setAppointmentDate(event.target.value)} />
+                </label>
+                <label className="block text-sm">
+                  Heure
+                  <input className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" type="time" value={appointmentTime} onChange={(event) => setAppointmentTime(event.target.value)} />
+                </label>
+              </div>
+              <p className="text-xs text-slate-500">
+                {trial === "recorded"
+                  ? "Seya utilise uniquement les droits enregistrés pour ce centre."
+                  : "Cette scène ouvre les options de la formule pour ce message. Les plafonds, horaires et textes restent ceux du centre. Rien n'est enregistré."}
+              </p>
+              <p className="text-sm text-slate-500">
+                Confirmation : {confirmationSettings?.enabled ? `active, ${confirmationSettings.delayHours ?? 48} h avant, second rappel ${confirmationSettings.secondReminder ? "oui" : "non"}, déplacement ${confirmationSettings.allowReschedule ? "oui" : "non"}, annulation ${confirmationSettings.allowCancel ? "oui" : "non"}` : "désactivée pour ce centre"}
               </p>
               <p className="text-sm text-slate-500">
                 Tarifs : {priceDisclosure === "discovery_first" ? "d'abord l'offre découverte" : priceDisclosure === "all_relevant" ? "tous les tarifs pertinents" : priceDisclosure === "center_instructions" ? "consignes du centre" : "cures seulement sur demande"}
@@ -319,7 +388,7 @@ export default function SeyaV2Page() {
                 </div>
               </article>
               <article className="rounded-3xl border border-slate-200 bg-white p-5">
-                <h2 className="font-medium">Seya V2 {turn?.v2?.preview ? "· aperçu sans clé modèle" : ""}</h2>
+                <h2 className="font-medium">Seya V2 {turn?.v2?.preview ? "· aperçu rapide" : "· modèle premium"}</h2>
                 <p className="mt-2 whitespace-pre-wrap text-sm">{turn?.v2?.reply || "La réponse apparaîtra ici."}</p>
                 <p className="mt-3 text-xs text-slate-500">
                   {turn?.v2?.ms != null ? `${turn.v2.ms} ms` : ""} {turn?.v2?.model ? `· ${turn.v2.model}` : ""} {turn?.v2?.action ? `· ${turn.v2.action}` : ""}
@@ -380,6 +449,22 @@ export default function SeyaV2Page() {
                   {(turn?.recovery?.slots || []).map((slot) => slot.label).filter(Boolean).join(" · ") || "Aucun créneau proposé."}
                 </p>
                 <p className="mt-2 text-xs text-slate-500">Message envoyé : {turn?.recovery?.sent ? "oui" : "non"}.</p>
+              </article>
+              <article className="rounded-3xl border border-slate-200 bg-white p-5">
+                <h2 className="font-medium">Confirmation</h2>
+                <p className="mt-2 text-sm">{turn?.confirmation?.replyHint || "Une confirmation de présence apparaîtra ici."}</p>
+                <p className="mt-1 text-sm text-slate-600">
+                  {turn?.confirmation?.crmStatus ? `CRM : ${turn.confirmation.crmStatus}` : "Pas de changement de statut."}
+                  {turn?.confirmation?.agendaStatus ? ` · agenda ${turn.confirmation.agendaStatus}` : ""}
+                </p>
+                <p className="mt-1 text-sm text-slate-600">
+                  {turn?.confirmation?.dueAt ? `Échéance prévue : ${turn.confirmation.dueAt}` : "Pas d'échéance."}
+                  {turn?.confirmation?.channel ? ` · canal ${turn.confirmation.channel}` : ""}
+                  {turn?.confirmation?.template ? ` · modèle ${turn.confirmation.template}` : ""}
+                </p>
+                <p className="mt-2 text-xs text-slate-500">
+                  Message envoyé : {turn?.confirmation?.sent ? "oui" : "non"}. Écriture : {turn?.confirmation?.wrote || turn?.confirmation?.recorded ? "oui" : "non"}.
+                </p>
               </article>
               <article className="rounded-3xl border border-slate-200 bg-white p-5">
                 <h2 className="font-medium">Fiche devis</h2>

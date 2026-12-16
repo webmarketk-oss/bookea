@@ -1,5 +1,6 @@
 const { isSlotBusy, suggestAvailableSlots } = require("../agent");
 const { classifyHealthMessage } = require("../health");
+const { decideConfirmation } = require("./confirmation");
 const { decideCommercial } = require("./negotiation");
 const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
@@ -22,13 +23,14 @@ function depositFact(link, simulator) {
   return `${link.name || "Acompte"} : ${message || url}`;
 }
 
-function createToolbelt({ policy, memory, agenda, now, holds, simulator, text }) {
+function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, history }) {
   const offered = [];
   const sharedHolds = holds || new Set();
   let hold = null;
   let facts = [];
   const health = { personal: false, general: false };
-  const state = { memory: applyMemoryPatch(memory, {}), plan: null, commercial: null, recovery: null };
+  const state = { memory: applyMemoryPatch(memory, {}), plan: null, commercial: null, recovery: null, confirmation: null };
+  const thread = Array.isArray(history) ? history : [];
   const turnText = String(text || "");
 
   function rememberCrm(plan) {
@@ -159,6 +161,17 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
             instructions: policy.recovery.instructions,
           }
         : null,
+      confirmation: policy.confirmation
+        ? {
+            enabled: policy.confirmation.enabled === true && policy.confirmation.granted === true,
+            delayHours: policy.confirmation.delayHours,
+            secondReminder: policy.confirmation.secondReminder,
+            allowReschedule: policy.confirmation.allowReschedule,
+            allowCancel: policy.confirmation.allowCancel,
+            template: policy.confirmation.template,
+            instructions: policy.confirmation.instructions,
+          }
+        : null,
       negotiation: policy.negotiation
         ? {
             enabled: policy.negotiation.enabled,
@@ -208,12 +221,72 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     return { ok: true, dryRun: true, recorded: false, slot: hold };
   }
 
+  function confirmAppointment() {
+    const appointment = state.memory.appointment && typeof state.memory.appointment === "object"
+      ? state.memory.appointment
+      : null;
+    const shared = {
+      confirmation: policy?.confirmation,
+      granted: policy?.confirmation?.granted === true,
+      text: turnText,
+      history: thread,
+      appointment,
+      slots: offered,
+      notices: state.memory.confirmationNotices,
+      receipts: state.memory.confirmationReceipts,
+      sms: policy?.sms,
+      sentCount: Number(state.memory.confirmation?.sent || 0),
+      now,
+    };
+    let plan = decideConfirmation({ ...shared, slotHeld: false });
+    if (plan.reason === "creneau_non_securise" && offered[0]) {
+      const held = holdSlot({ slotId: offered[0].id });
+      if (held.ok === true) {
+        plan = decideConfirmation({ ...shared, slotHeld: true, slotId: offered[0].id });
+      }
+    }
+    plan = { ...plan, sent: false, wrote: false, recorded: false };
+    state.confirmation = plan;
+    if ((plan.confirmed || plan.moved) && plan.appointment?.date) {
+      const crm = planCrmChange({
+        text: turnText,
+        now,
+        lead: state.memory.crm,
+        evidence: {
+          presenceConfirmed: true,
+          appointmentDate: plan.appointment.date,
+          appointmentTime: plan.appointment.time,
+        },
+      });
+      state.plan = { ...crm, wrote: false, recorded: false };
+      if (crm.applied && crm.lead) {
+        state.memory = { ...state.memory, crm: crm.lead };
+      }
+    }
+    if (plan.confirmed || plan.moved || plan.cancelled) {
+      state.memory = {
+        ...state.memory,
+        appointment: plan.appointment || appointment,
+        confirmation: {
+          sent: Number(state.memory.confirmation?.sent || 0),
+          state: plan.moved ? "rescheduled" : plan.cancelled ? "cancelled" : "confirmed",
+          confirmed: plan.confirmed === true,
+          rescheduled: plan.moved === true,
+        },
+      };
+    }
+    return plan;
+  }
+
   function recover(args = {}) {
     const kind = args.kind === "no_show" || /no show|no-show|pas venue|absente|absent/.test(turnText) ? "no_show" : "cancel";
     const plan = decideRecovery({
       recovery: policy?.recovery,
       text: turnText,
-      history: [],
+      history: [
+        ...thread,
+        { author: "lead", text: turnText, at: (now instanceof Date ? now : new Date()).toISOString() },
+      ],
       kind,
       sentCount: Number(state.memory.recoveryCount || 0),
       newAppointmentRecorded: state.memory.appointmentRecorded === true,
@@ -285,6 +358,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     if (name === "recover") {
       return recover(args);
     }
+    if (name === "confirm_appointment") {
+      return confirmAppointment();
+    }
     if (name === "commit") {
       return commit(args);
     }
@@ -307,6 +383,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     crm: () => state.plan,
     commercial: () => state.commercial,
     recovery: () => state.recovery,
+    confirmation: () => state.confirmation,
     setOffer(offer) {
       state.offer = offer;
     },
@@ -389,6 +466,16 @@ function definitions() {
           comment: { type: "string" },
           offer: { type: "string" },
         },
+        required: [],
+      },
+    },
+    {
+      name: "confirm_appointment",
+      description: "Confirme, déplace ou annule un rendez-vous déjà pris, y compris s'il a été posé par l'équipe. Le serveur consulte les créneaux réels, refuse un envoi en double et n'écrit ni dans le CRM ni dans l'agenda.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
         required: [],
       },
     },

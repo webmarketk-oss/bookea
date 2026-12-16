@@ -3,15 +3,17 @@
  * Une clé absente laisse les fonctions déjà en service (accueil, qualification,
  * rendez-vous, relances). Les options nouvelles restent fermées.
  * Un refus explicite suspend l'automatisation et conserve les textes du centre.
- * La formule attribuée ne donne aucun droit : les autorisations sont à part.
+ * La formule affichée n'ouvre rien à elle seule. Les options s'ouvrent avec
+ * l'abonnement payé. Un droit offert, personnalisé ou suspendu reste prioritaire.
  */
-const { OPTIONS, LOYALTY } = require("./catalog");
+const { OPTIONS, LOYALTY, grantsForFormula } = require("./catalog");
 
 const MODULES = [
   { id: "welcome", label: "Accueil WhatsApp", legacy: true, comingSoon: false },
   { id: "qualify", label: "Qualification", legacy: true, comingSoon: false },
   { id: "booking", label: "Prise de rendez-vous", legacy: true, comingSoon: false },
   { id: "relance", label: "Relances classiques", legacy: true, comingSoon: false },
+  { id: "confirmation", label: "Confirmation des rendez-vous", legacy: false, comingSoon: false },
   ...OPTIONS.map((item) => ({ id: item.id, label: item.label, legacy: false, comingSoon: false, requires: item.requires || "" })),
   { id: LOYALTY.id, label: LOYALTY.label, legacy: false, comingSoon: true },
 ];
@@ -23,22 +25,106 @@ function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
-function grantsFrom(seya) {
-  const modules = asRecord(asRecord(seya).modules);
-  const stored = asRecord(modules.grants);
+function textOrNull(value) {
+  const text = String(value || "").trim();
+  return text ? text.slice(0, 40) : null;
+}
+
+function manualMap(source) {
+  const manual = {};
+  const raw = source.manual;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const item of MODULES) {
+      if (item.comingSoon) continue;
+      if (raw[item.id] === true || raw[item.id] === false) {
+        manual[item.id] = raw[item.id];
+      }
+    }
+    return manual;
+  }
+  const stored = asRecord(source.grants);
+  for (const item of MODULES) {
+    if (item.comingSoon) continue;
+    if (item.legacy) {
+      if (stored[item.id] === false) manual[item.id] = false;
+    } else if (stored[item.id] === true) {
+      manual[item.id] = true;
+    }
+  }
+  return manual;
+}
+
+function subscriptionFrom(raw) {
+  const source = asRecord(raw);
+  const formula = FORMULA_IDS.includes(source.formula) ? source.formula : null;
+  const status = source.status === "active" || source.status === "cancelled" ? source.status : null;
+  const last = asRecord(source.lastEvent);
+  const lastType = String(last.type || "").trim().slice(0, 40);
+  return {
+    formula,
+    status,
+    paidAt: textOrNull(source.paidAt),
+    renewsAt: textOrNull(source.renewsAt),
+    lastEvent: lastType
+      ? {
+          type: lastType,
+          at: textOrNull(last.at) || "",
+          formula: FORMULA_IDS.includes(last.formula) ? last.formula : null,
+        }
+      : null,
+  };
+}
+
+function resolveAccess(source) {
+  const input = asRecord(source);
+  const manual = manualMap(input);
+  const gifted = cleanGifted(input.gifted);
+  const subscription = subscriptionFrom(input.subscription);
+  const included =
+    subscription.status === "active" && subscription.formula
+      ? grantsForFormula(subscription.formula)
+      : null;
   const grants = {};
+  const origins = {};
   for (const item of MODULES) {
     if (item.comingSoon) {
       grants[item.id] = false;
+      origins[item.id] = "unavailable";
       continue;
     }
-    if (typeof stored[item.id] === "boolean") {
-      grants[item.id] = stored[item.id];
-    } else {
-      grants[item.id] = item.legacy === true;
+    if (manual[item.id] === false) {
+      grants[item.id] = false;
+      origins[item.id] = "suspended";
+      continue;
     }
+    if (gifted[item.id] === true) {
+      grants[item.id] = true;
+      origins[item.id] = "gift";
+      continue;
+    }
+    if (manual[item.id] === true) {
+      grants[item.id] = true;
+      origins[item.id] = "manual";
+      continue;
+    }
+    if (included && included[item.id] === true) {
+      grants[item.id] = true;
+      origins[item.id] = "formula";
+      continue;
+    }
+    if (item.legacy === true) {
+      grants[item.id] = true;
+      origins[item.id] = "included";
+      continue;
+    }
+    grants[item.id] = false;
+    origins[item.id] = "closed";
   }
-  return grants;
+  return { grants, origins, manual, gifted, subscription };
+}
+
+function grantsFrom(seya) {
+  return resolveAccess(asRecord(asRecord(seya).modules)).grants;
 }
 
 function moduleAllowed(seya, id) {
@@ -73,22 +159,29 @@ function cleanGifted(raw) {
       gifted[option.id] = true;
     }
   }
+  if (source.confirmation === true) {
+    gifted.confirmation = true;
+  }
   return gifted;
 }
 
 function normalizeModules(raw) {
   const source = asRecord(raw);
+  const access = resolveAccess(source);
   const formula = FORMULA_IDS.includes(source.formula) ? source.formula : null;
   return {
-    grants: grantsFrom({ modules: source }),
+    grants: access.grants,
+    origins: access.origins,
+    manual: access.manual,
     planId: String(source.planId || "").trim().slice(0, 40) || null,
     formula,
-    gifted: cleanGifted(source.gifted),
+    gifted: access.gifted,
     prices: cleanPrices(source.prices),
     addons: (Array.isArray(source.addons) ? source.addons : [])
       .map((item) => String(item || "").trim())
       .filter((item) => OPTIONS.some((option) => option.id === item))
       .slice(0, 8),
+    subscription: access.subscription,
   };
 }
 
@@ -139,17 +232,26 @@ function lockCenterSettings(current, incoming) {
     negotiation.commercialEnabled === true && negotiation.enabled === true,
   );
   next.negotiation = negotiation;
+  const confirmation = { ...asRecord(next.confirmation) };
+  const storedConfirmation = asRecord(base.confirmation);
+  confirmation.enabled = keepSwitch(
+    grants.confirmation,
+    storedConfirmation.enabled === true,
+    confirmation.enabled === true,
+  );
+  next.confirmation = confirmation;
   delete next.reactivation;
   return next;
 }
 
 function applyGrantPatch(seya, patch) {
   const current = normalizeModules(asRecord(seya).modules);
-  const grants = { ...current.grants };
+  const manual = { ...current.manual };
   const incoming = asRecord(patch && patch.grants);
   for (const item of MODULES) {
+    if (item.comingSoon) continue;
     if (typeof incoming[item.id] === "boolean") {
-      grants[item.id] = incoming[item.id];
+      manual[item.id] = incoming[item.id];
     }
   }
   const requestedPlan = patch && Object.prototype.hasOwnProperty.call(patch, "planId")
@@ -166,17 +268,20 @@ function applyGrantPatch(seya, patch) {
         delete gifted[option.id];
       }
     }
+    if (patch.gifted.confirmation === false) {
+      delete gifted.confirmation;
+    }
   }
   const prices = patch && patch.prices ? cleanPrices({ ...current.prices, ...asRecord(patch.prices) }) : current.prices;
-  delete grants.loyalty;
-  return {
-    grants,
+  return normalizeModules({
+    manual,
     planId: requestedPlan,
     formula,
     gifted,
     prices,
-    addons: normalizeModules({ addons: requestedAddons }).addons,
-  };
+    addons: requestedAddons,
+    subscription: current.subscription,
+  });
 }
 
 module.exports = {
@@ -186,4 +291,5 @@ module.exports = {
   lockCenterSettings,
   moduleAllowed,
   normalizeModules,
+  resolveAccess,
 };

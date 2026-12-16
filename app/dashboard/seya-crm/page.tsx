@@ -475,7 +475,7 @@ export default function SeyaCrmPage() {
   const [notifyTesting, setNotifyTesting] = useState(false);
   const [notifyFeedback, setNotifyFeedback] = useState("");
   const [view, setView] = useState<"inbox" | "settings">(readSeyaView);
-  const [settingsPane, setSettingsPane] = useState<"general" | "negotiation" | "recovery">("general");
+  const [settingsPane, setSettingsPane] = useState<"general" | "negotiation" | "recovery" | "confirmation">("general");
   const [settingsReady, setSettingsReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminCenters, setAdminCenters] = useState<AccessibleCenter[]>([]);
@@ -1619,7 +1619,24 @@ export default function SeyaCrmPage() {
           >
             Récupération
           </button>
+          <button
+            type="button"
+            onClick={() => setSettingsPane("confirmation")}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ${settingsPane === "confirmation" ? "bg-slate-950 text-white" : "bg-slate-100 text-slate-600"}`}
+          >
+            Confirmation
+          </button>
         </div>
+        {settingsPane === "confirmation" ? (
+          <ConfirmationSettings
+            settings={agentSettings}
+            onChange={(confirmation) => {
+              setAgentSettings((current) => ({ ...current, confirmation }));
+              agentSettingsRef.current = { ...agentSettingsRef.current, confirmation };
+            }}
+            onSave={persistCurrentAgentSettings}
+          />
+        ) : null}
         {settingsPane === "recovery" ? (
           <RecoverySettings
             settings={agentSettings}
@@ -2666,6 +2683,145 @@ function NegotiationSettings({
           className="rounded-2xl border border-slate-200 px-3 py-2"
         />
       </label>
+    </div>
+  );
+}
+
+function ConfirmationSettings({
+  settings,
+  onChange,
+  onSave,
+}: {
+  settings: SeyaAgentSettings;
+  onChange: (confirmation: SeyaAgentSettings["confirmation"]) => void;
+  onSave: () => void;
+}) {
+  const confirmation = settings.confirmation;
+  const granted = settings.modules?.grants?.confirmation === true;
+  function patch(partial: Partial<SeyaAgentSettings["confirmation"]>) {
+    onChange({ ...confirmation, ...partial });
+  }
+  return (
+    <div className="mt-5 grid gap-3">
+      <p className="text-sm font-medium text-slate-500">
+        Incluse dans Performance et Business. Chaque centre l&apos;active seul. Rien n&apos;est envoyé tant que Seya V2 n&apos;est pas en service. Un silence laisse le rendez-vous en place.
+      </p>
+      <ToggleRow
+        title="Confirmation des rendez-vous"
+        hint={granted ? "Seya demande la confirmation dans les horaires et avec le modèle choisis ici." : "Disponible avec Performance et Business. Les réglages restent enregistrés."}
+        enabled={confirmation.enabled}
+        locked={!granted}
+        onToggle={() => {
+          patch({ enabled: !confirmation.enabled });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <label className="grid gap-1 text-sm">
+        Délai avant le rendez-vous
+        <select
+          value={confirmation.delayPreset}
+          onChange={(event) => patch({ delayPreset: event.target.value as SeyaAgentSettings["confirmation"]["delayPreset"] })}
+          onBlur={onSave}
+          className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500"
+        >
+          <option value="72h">72 h</option>
+          <option value="48h">48 h</option>
+          <option value="24h">24 h</option>
+          <option value="custom">Délai personnalisé</option>
+        </select>
+      </label>
+      {confirmation.delayPreset === "custom" ? (
+        <label className="grid gap-1 text-sm">
+          Délai en heures
+          <input
+            type="number"
+            min={1}
+            max={168}
+            value={confirmation.delayHours}
+            onChange={(event) => patch({ delayHours: Number(event.target.value) || 1 })}
+            onBlur={onSave}
+            className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500"
+          />
+        </label>
+      ) : null}
+      <ToggleRow
+        title="Second rappel sans confirmation"
+        hint="Ce rappel part seulement si la cliente n'a pas confirmé."
+        enabled={confirmation.secondReminder}
+        onToggle={() => {
+          patch({ secondReminder: !confirmation.secondReminder });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="grid gap-1 text-sm">
+          À partir de
+          <input
+            type="time"
+            value={confirmation.allowedStart}
+            onChange={(event) => patch({ allowedStart: event.target.value })}
+            onBlur={onSave}
+            className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500"
+          />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Jusqu&apos;à
+          <input
+            type="time"
+            value={confirmation.allowedEnd}
+            onChange={(event) => patch({ allowedEnd: event.target.value })}
+            onBlur={onSave}
+            className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500"
+          />
+        </label>
+      </div>
+      <label className="grid gap-1 text-sm">
+        Modèle WhatsApp approuvé
+        <input
+          value={confirmation.template}
+          onChange={(event) => patch({ template: event.target.value })}
+          onBlur={onSave}
+          placeholder="confirmation_rdv"
+          className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500"
+        />
+      </label>
+      <label className="grid gap-1 text-sm">
+        Instructions
+        <textarea
+          value={confirmation.instructions}
+          onChange={(event) => patch({ instructions: event.target.value })}
+          onBlur={onSave}
+          rows={3}
+          className="rounded-2xl border border-slate-200 px-3 py-2"
+        />
+      </label>
+      <ToggleRow
+        title="Autoriser le déplacement"
+        hint="Seya ne change l'heure qu'après avoir réservé un créneau réel."
+        enabled={confirmation.allowReschedule}
+        onToggle={() => {
+          patch({ allowReschedule: !confirmation.allowReschedule });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <ToggleRow
+        title="Autoriser l'annulation demandée"
+        hint="Seya transmet l'annulation seulement si la cliente la demande."
+        enabled={confirmation.allowCancel}
+        onToggle={() => {
+          patch({ allowCancel: !confirmation.allowCancel });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <ToggleRow
+        title="Annuler si la cliente ne répond pas"
+        hint="Cette autorisation est coupée par défaut. Sans elle, le rendez-vous reste en place."
+        enabled={confirmation.cancelIfUnanswered}
+        onToggle={() => {
+          patch({ cancelIfUnanswered: !confirmation.cancelIfUnanswered });
+          window.setTimeout(onSave, 0);
+        }}
+      />
     </div>
   );
 }

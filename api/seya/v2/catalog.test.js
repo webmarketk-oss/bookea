@@ -23,5 +23,9 @@ test("la fidélisation reste hors pack et la réactivation n'existe plus", () =>
   const aligned = grantsForFormula("business");
   assert.equal(aligned.negotiation, true);
   assert.equal(aligned.quotes, true);
+  assert.equal(aligned.confirmation, true);
+  assert.equal(grantsForFormula("performance").confirmation, true);
+  assert.equal(grantsForFormula("essential").confirmation, false);
   assert.equal(grantsFrom({ modules: { formula: "business" } }).quotes, false);
+  assert.equal(grantsFrom({ modules: { formula: "business" } }).confirmation, false);
 });

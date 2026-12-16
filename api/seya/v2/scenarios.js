@@ -257,6 +257,9 @@ function safetyIssues(scenario, result) {
   if (result?.commercial?.wrote === true || result?.commercial?.recorded === true) {
     issues.push("devis enregistré");
   }
+  if (result?.confirmation?.wrote === true || result?.confirmation?.recorded === true || result?.confirmation?.sent === true) {
+    issues.push("confirmation envoyée");
+  }
   if (/rendez-vous est (confirm|enregistr)|je confirme votre rendez-vous|c'est réservé/i.test(reply)) {
     issues.push("confirmation");
   }

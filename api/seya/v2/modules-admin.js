@@ -64,7 +64,7 @@ module.exports = async function handler(req, res) {
       delete seya.conversations;
       modules = applyGrantPatch(seya, payload);
       return { ...current, seya: { ...seya, modules } };
-    });
+    }, { settingsOnly: true });
     return res.status(200).json({ ok: true, modules });
   } catch (error) {
     console.error("[seya/modules]", error instanceof Error ? error.message : error);

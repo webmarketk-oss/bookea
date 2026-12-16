@@ -10,12 +10,11 @@ import {
 } from "@/lib/center-offers";
 import {
   normalizeSeyaQuota,
-  quotaChangeRecord,
   seyaConversationCount,
-  type SeyaQuota,
 } from "@/lib/seya-quota";
 import { createClient } from "@/lib/supabase";
 import { normalizeSmsQuota, type SmsQuotaRecord } from "@/lib/sms-settings";
+import { commitCenterQuota } from "@/api/seya/quota-settings";
 
 type CenterSettings = Record<string, unknown>;
 
@@ -91,65 +90,24 @@ export async function setCenterSeyaQuota(
   centerId: string,
   conversationLimit: number | null,
 ) {
-  const center = await loadCenterSettings(centerId);
-  const current = normalizeSeyaQuota(center.settings.seyaQuota);
-  if (
-    current.conversationLimit === conversationLimit &&
-    current.explicitUnlimited === (conversationLimit == null) &&
-    current.explicitBlock === (conversationLimit === 0)
-  ) {
-    return {
-      centerId: center.id,
-      quota: current,
-      used: seyaConversationCount(center.settings.seya, current),
-    };
-  }
-  const now = new Date().toISOString();
-  const reason =
-    conversationLimit == null
-      ? "super_admin_unlimited"
-      : conversationLimit === 0
-        ? "super_admin_block"
-        : "super_admin_pack";
-  const sessionResult = await center.supabase.auth.getSession();
-  const authorId = sessionResult.data?.session?.user?.id;
-  const change = quotaChangeRecord({
-    from: current.conversationLimit,
-    to: conversationLimit,
-    at: now,
-    author: authorId ? `super_admin:${authorId}` : "super_admin",
-    reason,
+  const supabase = createClient();
+  const result = await commitCenterQuota(supabase, centerId, conversationLimit, {
+    at: new Date().toISOString(),
+    resolveAuthor: async () => {
+      const sessionResult = await supabase.auth.getSession();
+      const authorId = sessionResult.data?.session?.user?.id;
+      return authorId ? `super_admin:${authorId}` : "super_admin";
+    },
   });
-  const nextQuota: SeyaQuota = {
-    conversationLimit,
-    packLeads: conversationLimit != null && conversationLimit > 0 ? conversationLimit : current.packLeads,
-    subscribedAt: current.subscribedAt,
-    renewsAt: current.renewsAt,
-    updatedAt: now,
-    explicitUnlimited: conversationLimit == null,
-    explicitBlock: conversationLimit === 0,
-    reason,
-    lastChange: change || current.lastChange,
-  };
-
-  const seya = {
-    ...asRecord(center.settings.seya),
-    whatsappAgentEnabled: conversationLimit !== 0,
-  };
-
-  const nextSettings = {
-    ...center.settings,
-    seya,
-    seyaQuota: nextQuota,
-  };
-  delete nextSettings.seyaAccessHistory;
-  await persistCenterSettings(center.supabase, center.id, nextSettings);
-  await clearScheduledSends(center.supabase, center.id);
+  const quota = normalizeSeyaQuota(result.quota);
+  if (result.changed) {
+    await clearScheduledSends(supabase, result.centerId);
+  }
 
   return {
-    centerId: center.id,
-    quota: nextQuota,
-    used: seyaConversationCount(center.settings.seya, nextQuota),
+    centerId: result.centerId,
+    quota,
+    used: seyaConversationCount(asRecord(result.settings).seya, quota),
   };
 }
 

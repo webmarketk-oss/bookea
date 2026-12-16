@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
+const { performance } = require("node:perf_hooks");
 const { describe, it } = require("node:test");
 const { LOYALTY, FORMULAS } = require("./catalog");
+const { decideConfirmation } = require("./confirmation");
 const { decideTurn } = require("./decide");
 const { emptyMemory } = require("./memory");
 const { decideCommercial } = require("./negotiation");
@@ -149,5 +151,171 @@ describe("intelligence commerciale", () => {
     assert.equal(LOYALTY.comingSoon, true);
     assert.equal(LOYALTY.price, undefined);
     assert.equal(FORMULAS.some((item) => (item.modules || []).includes("loyalty")), false);
+  });
+
+  it("distingue une séance d'essai d'un soin découverte", () => {
+    const policy = center("packages_on_request", 10);
+    const essai = selectPriceLines({
+      policy,
+      offer: "Séance d'essai laser",
+      text: "C'est combien ?",
+    });
+    assert.equal(essai.discoveryOffer, false);
+    assert.equal(essai.lines.some((line) => line.startsWith("Cure :")), false);
+    assert.equal(/890|1200/.test(essai.lines.join(" ")), false);
+
+    const decouverte = selectPriceLines({
+      policy,
+      offer: "Soin découverte",
+      text: "C'est combien ?",
+    });
+    assert.equal(decouverte.discoveryOffer, true);
+    assert.equal(/890|1200|490/.test(decouverte.lines.join(" ")), false);
+  });
+
+  it("annonce le règlement enregistré par le centre", () => {
+    const recorded = decideCommercial({
+      negotiation: {
+        enabled: true,
+        commercialEnabled: true,
+        commercialGranted: true,
+        quotesGranted: true,
+        paymentOptions: "Règlement en 4 fois.",
+      },
+      text: "Je peux payer en plusieurs fois ?",
+      now: new Date("2026-12-16T10:00:00.000Z"),
+      origin: "seya",
+      service: { name: "Soin minceur", price: 180 },
+    });
+    assert.equal(recorded.reason, "paiement");
+    assert.equal(recorded.replyHint, "Règlement en 4 fois.");
+    assert.equal(recorded.advantage, null);
+
+    const missing = decideCommercial({
+      negotiation: {
+        enabled: true,
+        commercialEnabled: true,
+        commercialGranted: true,
+        quotesGranted: true,
+      },
+      text: "Un paiement en plusieurs fois est possible ?",
+      now: new Date("2026-12-16T10:00:00.000Z"),
+      origin: "seya",
+      service: { name: "Soin minceur", price: 180 },
+    });
+    assert.equal(
+      missing.replyHint,
+      "Paiement en plusieurs fois, selon les facilités enregistrées par le centre.",
+    );
+    assert.equal(/trois fois/i.test(missing.replyHint), false);
+  });
+
+  it("n'emprunte ni la remise ni les tarifs d'un autre centre", () => {
+    const closed = decideCommercial({
+      negotiation: {
+        enabled: true,
+        commercialGranted: false,
+        maxDiscountPercent: 10,
+        quotesGranted: true,
+      },
+      text: "C'est trop cher, faites-moi 50 %.",
+      proposal: { kind: "discount", percent: 50 },
+      now: new Date("2026-12-16T10:00:00.000Z"),
+      origin: "seya",
+      service: { name: "Soin minceur", price: 180 },
+    });
+    assert.equal(closed.advantage, null);
+    assert.match(closed.replyHint, /aucune remise/);
+
+    const neighbor = policyFromCenter({
+      id: "centre-voisin",
+      name: "Centre voisin",
+      settings: {
+        public: {
+          services: [{ name: "Cure laser", price: 490, duration: 45, visible: true }],
+        },
+        seya: {
+          priceDisclosure: { mode: "all_relevant" },
+          treatmentBriefs: [
+            { name: "Cure laser", pricing: { session: "79 €", package: "490 €" } },
+          ],
+        },
+      },
+    });
+    const here = selectPriceLines({
+      policy: center("packages_on_request", 10),
+      offer: "Cure laser",
+      text: "Combien coûte la cure ?",
+    });
+    const there = selectPriceLines({
+      policy: neighbor,
+      offer: "Cure laser",
+      text: "Combien coûte la cure ?",
+    });
+    assert.equal(here.lines.some((line) => line.includes("490")), true);
+    assert.equal(/890|1200/.test(here.lines.join(" ")), false);
+    assert.equal(/890|1200/.test(there.lines.join(" ")), false);
+    assert.equal(there.lines.some((line) => line.includes("490")), true);
+  });
+
+  it("laisse le rendez-vous en place quand le client ne répond pas", () => {
+    const silence = decideConfirmation({
+      granted: true,
+      unanswered: true,
+      confirmation: { enabled: true, cancelIfUnanswered: false, instructions: "Confirmer avec le prénom." },
+      appointment: {
+        id: "rdv-1",
+        at: "2026-12-20T10:00:00.000Z",
+        status: "scheduled",
+        price: 490,
+      },
+      now: new Date("2026-12-16T10:00:00.000Z"),
+    });
+    assert.equal(silence.reason, "silence");
+    assert.equal(silence.cancelled, false);
+    assert.equal(silence.sent, false);
+    assert.equal(silence.wrote, false);
+    assert.equal(silence.recorded, false);
+    assert.equal(silence.appointment.status, "scheduled");
+    assert.equal(silence.appointment.recorded, false);
+  });
+
+  it("parcourt la grille tarifaire sans appel réseau", async () => {
+    const original = global.fetch;
+    let calls = 0;
+    global.fetch = async () => {
+      calls += 1;
+      throw new Error("réseau interdit");
+    };
+    try {
+      const started = performance.now();
+      for (const item of cases()) {
+        selectPriceLines({
+          policy: center(item.mode, item.maxDiscount),
+          offer: item.offer,
+          text: item.text,
+        });
+      }
+      for (const offer of ["Bilan minceur offert", "Soin découverte", "Séance d'essai laser", "Cure laser"]) {
+        const result = await decideTurn({
+          policy: center("packages_on_request", 10),
+          memory: emptyMemory(),
+          text: "C'est combien ?",
+          history: [],
+          offer,
+          agenda: { appointments: [] },
+          now: new Date("2026-12-16T09:00:00.000Z"),
+          model: "scripted-preview",
+          complete: scriptedComplete,
+          simulator: true,
+        });
+        assert.equal(result.ok, true);
+        assert.equal(result.reply.split("?").length - 1, 1);
+      }
+      assert.equal(calls, 0);
+      assert.equal(performance.now() - started < 3000, true);
+    } finally {
+      global.fetch = original;
+    }
   });
 });

@@ -107,6 +107,7 @@ const STICKY_SEYA_KEYS = [
   "egress",
   "negotiation",
   "recovery",
+  "confirmation",
   "modules",
   "priceDisclosure",
 ];
@@ -146,6 +147,13 @@ function keepFilledSeya(current, incoming) {
     next.brief = currentSeya.brief;
   }
   return next;
+}
+
+function displayedSeyaSettings(serverReadOk, remote) {
+  if (serverReadOk !== true) {
+    return {};
+  }
+  return remote && typeof remote === "object" && !Array.isArray(remote) ? remote : {};
 }
 
 function applySettingsPatch(base, settings, changedKeys, removedNames) {
@@ -193,6 +201,7 @@ function applySettingsPatch(base, settings, changedKeys, removedNames) {
 
 module.exports = {
   applySettingsPatch,
+  displayedSeyaSettings,
   keepFilledSeya,
   mergePricing,
   mergeTreatmentBriefLists,

@@ -79,6 +79,20 @@ function scriptedComplete({ input }) {
     return call("sync_crm", { status: "" });
   }
   const facts = done.read_facts;
+  const confirmCue = /confirme ma presence|je confirme(?! que)\b|je serai la|oui je viens|je viendrai|deplacer mon rendez|decaler mon rendez|annuler mon rendez|annuler le rendez/;
+  if (confirmCue.test(value) && !done.confirm_appointment) {
+    if (/deplacer|decaler/.test(value) && facts.missionCanBook && !done.search_slots) {
+      return call("search_slots", { offer: "", ...constraintsFrom(text) });
+    }
+    return call("confirm_appointment", {});
+  }
+  if (done.confirm_appointment) {
+    return call("commit", {
+      action: "reply",
+      reply: done.confirm_appointment.replyHint || "C'est noté.",
+      memoryPatch: { stage: "confirm" },
+    });
+  }
   const recoveryCue = /annul|no show|no-show|pas venue|absente|absent/;
   if (recoveryCue.test(value) && !done.recover) {
     if (facts.missionCanBook && !done.search_slots) {

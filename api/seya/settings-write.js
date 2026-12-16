@@ -180,7 +180,7 @@ async function mutateSettingsOnly(supabase, id, mutate, attempts) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const { data, error } = await supabase
       .from("centers")
-      .select("settings")
+      .select("settings, updated_at")
       .eq("id", id)
       .maybeSingle();
     if (error) {
@@ -191,6 +191,7 @@ async function mutateSettingsOnly(supabase, id, mutate, attempts) {
     }
 
     const stored = asRecord(data.settings);
+    const updatedAt = data.updated_at ? String(data.updated_at) : "";
     const conversations = asRecord(stored.seya).conversations;
     const isolated = withoutConversations(stored);
     const mutated = withoutConversations(
@@ -217,7 +218,9 @@ async function mutateSettingsOnly(supabase, id, mutate, attempts) {
     }
 
     // Pas de filtre JSON sur tout le blob : trop gros, l’écriture échoue ou tourne à vide.
-    const wrote = await writeSettingsById(supabase, id, next, stored);
+    // La version de la ligne suffit : si un autre utilisateur a écrit entre-temps,
+    // on relit et on réapplique uniquement cette modification.
+    const wrote = await writeSettingsById(supabase, id, next, stored, { updatedAt });
     if (wrote.error) {
       lastError = wrote.error;
       if (!wrote.retryable) {
@@ -354,17 +357,21 @@ async function keepUnchangedQuota(supabase, id, snapshot, nextSettings) {
   return applySeyaBlockProtection(latest, resolved);
 }
 
-async function writeSettingsById(supabase, id, nextSettings, snapshot) {
+async function writeSettingsById(supabase, id, nextSettings, snapshot, options = {}) {
   nextSettings = await keepUnchangedQuota(
     supabase,
     id,
     snapshot == null ? nextSettings : snapshot,
     nextSettings,
   );
-  const afterId = supabase
-    .from("centers")
-    .update({ settings: nextSettings })
-    .eq("id", id);
+  const updatedAt = options.updatedAt ? String(options.updatedAt) : "";
+  const patch = updatedAt
+    ? { settings: nextSettings, updated_at: new Date().toISOString() }
+    : { settings: nextSettings };
+  let afterId = supabase.from("centers").update(patch).eq("id", id);
+  if (updatedAt && afterId && typeof afterId.eq === "function") {
+    afterId = afterId.eq("updated_at", updatedAt);
+  }
 
   if (
     afterId &&
@@ -392,6 +399,9 @@ async function writeSettingsById(supabase, id, nextSettings, snapshot) {
       return { ok: true, cas: false };
     }
     if (result && result.data === null && !result.error) {
+      if (updatedAt) {
+        return { ok: false, error: null, retryable: true, cas: true };
+      }
       return {
         ok: false,
         error: new Error("settings_write_forbidden"),

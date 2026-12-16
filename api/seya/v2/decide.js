@@ -14,7 +14,7 @@ async function decideTurn({
   holds,
   simulator,
 }) {
-  const belt = createToolbelt({ policy, memory, agenda, now, holds, simulator: simulator === true, text });
+  const belt = createToolbelt({ policy, memory, agenda, now, holds, simulator: simulator === true, text, history });
   belt.sync();
   belt.setOffer(offer || "");
   const health = belt.noteHealth(text);
@@ -72,6 +72,7 @@ async function decideTurn({
           crm: belt.crm(),
           commercial: belt.commercial(),
           recovery: belt.recovery(),
+          confirmation: belt.confirmation(),
           health,
           trace,
           model: model || "scripted",
@@ -89,6 +90,7 @@ async function decideTurn({
     crm: belt.crm(),
     commercial: belt.commercial(),
     recovery: belt.recovery(),
+    confirmation: belt.confirmation(),
     trace,
     health,
     model: model || "",

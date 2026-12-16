@@ -1,4 +1,5 @@
 const { applyLeadReply, pickSlotsForState } = require("../agent");
+const { grantsForFormula } = require("./catalog");
 const { decideTurn } = require("./decide");
 const { readLabMemory, writeLabMemory } = require("./memory-lab");
 const { chooseModel, clearModelCache, modelUsesReasoning } = require("./models");
@@ -175,6 +176,70 @@ async function liveComplete(env) {
   };
 }
 
+function plain(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function needsAgenda(text) {
+  return /dispo|creneau|venir|apres\s+\d|deplacer|decaler|annul|no show|no-show|pas venue|absente|absent|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche/.test(
+    plain(text),
+  );
+}
+
+function policyForTrial(policy, trial) {
+  if (trial !== "performance" && trial !== "business") {
+    return policy;
+  }
+  const grants = grantsForFormula(trial);
+  const negotiation = { ...policy.negotiation };
+  const recovery = { ...policy.recovery };
+  const confirmation = { ...policy.confirmation };
+  if (grants.quotes) {
+    negotiation.quotesGranted = true;
+    negotiation.enabled = true;
+  }
+  if (grants.negotiation) {
+    negotiation.commercialGranted = true;
+  }
+  if (grants.recovery_cancel) {
+    recovery.cancelGranted = true;
+    recovery.cancelEnabled = true;
+  }
+  if (grants.recovery_noshow) {
+    recovery.noShowGranted = true;
+    recovery.noShowEnabled = true;
+  }
+  if (grants.confirmation) {
+    confirmation.granted = true;
+    confirmation.enabled = true;
+  }
+  return { ...policy, negotiation, recovery, confirmation };
+}
+
+function memoryForScene(memory, body, now) {
+  const current = memory && typeof memory === "object" ? { ...memory } : {};
+  const date = String(body.appointmentDate || "").slice(0, 10);
+  const time = String(body.appointmentTime || "").slice(0, 5);
+  if (!date || !time || current.appointment?.date) {
+    return memory || null;
+  }
+  return {
+    ...current,
+    appointment: {
+      date,
+      time,
+      at: `${date}T${time}:00`,
+      status: "scheduled",
+      origin: "simulateur",
+      recorded: false,
+    },
+    appointmentNotedAt: now.toISOString(),
+  };
+}
+
 async function runTurn({ policy, seya, body, agenda, env }) {
   const now = body.now ? new Date(body.now) : new Date();
   const text = String(body.text || "");
@@ -183,21 +248,27 @@ async function runTurn({ policy, seya, body, agenda, env }) {
   const v1History = Array.isArray(body.v1Messages) ? body.v1Messages : history;
   const offer = String(body.offer || "");
   const prospectKey = String(body.prospectKey || "");
-  const memory = body.memory || (prospectKey ? readLabMemory(policy.centerId, prospectKey) : null);
-  const v1 = v1Reply({ policy, seya, text, history: v1History, agenda, now, offer });
+  const trial = body.trial === "performance" || body.trial === "business" ? body.trial : "recorded";
+  const scenePolicy = policyForTrial(policy, trial);
+  const storedMemory = body.memory || (prospectKey ? readLabMemory(policy.centerId, prospectKey) : null);
+  const memory = memoryForScene(storedMemory, body, now);
+  const v1 = v1Reply({ policy: scenePolicy, seya, text, history: v1History, agenda, now, offer });
+  const premium = body.engine === "premium";
   let runner = null;
   let modelError = "";
-  try {
-    runner = await liveComplete(env || process.env);
-  } catch (error) {
-    clearModelCache();
-    modelError = publicModelError(error);
+  if (premium) {
+    try {
+      runner = await liveComplete(env || process.env);
+    } catch (error) {
+      clearModelCache();
+      modelError = publicModelError(error);
+    }
   }
   let preview = !runner;
   let v2;
   try {
     v2 = await decideTurn({
-      policy,
+      policy: scenePolicy,
       memory,
       text,
       history: v2History,
@@ -213,7 +284,7 @@ async function runTurn({ policy, seya, body, agenda, env }) {
     preview = true;
     modelError = modelError || publicModelError(error);
     v2 = await decideTurn({
-      policy,
+      policy: scenePolicy,
       memory,
       text,
       history: v2History,
@@ -240,9 +311,12 @@ async function runTurn({ policy, seya, body, agenda, env }) {
     quote: v2.commercial?.quote || v2.memory?.quote || null,
     commercial: v2.commercial || null,
     recovery: v2.recovery || null,
+    confirmation: v2.confirmation || null,
     wroteCrm: false,
     wroteAppointment: false,
     sentMessage: false,
+    trial,
+    engine: runner ? "premium" : "preview",
   };
 }
 
@@ -271,6 +345,22 @@ function publicPolicy(policy) {
       stackAdvantages: policy.negotiation?.stackAdvantages === true,
     },
     priceDisclosure: policy.priceDisclosure?.mode || "packages_on_request",
+    confirmation: {
+      enabled: policy.confirmation?.enabled === true && policy.confirmation?.granted === true,
+      delayPreset: policy.confirmation?.delayPreset || "48h",
+      delayHours: policy.confirmation?.delayHours || 48,
+      secondReminder: policy.confirmation?.secondReminder === true,
+      allowReschedule: policy.confirmation?.allowReschedule === true,
+      allowCancel: policy.confirmation?.allowCancel === true,
+      template: policy.confirmation?.template || "",
+    },
+    recovery: {
+      cancelEnabled: policy.recovery?.cancelEnabled === true && policy.recovery?.cancelGranted !== false,
+      noShowEnabled: policy.recovery?.noShowEnabled === true && policy.recovery?.noShowGranted !== false,
+    },
+    quotesEnabled: policy.negotiation?.enabled === true && policy.negotiation?.quotesGranted !== false,
+    negotiationEnabled:
+      policy.negotiation?.commercialEnabled === true && policy.negotiation?.commercialGranted === true,
   };
 }
 
@@ -308,7 +398,9 @@ async function handleSimulate(req, res, deps = {}) {
   const agenda = {
     appointments: Array.isArray(body.appointments)
       ? body.appointments
-      : await loadAgenda(supabase, centerId, new Date()),
+      : needsAgenda(body.text)
+        ? await loadAgenda(supabase, centerId, new Date())
+        : [],
   };
   const result = await runTurn({
     policy,

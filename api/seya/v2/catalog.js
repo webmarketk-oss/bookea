@@ -50,9 +50,9 @@ const FORMULAS = [
     id: "performance",
     label: "Seya Performance",
     extra: PERFORMANCE_MONTHLY,
-    description: "Essential, plus la récupération des annulations et des No show.",
-    modules: ["welcome", "qualify", "booking", "relance", "recovery_cancel", "recovery_noshow"],
-    points: ["Tout Seya Essential", "Récupération des annulations", "Récupération des No show"],
+    description: "Essential, plus la récupération des annulations et des No show, et la confirmation des rendez-vous.",
+    modules: ["welcome", "qualify", "booking", "relance", "recovery_cancel", "recovery_noshow", "confirmation"],
+    points: ["Tout Seya Essential", "Récupération des annulations", "Récupération des No show", "Confirmation intelligente des rendez-vous"],
   },
   {
     id: "business",
@@ -66,11 +66,13 @@ const FORMULAS = [
       "relance",
       "recovery_cancel",
       "recovery_noshow",
+      "confirmation",
       "quotes",
       "negotiation",
     ],
     points: [
       "Tout Seya Performance",
+      "Confirmation intelligente des rendez-vous",
       "Suivi intelligent des devis",
       "Négociation commerciale IA",
       "Remises et séances offertes selon les autorisations du centre",
@@ -137,6 +139,7 @@ function grantsForFormula(formulaId) {
   for (const option of OPTIONS) {
     grants[option.id] = Boolean(formula && formula.modules.includes(option.id));
   }
+  grants.confirmation = Boolean(formula && formula.modules.includes("confirmation"));
   return grants;
 }
 

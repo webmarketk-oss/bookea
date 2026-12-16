@@ -8,10 +8,48 @@ import { formatEuro } from "@/lib/bookea-tarifs";
 
 type Access = {
   grants: Record<string, boolean>;
+  origins?: Record<string, string>;
   formula: string | null;
   gifted: Record<string, boolean>;
   prices: Record<string, number>;
+  subscription?: {
+    formula: string | null;
+    status: string | null;
+    lastEvent?: { type?: string } | null;
+  };
 };
+
+function formulaName(id: string | null | undefined) {
+  if (id === "custom") return "Formule personnalisée";
+  return FORMULAS.find((item) => item.id === id)?.label || "";
+}
+
+function accessNote(access: Access) {
+  const paidName = formulaName(access.subscription?.formula);
+  if (
+    access.subscription?.lastEvent?.type === "payment_failed" &&
+    access.subscription.status !== "cancelled"
+  ) {
+    return "Paiement refusé : les droits déjà confirmés restent en place.";
+  }
+  if (access.subscription?.status === "active" && paidName) {
+    return `Abonnement confirmé : ${paidName}. Un droit offert, personnalisé ou suspendu reste en place au renouvellement.`;
+  }
+  if (access.subscription?.status === "cancelled" && paidName) {
+    return `Abonnement résilié : ${paidName}. Les droits offerts ou personnalisés restent ouverts.`;
+  }
+  return "Les options d'une formule s'ouvrent au paiement confirmé. Un droit accordé ici reste identifié à part.";
+}
+
+function originText(access: Access, id: string) {
+  const origin = access.origins?.[id];
+  if (origin === "gift") return "Offerte";
+  if (origin === "manual") return "Droit personnalisé";
+  if (origin === "suspended") return "Suspendue";
+  if (origin === "formula") return "Incluse dans l'abonnement";
+  if (origin === "included") return "Incluse";
+  return "Fermée";
+}
 
 export function SeyaV2Access({
   access,
@@ -48,7 +86,7 @@ export function SeyaV2Access({
     <div className="mt-5 border-t border-slate-200 pt-4">
       <p className="text-xs font-medium text-slate-400">Seya V2 · autorisations</p>
       <p className="mt-1 text-xs font-semibold leading-5 text-slate-500">
-        La formule et les tarifs ne changent pas la facturation en cours. Une option n&apos;est active que si son autorisation est ouverte.
+        Les tarifs de cette grille restent hors de la facturation actuelle. {accessNote(access)}
       </p>
       <label className="mt-3 block text-sm font-medium text-slate-500">
         Formule attribuée
@@ -76,22 +114,27 @@ export function SeyaV2Access({
                 <p className="text-sm font-semibold text-slate-800">{item.label}</p>
                 {option ? (
                   <p className="text-xs font-medium text-slate-500">
-                    {access.gifted[option.id] ? "Offerte" : formatEuro(optionPrice(option.id, access.prices) || official)}
-                    {option.requires ? " · avec le suivi des devis" : ""}
+                    {originText(access, option.id)}
+                    {access.origins?.[option.id] === "closed"
+                      ? ` · ${formatEuro(optionPrice(option.id, access.prices) || official)}`
+                      : ""}
+                    {option.requires && access.grants[option.id] && access.grants[option.requires] !== true
+                      ? " · en attente du suivi des devis"
+                      : ""}
                   </p>
                 ) : (
-                  <p className="text-xs font-medium text-slate-500">Inclus dans Essential</p>
+                  <p className="text-xs font-medium text-slate-500">{originText(access, item.id)}</p>
                 )}
               </div>
               <div className="flex items-center gap-2">
-                {option ? (
+                {option || item.id === "confirmation" ? (
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => onSave({ gifted: { [option.id]: !access.gifted[option.id] } })}
+                    onClick={() => onSave({ gifted: { [item.id]: !access.gifted[item.id] } })}
                     className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600"
                   >
-                    {access.gifted[option.id] ? "Retirer l'offre" : "Offrir"}
+                    {access.gifted[item.id] ? "Retirer l'offre" : "Offrir"}
                   </button>
                 ) : null}
                 <button

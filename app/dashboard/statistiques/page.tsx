@@ -23,6 +23,7 @@ import {
 
 import { YearlyTtcChart } from "@/components/stats/yearly-ttc-chart";
 import { SeyaKpiPanel } from "@/components/stats/seya-kpi-panel";
+import { confirmationStatsFromConversations } from "@/api/seya/v2/confirmation";
 import { loadCrmAppointments } from "@/lib/agenda-supabase";
 import {
   loadBillingInvoices,
@@ -283,6 +284,10 @@ export default function StatisticsPage() {
   const seyaKpi = useMemo(
     () => buildSeyaKpi(seyaConversations, leads, invoices),
     [invoices, leads, seyaConversations],
+  );
+  const confirmationStats = useMemo(
+    () => confirmationStatsFromConversations(seyaConversations),
+    [seyaConversations],
   );
   const reminderCount = leads.filter((lead) => lead.reminderDate === today).length;
   const unconfirmedCount = todayAppointments.filter(
@@ -640,7 +645,7 @@ export default function StatisticsPage() {
             </Panel>
           </>
         ) : activeTab === "seya" ? (
-          <SeyaKpiPanel kpi={seyaKpi} commercial={commercial} />
+          <SeyaKpiPanel kpi={seyaKpi} commercial={commercial} confirmation={confirmationStats} />
         ) : (
           <>
 

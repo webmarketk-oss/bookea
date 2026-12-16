@@ -27,9 +27,16 @@ import {
 export function SeyaKpiPanel({
   kpi,
   commercial,
+  confirmation = { requestsSent: 0, confirmed: 0, unconfirmed: 0, rescheduled: 0 },
 }: {
   kpi: SeyaKpiResult;
   commercial?: SeyaCommercialComparison | null;
+  confirmation?: {
+    requestsSent: number;
+    confirmed: number;
+    unconfirmed: number;
+    rescheduled: number;
+  };
 }) {
   return (
     <div className="grid gap-6">
@@ -137,6 +144,21 @@ export function SeyaKpiPanel({
         </article>
       </section>
 
+      <section className="rounded-[26px] border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mb-4">
+          <h3 className="font-semibold">Confirmations de rendez-vous</h3>
+          <p className="mt-1 text-sm font-bold text-slate-500">
+            Comptées sur les conversations déjà chargées.
+          </p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-4">
+          <MiniStat label="Demandes envoyées" value={confirmation.requestsSent} />
+          <MiniStat label="Rendez-vous confirmés" value={confirmation.confirmed} />
+          <MiniStat label="Non confirmés" value={confirmation.unconfirmed} />
+          <MiniStat label="Déplacés" value={confirmation.rescheduled} />
+        </div>
+      </section>
+
       <section className="grid gap-4">
         <div>
           <h3 className="font-semibold">Performance commerciale</h3>
@@ -152,7 +174,7 @@ export function SeyaKpiPanel({
           ))}
         </div>
         <p className="text-sm font-bold text-slate-500">
-          Le CA signé est une facture finale enregistrée. Le CA encaissé est un paiement confirmé. Un rendez-vous pris ne compte pas comme une vente. Attribuable à Seya : la facture est liée à un rendez-vous qu&apos;elle a pris. Accompagné : Seya a échangé, et l&apos;équipe a enregistré la vente.
+          Le CA signé est une facture finale enregistrée, diminuée des avoirs. Le CA encaissé additionne les sommes reçues : acomptes, règlements partiels et paiements en plusieurs fois, même si la facture n&apos;est pas soldée. Un remboursement ou un avoir vient en diminution. Chaque somme n&apos;est comptée qu&apos;une fois. Attribuable à Seya : elle a pris le rendez-vous, ou elle a conclu la vente par le suivi du devis ou la négociation, même si une secrétaire avait pris le rendez-vous initial. Accompagné : Seya a échangé, et l&apos;équipe a enregistré la vente. Un rendez-vous pris ne compte pas comme une vente.
           {commercial && !commercial.ready
             ? " Le calcul SQL n'est pas encore installé sur cette base : aucun chiffre n'est estimé, et aucune conversation n'est téléchargée pour cette section."
             : ""}

@@ -20,7 +20,11 @@ import {
   normalizeSeyaRelances,
   resolveSeyaMission as resolveSeyaMissionFromRecord,
 } from "@/api/seya/mission";
-import { mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch } from "@/api/seya/settings-patch";
+import {
+  displayedSeyaSettings,
+  mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch,
+} from "@/api/seya/settings-patch";
+import { normalizeConfirmation } from "@/api/seya/v2/confirmation";
 import { normalizeNegotiation } from "@/api/seya/v2/negotiation";
 import { normalizePriceDisclosure } from "@/api/seya/v2/price-talk";
 import { normalizeRecovery } from "@/api/seya/v2/recovery";
@@ -163,13 +167,33 @@ export type SeyaRecovery = {
   depositCondition: string;
 };
 
+export type SeyaModuleOrigin =
+  | "formula"
+  | "gift"
+  | "manual"
+  | "suspended"
+  | "included"
+  | "closed"
+  | "unavailable";
+
+export type SeyaSubscription = {
+  formula: "essential" | "performance" | "business" | "custom" | null;
+  status: "active" | "cancelled" | null;
+  paidAt: string | null;
+  renewsAt: string | null;
+  lastEvent: { type: string; at: string; formula: "essential" | "performance" | "business" | "custom" | null } | null;
+};
+
 export type SeyaModules = {
   grants: Record<string, boolean>;
+  origins: Record<string, SeyaModuleOrigin>;
+  manual: Record<string, boolean>;
   planId: string | null;
   formula: "essential" | "performance" | "business" | "custom" | null;
   gifted: Record<string, boolean>;
   prices: Record<string, number>;
   addons: string[];
+  subscription: SeyaSubscription;
 };
 
 export type SeyaNegotiation = {
@@ -190,6 +214,20 @@ export type SeyaPriceDisclosure = {
   instructions: string;
 };
 
+export type SeyaConfirmation = {
+  enabled: boolean;
+  delayPreset: "72h" | "48h" | "24h" | "custom";
+  delayHours: number;
+  secondReminder: boolean;
+  allowedStart: string;
+  allowedEnd: string;
+  template: string;
+  instructions: string;
+  allowReschedule: boolean;
+  allowCancel: boolean;
+  cancelIfUnanswered: boolean;
+};
+
 export type SeyaAgentSettings = {
   whatsappAgentEnabled: boolean;
   autoMessageOnNewLead: boolean;
@@ -208,6 +246,7 @@ export type SeyaAgentSettings = {
   offerMaps: SeyaOfferMap[];
   negotiation: SeyaNegotiation;
   recovery: SeyaRecovery;
+  confirmation: SeyaConfirmation;
   modules: SeyaModules;
 };
 
@@ -326,6 +365,12 @@ export type SeyaConversation = {
   crmStatus?: string;
   crmRecallDate?: string | null;
   crmSyncedAt?: string;
+  confirmation?: {
+    sent?: number;
+    state?: string;
+    confirmed?: boolean;
+    rescheduled?: boolean;
+  };
 };
 
 export const defaultTreatmentBriefs: SeyaTreatmentBrief[] = [
@@ -440,6 +485,7 @@ export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   offerMaps: defaultSeyaOfferMaps,
   negotiation: normalizeNegotiation({}) as SeyaNegotiation,
   recovery: normalizeRecovery({}) as SeyaRecovery,
+  confirmation: normalizeConfirmation({}) as SeyaConfirmation,
   modules: normalizeModules({}) as SeyaModules,
 };
 
@@ -846,6 +892,7 @@ export function normalizeSeyaAgentSettings(
     offerMaps: normalizeOfferMaps(value?.offerMaps),
     negotiation: normalizeNegotiation(value?.negotiation) as SeyaNegotiation,
     recovery: normalizeRecovery(value?.recovery) as SeyaRecovery,
+    confirmation: normalizeConfirmation(value?.confirmation) as SeyaConfirmation,
     modules: normalizeModules(value?.modules) as SeyaModules,
   };
 }
@@ -1158,7 +1205,7 @@ export async function loadSeyaAgentSettings(options?: {
     ? seyaFicheGaps(remote || {})
     : [UNREAD_GAP];
   let settings = normalizeSeyaAgentSettings(
-    settingsReadable ? ((remote || {}) as Partial<SeyaAgentSettings>) : {},
+    displayedSeyaSettings(settingsReadable, remote) as Partial<SeyaAgentSettings>,
   );
   if (settingsReadable && remote) {
     const repaired = repairGaillardLaserSettings(

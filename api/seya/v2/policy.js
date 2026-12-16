@@ -4,6 +4,7 @@ const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
 const { normalizeNegotiation } = require("./negotiation");
 const { normalizePriceDisclosure, selectPriceLines } = require("./price-talk");
+const { normalizeConfirmation } = require("./confirmation");
 const { normalizeRecovery } = require("./recovery");
 const { moduleAllowed } = require("./modules");
 
@@ -95,6 +96,14 @@ function policyFromCenter(center) {
       ...normalizeRecovery(seya.recovery),
       cancelGranted: moduleAllowed(seya, "recovery_cancel"),
       noShowGranted: moduleAllowed(seya, "recovery_noshow"),
+    },
+    confirmation: {
+      ...normalizeConfirmation(seya.confirmation),
+      granted: moduleAllowed(seya, "confirmation"),
+    },
+    sms: {
+      reminder48hEnabled: asRecord(settings.sms).reminder48hEnabled === true,
+      reminder24hEnabled: asRecord(settings.sms).reminder24hEnabled === true,
     },
   };
 }

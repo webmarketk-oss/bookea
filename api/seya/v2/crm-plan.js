@@ -251,6 +251,22 @@ function planCrmChange({
     nextStatus = "Acompte reçu";
     origin = "stripe";
     comment = "Acompte reçu, paiement confirmé.";
+  } else if (facts?.presenceConfirmed === true && facts?.appointmentDate) {
+    appointmentDate = String(facts.appointmentDate).slice(0, 10);
+    appointmentTime = String(facts.appointmentTime || "").slice(0, 5);
+    nextStatus = "RDV confirmé";
+    origin = "agenda";
+    comment = `Présence confirmée pour le ${appointmentDate}${appointmentTime ? ` à ${appointmentTime}` : ""}.`;
+    if (regresses(current.status, nextStatus)) {
+      return { ...base, reason: "locked" };
+    }
+    if (
+      nextStatus === current.status &&
+      current.appointmentDate === appointmentDate &&
+      (current.appointmentTime || "") === appointmentTime
+    ) {
+      return { ...base, reason: "appointment_kept" };
+    }
   } else if (facts?.appointmentRecorded === true && facts?.appointmentDate) {
     appointmentDate = String(facts.appointmentDate).slice(0, 10);
     appointmentTime = String(facts.appointmentTime || "").slice(0, 5);
