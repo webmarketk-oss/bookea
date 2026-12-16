@@ -345,10 +345,24 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     return { accepted: true, reply, action, memory: state.memory };
   }
 
+  const seenCalls = new Map();
+
   function execute(name, args = {}) {
+    const replayKey = name === "commit" ? "" : `${name}:${JSON.stringify(args || {})}`;
+    if (replayKey && seenCalls.has(replayKey)) {
+      return seenCalls.get(replayKey);
+    }
     if (args?.offer) {
       state.offer = String(args.offer);
     }
+    const output = runTool(name, args);
+    if (replayKey) {
+      seenCalls.set(replayKey, output);
+    }
+    return output;
+  }
+
+  function runTool(name, args) {
     if (name === "read_facts") {
       return readFacts(args);
     }
@@ -377,7 +391,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
   }
 
   return {
-    definitions,
+    definitions() {
+      return definitionsFor(policy);
+    },
     execute,
     noteHealth(text) {
       const classified = classifyHealthMessage(text);
@@ -399,7 +415,25 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
   };
 }
 
-function definitions() {
+function definitionsFor(policy = {}) {
+  const allowed = new Set(["read_facts", "sync_crm", "commit"]);
+  if (policy.canBook === true) {
+    allowed.add("search_slots");
+    allowed.add("hold_slot");
+  }
+  if (policy.negotiation?.quotesGranted === true || policy.negotiation?.commercialGranted === true) {
+    allowed.add("negotiate");
+  }
+  if (policy.recovery?.cancelGranted === true || policy.recovery?.noShowGranted === true) {
+    allowed.add("recover");
+  }
+  if (policy.confirmation?.granted === true) {
+    allowed.add("confirm_appointment");
+  }
+  return toolCatalog().filter((item) => allowed.has(item.name));
+}
+
+function toolCatalog() {
   return [
     {
       name: "read_facts",

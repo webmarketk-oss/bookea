@@ -70,6 +70,10 @@ async function listModelIds({ apiKey, fetchImpl }) {
 }
 
 async function chooseModel({ apiKey, fetchImpl, preferred }) {
+  const preferredId = String(preferred || process.env.SEYA_V2_MODEL || "").trim();
+  if (preferredId && QUALITY_ORDER.includes(preferredId)) {
+    return { model: preferredId, ids: [] };
+  }
   const mark = tokenMark(apiKey);
   const now = Date.now();
   if (choiceCache.model && choiceCache.mark === mark && now - choiceCache.at < CACHE_MS) {

@@ -1,5 +1,5 @@
 const { createToolbelt } = require("./tools");
-const { instructionsFor, turnInput } = require("./prompt");
+const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 
 async function decideTurn({
   policy,
@@ -28,13 +28,23 @@ async function decideTurn({
   const trace = [];
   const started = Date.now();
   let calls = 0;
+  const usage = { input: 0, output: 0, cached: 0, reasoning: 0 };
+  let measured = false;
   for (let round = 0; round < 6; round += 1) {
     const result = await complete({
       model,
       instructions: instructionsFor(policy),
+      promptCacheKey: promptCacheKey(),
       input,
       tools,
     });
+    if (result?.usage) {
+      measured = true;
+      usage.input += Number(result.usage.input) || 0;
+      usage.output += Number(result.usage.output) || 0;
+      usage.cached += Number(result.usage.cached) || 0;
+      usage.reasoning += Number(result.usage.reasoning) || 0;
+    }
     const pending = result?.calls || [];
     if (!pending.length) {
       input.push({
@@ -77,6 +87,7 @@ async function decideTurn({
           trace,
           model: model || "scripted",
           ms: Date.now() - started,
+          usage: measured ? usage : null,
           via: "v2",
         };
       }
@@ -95,6 +106,7 @@ async function decideTurn({
     health,
     model: model || "",
     ms: Date.now() - started,
+    usage: measured ? usage : null,
     via: "v2",
   };
 }

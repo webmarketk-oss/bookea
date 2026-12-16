@@ -105,7 +105,24 @@ describe("cent scénarios Seya V1 et V2", () => {
     const names = createToolbelt({ policy: { services: [], briefs: [], hours: [] }, memory: {}, agenda: {}, now: new Date(NOW) })
       .definitions()
       .map((item) => item.name);
-    assert.deepEqual(names, ["read_facts", "search_slots", "hold_slot", "sync_crm", "recover", "negotiate", "confirm_appointment", "commit"]);
+    assert.deepEqual(names, ["read_facts", "sync_crm", "commit"]);
+    const granted = createToolbelt({
+      policy: {
+        services: [],
+        briefs: [],
+        hours: [],
+        canBook: true,
+        negotiation: { quotesGranted: true, commercialGranted: true },
+        recovery: { cancelGranted: true, noShowGranted: true },
+        confirmation: { granted: true },
+      },
+      memory: {},
+      agenda: {},
+      now: new Date(NOW),
+    })
+      .definitions()
+      .map((item) => item.name);
+    assert.deepEqual(granted, ["read_facts", "search_slots", "hold_slot", "sync_crm", "recover", "negotiate", "confirm_appointment", "commit"]);
     assert.equal(names.some((name) => /send|whatsapp|stripe|email|pay|write/i.test(name)), false);
   });
 });

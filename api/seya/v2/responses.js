@@ -64,7 +64,7 @@ function readUsage(payload) {
   };
 }
 
-async function createResponse({ apiKey, model, instructions, input, tools, fetchImpl, reasoning }) {
+async function createResponse({ apiKey, model, instructions, input, tools, fetchImpl, reasoning, promptCacheKey }) {
   const body = {
     model,
     instructions,
@@ -74,6 +74,9 @@ async function createResponse({ apiKey, model, instructions, input, tools, fetch
   if (reasoning) {
     body.reasoning = { effort: reasoning === true ? "low" : reasoning };
   }
+  if (promptCacheKey) {
+    body.prompt_cache_key = String(promptCacheKey);
+  }
   const post = (payload) => (fetchImpl || fetch)("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
@@ -82,12 +85,24 @@ async function createResponse({ apiKey, model, instructions, input, tools, fetch
     },
     body: JSON.stringify(payload),
   });
-  let response = await post(body);
-  let payload = await response.json().catch(() => ({}));
-  if (!response.ok && body.reasoning && /reasoning|unsupported|unknown parameter/i.test(String(payload?.error?.message || ""))) {
-    delete body.reasoning;
+  let response;
+  let payload = {};
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     response = await post(body);
     payload = await response.json().catch(() => ({}));
+    if (response.ok) {
+      break;
+    }
+    const message = String(payload?.error?.message || "");
+    if (body.prompt_cache_key && /prompt_cache_key|unknown parameter|unsupported/i.test(message)) {
+      delete body.prompt_cache_key;
+      continue;
+    }
+    if (body.reasoning && /reasoning|unsupported|unknown parameter/i.test(message)) {
+      delete body.reasoning;
+      continue;
+    }
+    break;
   }
   if (!response.ok) {
     const error = new Error(payload?.error?.message || "responses_failed");
