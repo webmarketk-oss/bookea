@@ -263,6 +263,9 @@ async function runTurn({ policy, seya, body, agenda, env }) {
       clearModelCache();
       modelError = publicModelError(error);
     }
+    if (!runner && !modelError) {
+      modelError = "Aucune clé modèle n'est configurée. La réponse affichée est l'aperçu de secours, pas le modèle premium.";
+    }
   }
   let preview = !runner;
   let v2;

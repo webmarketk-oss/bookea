@@ -28,7 +28,13 @@ type CrmPlan = {
   notification?: CrmNotice | null;
   lead?: { history?: Array<{ at?: string; origin?: string; from?: string; to?: string; note?: string }> };
 };
-type Line = { author: "lead" | "v2" | "v1"; text: string };
+type Line = {
+  author: "lead" | "v2" | "v1";
+  text: string;
+  model?: string;
+  ms?: number;
+  modelError?: string;
+};
 type QuoteAdvantage = { at?: string; origin?: string; kind?: string; label?: string; percent?: number; amount?: number | null; sessions?: number };
 type QuoteSheet = {
   care?: string;
@@ -78,6 +84,7 @@ type Turn = {
 
 const LAB_KEY = "seya-v2-memory-lab";
 const THREAD_KEY = "seya-v2-thread";
+const SCENE_KEY = "seya-v2-scene";
 const SUPABASE_READY = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL) && !String(process.env.NEXT_PUBLIC_SUPABASE_URL).includes("placeholder");
 
 function readLab(centerId: string) {
@@ -105,6 +112,37 @@ function writeThread(centerId: string, lines: Line[]) {
     sessionStorage.setItem(THREAD_KEY, JSON.stringify(all));
   } catch {
     // Le fil reste affiché dans la page.
+  }
+}
+
+function readScene(centerId: string) {
+  const fallback = { trial: "recorded", engine: "preview", appointmentDate: "", appointmentTime: "" };
+  try {
+    const all = JSON.parse(sessionStorage.getItem(SCENE_KEY) || "{}") as Record<string, typeof fallback>;
+    const scene = all[centerId];
+    if (!scene) return fallback;
+    return {
+      trial: scene.trial === "performance" || scene.trial === "business" ? scene.trial : "recorded",
+      engine: scene.engine === "premium" ? "premium" : "preview",
+      appointmentDate: String(scene.appointmentDate || ""),
+      appointmentTime: String(scene.appointmentTime || ""),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function writeScene(
+  centerId: string,
+  scene: { trial: string; engine: string; appointmentDate: string; appointmentTime: string },
+) {
+  if (!centerId) return;
+  try {
+    const all = JSON.parse(sessionStorage.getItem(SCENE_KEY) || "{}") as Record<string, unknown>;
+    all[centerId] = scene;
+    sessionStorage.setItem(SCENE_KEY, JSON.stringify(all));
+  } catch {
+    // Le choix reste dans la page.
   }
 }
 
@@ -173,6 +211,15 @@ export default function SeyaV2Page() {
   }, []);
 
   useEffect(() => {
+    if (!centerId) return;
+    const scene = readScene(centerId);
+    setTrial(scene.trial);
+    setEngine(scene.engine);
+    setAppointmentDate(scene.appointmentDate);
+    setAppointmentTime(scene.appointmentTime);
+  }, [centerId]);
+
+  useEffect(() => {
     if (!centerId || allowed !== true) return;
     let alive = true;
     void post({ action: "center", centerId }).then((payload) => {
@@ -238,8 +285,14 @@ export default function SeyaV2Page() {
     const nextThread = [
       ...thread,
       { author: "lead" as const, text: message },
-      { author: "v2" as const, text: String(payload.v2?.reply || "") },
-      { author: "v1" as const, text: String(payload.v1?.reply || "") },
+      {
+        author: "v2" as const,
+        text: String(payload.v2?.reply || ""),
+        model: String(payload.v2?.model || ""),
+        ms: typeof payload.v2?.ms === "number" ? payload.v2.ms : undefined,
+        modelError: payload.v2?.modelError ? String(payload.v2.modelError) : undefined,
+      },
+      { author: "v1" as const, text: String(payload.v1?.reply || ""), ms: typeof payload.v1?.ms === "number" ? payload.v1.ms : undefined },
     ];
     setThread(nextThread);
     writeThread(centerId, nextThread);
@@ -257,6 +310,10 @@ export default function SeyaV2Page() {
     writeThread(centerId, []);
     writeLab(centerId, null);
   }
+
+  const conversationOpen = thread.some((line) => line.author === "lead");
+  const trialLabel = trial === "business" ? "Essai Business" : trial === "performance" ? "Essai Performance" : "Réglages enregistrés";
+  const engineLabel = engine === "premium" ? "Modèle premium" : "Aperçu rapide";
 
   return (
     <main className="min-h-screen bg-[#f4f7fb] text-slate-950">
@@ -325,7 +382,16 @@ export default function SeyaV2Page() {
               </p>
               <label className="block text-sm">
                 Scène d&apos;essai
-                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" value={trial} onChange={(event) => setTrial(event.target.value)}>
+                <select
+                  className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base disabled:bg-slate-50"
+                  value={trial}
+                  disabled={conversationOpen}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setTrial(next);
+                    writeScene(centerId, { trial: next, engine, appointmentDate, appointmentTime });
+                  }}
+                >
                   <option value="recorded">Réglages enregistrés</option>
                   <option value="performance">Essai Performance</option>
                   <option value="business">Essai Business</option>
@@ -333,25 +399,54 @@ export default function SeyaV2Page() {
               </label>
               <label className="block text-sm">
                 Moteur
-                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" value={engine} onChange={(event) => setEngine(event.target.value)}>
+                <select
+                  className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base disabled:bg-slate-50"
+                  value={engine}
+                  disabled={conversationOpen}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setEngine(next);
+                    writeScene(centerId, { trial, engine: next, appointmentDate, appointmentTime });
+                  }}
+                >
                   <option value="preview">Aperçu rapide, sans appel au modèle</option>
-                  <option value="premium">Modèle premium, un appel pour ce message</option>
+                  <option value="premium">Modèle premium, pour toute la conversation</option>
                 </select>
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-sm">
                   Rendez-vous fictif
-                  <input className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" type="date" value={appointmentDate} onChange={(event) => setAppointmentDate(event.target.value)} />
+                  <input
+                    className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base"
+                    type="date"
+                    value={appointmentDate}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setAppointmentDate(next);
+                      writeScene(centerId, { trial, engine, appointmentDate: next, appointmentTime });
+                    }}
+                  />
                 </label>
                 <label className="block text-sm">
                   Heure
-                  <input className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" type="time" value={appointmentTime} onChange={(event) => setAppointmentTime(event.target.value)} />
+                  <input
+                    className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base"
+                    type="time"
+                    value={appointmentTime}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setAppointmentTime(next);
+                      writeScene(centerId, { trial, engine, appointmentDate, appointmentTime: next });
+                    }}
+                  />
                 </label>
               </div>
               <p className="text-xs text-slate-500">
-                {trial === "recorded"
-                  ? "Seya utilise uniquement les droits enregistrés pour ce centre."
-                  : "Cette scène ouvre les options de la formule pour ce message. Les plafonds, horaires et textes restent ceux du centre. Rien n'est enregistré."}
+                {conversationOpen
+                  ? `${trialLabel} et ${engineLabel} restent actifs pour tous les messages. Efface l'essai pour en changer.`
+                  : trial === "recorded"
+                    ? "Seya utilise les droits enregistrés. Ce choix vaudra pour toute la conversation."
+                    : "Cette scène ouvre les options de la formule pour toute la conversation. Les plafonds, horaires et textes restent ceux du centre. Rien n'est enregistré."}
               </p>
               <p className="text-sm text-slate-500">
                 Confirmation : {confirmationSettings?.enabled ? `active, ${confirmationSettings.delayHours ?? 48} h avant, second rappel ${confirmationSettings.secondReminder ? "oui" : "non"}, déplacement ${confirmationSettings.allowReschedule ? "oui" : "non"}, annulation ${confirmationSettings.allowCancel ? "oui" : "non"}` : "désactivée pour ce centre"}
@@ -364,7 +459,17 @@ export default function SeyaV2Page() {
               </p>
               <label className="block text-sm">
                 Message de la cliente
-                <textarea className="mt-1 h-32 w-full rounded-xl border border-slate-200 p-2 text-base" value={text} onChange={(event) => setText(event.target.value)} />
+                <textarea
+                  className="mt-1 h-32 w-full rounded-xl border border-slate-200 p-2 text-base"
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
               </label>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <button className="w-full rounded-full bg-violet-600 px-4 py-3 text-sm text-white disabled:opacity-50 sm:w-auto" type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
@@ -383,6 +488,13 @@ export default function SeyaV2Page() {
                   {thread.length ? thread.map((line, index) => (
                     <p key={`${line.author}-${index}`} className="whitespace-pre-wrap text-sm">
                       <span className="font-medium">{line.author === "lead" ? "Prospect" : line.author === "v2" ? "Seya V2" : "Seya V1"}.</span> {line.text}
+                      {line.author !== "lead" && (line.model || line.ms != null) ? (
+                        <span className="mt-1 block text-xs text-slate-500">
+                          {line.model ? line.model : line.author === "v1" ? "Seya actuelle" : "modèle non indiqué"}
+                          {line.ms != null ? ` · ${line.ms} ms` : ""}
+                        </span>
+                      ) : null}
+                      {line.modelError ? <span className="mt-1 block text-xs text-amber-700">{line.modelError}</span> : null}
                     </p>
                   )) : <p className="text-sm text-slate-500">Le fil de l&apos;essai apparaîtra ici, tour après tour.</p>}
                 </div>

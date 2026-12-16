@@ -37,7 +37,7 @@ function instructionsFor(policy) {
 
 function turnInput({ policy, memory, text, history, offer }) {
   const thread = (history || [])
-    .slice(-30)
+    .slice(-64)
     .map((item) => `${item.author === "lead" ? "Prospect" : "Seya"} : ${String(item.text || "").slice(0, 2000)}`)
     .join("\n");
   return [
