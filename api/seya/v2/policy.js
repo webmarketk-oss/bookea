@@ -3,6 +3,7 @@ const { centerNotifyEmails } = require("../center-notify");
 const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
 const { normalizeNegotiation } = require("./negotiation");
+const { normalizePriceDisclosure, selectPriceLines } = require("./price-talk");
 const { normalizeRecovery } = require("./recovery");
 const { moduleAllowed } = require("./modules");
 
@@ -75,6 +76,7 @@ function policyFromCenter(center) {
       template: String(item?.template || "").trim(),
     })),
     centerInstructions: storedBrief && !isLegacyGeneralBrief(storedBrief) ? storedBrief : "",
+    priceDisclosure: normalizePriceDisclosure(seya.priceDisclosure),
     centerProfile: asRecord(seya.centerProfile),
     depositLinks: asList(publicSettings.depositLinks)
       .filter((item) => item && item.active !== false && String(item.url || "").trim())
@@ -129,26 +131,8 @@ function briefForOffer(policy, offer) {
   );
 }
 
-function priceLines(policy, offer) {
-  const lines = [];
-  const service = serviceForOffer(policy, offer);
-  if (service?.price != null && Number.isFinite(service.price)) {
-    lines.push(`${service.name} : ${service.price} €`);
-  }
-  if (service?.depositEnabled && service.depositAmount != null) {
-    lines.push(`Acompte ${service.name} : ${service.depositAmount} €`);
-  }
-  const brief = briefForOffer(policy, offer) || null;
-  const briefs = brief ? [brief] : policy.briefs;
-  for (const item of briefs) {
-    for (const [key, value] of Object.entries(item.pricing || {})) {
-      const text = String(value || "").trim();
-      if (text) {
-        lines.push(`${item.name || "Soin"} ${key} : ${text}`);
-      }
-    }
-  }
-  return lines;
+function priceLines(policy, offer, text = "") {
+  return selectPriceLines({ policy, offer, text }).lines;
 }
 
 function hoursLine(policy) {

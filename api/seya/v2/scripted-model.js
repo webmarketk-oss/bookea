@@ -1,3 +1,5 @@
+const { speakPrices } = require("./price-talk");
+
 function plain(text) {
   return String(text || "")
     .toLowerCase()
@@ -76,6 +78,7 @@ function scriptedComplete({ input }) {
   if (!done.sync_crm) {
     return call("sync_crm", { status: "" });
   }
+  const facts = done.read_facts;
   const recoveryCue = /annul|no show|no-show|pas venue|absente|absent/;
   if (recoveryCue.test(value) && !done.recover) {
     if (facts.missionCanBook && !done.search_slots) {
@@ -88,7 +91,6 @@ function scriptedComplete({ input }) {
     const kind = /seance offerte/.test(value) ? "sessions" : /plusieurs fois|paiement/.test(value) ? "payment" : /cher/.test(value) ? "discount" : "none";
     return call("negotiate", { kind, percent: kind === "discount" ? 50 : 0, sessions: 1 });
   }
-  const facts = done.read_facts;
   const stop =
     facts.stopped ||
     /ne m.ecrivez plus|ne plus m.ecrire|ne me contactez plus|ne m.envoyez plus|arretez|stop\b|plus de messages|plus rien/.test(value);
@@ -126,8 +128,9 @@ function scriptedComplete({ input }) {
   }
   const parts = [];
   const patch = { questionsAsked: [], factsTold: [], objections: [], hesitations: [], cares: [] };
-  if (/combien|prix|tarif|cher/.test(value)) {
-    parts.push(facts.prices?.length ? `Le tarif enregistré pour ce centre est ${facts.prices[0]}.` : "Le tarif de cette offre n'est pas encore enregistré. Je le vérifie auprès de l'équipe.");
+  const asksTariff = /combien|prix|tarif|cher/.test(value);
+  if (asksTariff) {
+    parts.push(speakPrices(facts.prices));
     patch.questionsAsked.push("tarif");
   }
   if (/samedi/.test(value)) {
@@ -167,6 +170,9 @@ function scriptedComplete({ input }) {
   if (slot) {
     parts.push(`Je peux vous proposer ${slot.label}. Ce créneau n'est pas encore enregistré.`);
     patch.stage = "offer_slots";
+  }
+  if (asksTariff && !slot && !/samedi/.test(value) && facts.nextQuestion) {
+    parts.push(facts.nextQuestion);
   }
   if (!parts.length) {
     parts.push(facts.known ? "Je reprends là où nous en étions." : "Dites-moi ce que vous souhaitez éclaircir.");

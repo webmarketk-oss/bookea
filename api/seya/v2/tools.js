@@ -5,7 +5,8 @@ const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
 const { applyMemoryPatch, knownSummary } = require("./memory");
-const { briefForOffer, hoursLine, priceLines, serviceForOffer } = require("./policy");
+const { selectPriceLines } = require("./price-talk");
+const { briefForOffer, hoursLine, serviceForOffer } = require("./policy");
 
 function slotId(slot) {
   return `${String(slot?.date || "").slice(0, 10)}|${String(slot?.time || "").slice(0, 5)}`;
@@ -106,9 +107,10 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
     return { slots };
   }
 
-  function readFacts(args = {}) {
-    const offer = String(args.offer || state.offer || "");
-    const lines = priceLines(policy, offer);
+  function readFacts() {
+    const offer = String(state.offer || "");
+    const plan = selectPriceLines({ policy, offer, text: turnText });
+    const lines = plan.lines;
     const brief = briefForOffer(policy, offer);
     const service = serviceForOffer(policy, offer);
     const deposits = [];
@@ -130,6 +132,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text })
       missionCanBook: policy.canBook,
       stopped: Boolean(state.memory.stopped),
       prices: lines,
+      withheldPrices: plan.withheld,
+      priceMode: plan.mode,
+      nextQuestion: plan.nextQuestion,
       address: policy.address || "",
       hours: hoursLine(policy),
       saturdayOpen: Boolean(saturday && !saturday.closed),

@@ -22,6 +22,7 @@ import {
 } from "@/api/seya/mission";
 import { mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch } from "@/api/seya/settings-patch";
 import { normalizeNegotiation } from "@/api/seya/v2/negotiation";
+import { normalizePriceDisclosure } from "@/api/seya/v2/price-talk";
 import { normalizeRecovery } from "@/api/seya/v2/recovery";
 import { normalizeModules } from "@/api/seya/v2/modules";
 import { mutateCenterSettings } from "@/api/seya/settings-write";
@@ -184,6 +185,11 @@ export type SeyaNegotiation = {
   paymentOptions: string;
 };
 
+export type SeyaPriceDisclosure = {
+  mode: "discovery_first" | "packages_on_request" | "all_relevant" | "center_instructions";
+  instructions: string;
+};
+
 export type SeyaAgentSettings = {
   whatsappAgentEnabled: boolean;
   autoMessageOnNewLead: boolean;
@@ -196,6 +202,7 @@ export type SeyaAgentSettings = {
   relanceDays: number[];
   relances: SeyaRelance[];
   brief: string;
+  priceDisclosure: SeyaPriceDisclosure;
   centerProfile: SeyaCenterProfile;
   treatmentBriefs: SeyaTreatmentBrief[];
   offerMaps: SeyaOfferMap[];
@@ -427,6 +434,7 @@ export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   relanceDays: [1, 5, 14],
   relances: normalizeSeyaRelances({}),
   brief: COMMON_SEYA_GENERAL_BRIEF,
+  priceDisclosure: normalizePriceDisclosure({}) as SeyaPriceDisclosure,
   centerProfile: { ...emptySeyaCenterProfile },
   treatmentBriefs: defaultTreatmentBriefs,
   offerMaps: defaultSeyaOfferMaps,
@@ -832,6 +840,7 @@ export function normalizeSeyaAgentSettings(
     relanceDays: flags.relanceDays,
     relances: flags.relances,
     brief: normalizeGeneralBrief(value?.brief),
+    priceDisclosure: normalizePriceDisclosure(value?.priceDisclosure) as SeyaPriceDisclosure,
     centerProfile: normalizeCenterProfile(value?.centerProfile),
     treatmentBriefs: normalizeTreatmentBriefs(value?.treatmentBriefs),
     offerMaps: normalizeOfferMaps(value?.offerMaps),

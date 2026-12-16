@@ -108,6 +108,7 @@ const STICKY_SEYA_KEYS = [
   "negotiation",
   "recovery",
   "modules",
+  "priceDisclosure",
 ];
 
 function keepFilledSeya(current, incoming) {

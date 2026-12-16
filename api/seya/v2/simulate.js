@@ -270,6 +270,7 @@ function publicPolicy(policy) {
       freeSessions: policy.negotiation?.freeSessions || 0,
       stackAdvantages: policy.negotiation?.stackAdvantages === true,
     },
+    priceDisclosure: policy.priceDisclosure?.mode || "packages_on_request",
   };
 }
 

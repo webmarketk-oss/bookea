@@ -120,6 +120,7 @@ export default function SeyaV2Page() {
   const [whatsappEnabled, setWhatsappEnabled] = useState<boolean | null>(null);
   const [hasInstructions, setHasInstructions] = useState(false);
   const [negotiation, setNegotiation] = useState<{ enabled?: boolean; maxDiscountPercent?: number; freeSessions?: number; stackAdvantages?: boolean } | null>(null);
+  const [priceDisclosure, setPriceDisclosure] = useState("");
   const [thread, setThread] = useState<Line[]>([]);
   const [text, setText] = useState("C'est combien, et je peux venir jeudi après 18h ?");
   const [memory, setMemory] = useState<Record<string, unknown> | null>(null);
@@ -167,6 +168,7 @@ export default function SeyaV2Page() {
       setWhatsappEnabled(typeof payload.policy.whatsappEnabled === "boolean" ? payload.policy.whatsappEnabled : null);
       setHasInstructions(payload.policy.hasInstructions === true);
       setNegotiation(payload.policy.negotiation || null);
+      setPriceDisclosure(String(payload.policy.priceDisclosure || ""));
       setMemory(readLab(centerId));
       setThread(readThread(centerId));
       setTurn(null);
@@ -284,6 +286,9 @@ export default function SeyaV2Page() {
               <p className="text-sm text-slate-500">Consignes du centre : {hasInstructions ? "oui" : "aucune consigne propre"}</p>
               <p className="text-sm text-slate-500">
                 Négociation : {negotiation?.enabled ? `active, remise max ${negotiation.maxDiscountPercent ?? 0} %, ${negotiation.freeSessions ?? 0} séance offerte, cumul ${negotiation.stackAdvantages ? "oui" : "non"}` : "non activée pour ce centre"}
+              </p>
+              <p className="text-sm text-slate-500">
+                Tarifs : {priceDisclosure === "discovery_first" ? "d'abord l'offre découverte" : priceDisclosure === "all_relevant" ? "tous les tarifs pertinents" : priceDisclosure === "center_instructions" ? "consignes du centre" : "cures seulement sur demande"}
               </p>
               <p className="text-sm text-slate-500">
                 Destinataires e-mail : {notifyCount == null ? "…" : notifyCount}

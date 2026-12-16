@@ -2023,6 +2023,56 @@ export default function SeyaCrmPage() {
           </button>
         </div>
 
+        <div className="mt-5 rounded-2xl border border-violet-100 bg-violet-50/40 p-4">
+          <p className="text-xs font-semibold text-violet-900">Communication des tarifs</p>
+          <p className="mt-1 text-xs font-medium leading-4 text-slate-500">
+            Seya part de l&apos;offre du formulaire. Un bilan ou une séance découverte est annoncé en premier.
+            Le prix d&apos;une cure, d&apos;un forfait ou d&apos;un traitement complet n&apos;est donné que s&apos;il est demandé,
+            sauf si ce centre choisit de tout annoncer.
+          </p>
+          <label className="mt-3 grid gap-1">
+            <span className="text-xs font-medium text-slate-500">Règle de ce centre</span>
+            <select
+              value={agentSettings.priceDisclosure?.mode || "packages_on_request"}
+              onChange={(event) =>
+                setAgentSettings((current) => ({
+                  ...current,
+                  priceDisclosure: {
+                    mode: event.target.value as NonNullable<SeyaAgentSettings["priceDisclosure"]>["mode"],
+                    instructions: current.priceDisclosure?.instructions || "",
+                  },
+                }))
+              }
+              onBlur={persistCurrentAgentSettings}
+              className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-medium outline-none focus:border-violet-500"
+            >
+              <option value="discovery_first">Communiquer d&apos;abord uniquement le tarif de l&apos;offre découverte</option>
+              <option value="packages_on_request">Communiquer les tarifs des cures seulement sur demande explicite</option>
+              <option value="all_relevant">Communiquer directement tous les tarifs pertinents</option>
+              <option value="center_instructions">Suivre les instructions commerciales de ce centre</option>
+            </select>
+          </label>
+          <label className="mt-3 grid gap-1">
+            <span className="text-xs font-medium text-slate-500">Instructions commerciales sur les tarifs</span>
+            <textarea
+              value={agentSettings.priceDisclosure?.instructions || ""}
+              onChange={(event) =>
+                setAgentSettings((current) => ({
+                  ...current,
+                  priceDisclosure: {
+                    mode: current.priceDisclosure?.mode || "packages_on_request",
+                    instructions: event.target.value,
+                  },
+                }))
+              }
+              onBlur={persistCurrentAgentSettings}
+              rows={3}
+              placeholder="Exemple : annoncer le bilan offert, puis proposer un rappel. Ne pas citer la cure tant qu'on ne la demande pas."
+              className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium leading-5 text-slate-700 outline-none focus:border-violet-500"
+            />
+          </label>
+        </div>
+
         <div className="mt-5">
           <p className="text-xs font-medium text-slate-500">
             Prix et discours par soin
