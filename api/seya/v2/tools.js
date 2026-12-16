@@ -8,7 +8,17 @@ function slotId(slot) {
   return `${String(slot?.date || "").slice(0, 10)}|${String(slot?.time || "").slice(0, 5)}`;
 }
 
-function createToolbelt({ policy, memory, agenda, now, holds }) {
+function depositFact(link, simulator) {
+  const message = String(link?.message || "").trim();
+  const url = String(link?.url || "").trim();
+  const looksLikeLink = /^https?:\/\//i.test(message) || /^https?:\/\//i.test(url);
+  if (simulator && looksLikeLink) {
+    return `${link.name || "Acompte"} : montant indiqué sur la fiche. Aucun lien de paiement n'est envoyé depuis le simulateur.`;
+  }
+  return `${link.name || "Acompte"} : ${message || url}`;
+}
+
+function createToolbelt({ policy, memory, agenda, now, holds, simulator }) {
   const offered = [];
   const sharedHolds = holds || new Set();
   let hold = null;
@@ -78,7 +88,7 @@ function createToolbelt({ policy, memory, agenda, now, holds }) {
       deposits.push({ name: service.name, amount: `${service.depositAmount} €` });
     }
     for (const link of policy.depositLinks || []) {
-      deposits.push({ name: link.name, amount: link.message || link.url });
+      deposits.push({ name: link.name, amount: depositFact(link, simulator) });
     }
     facts = [
       ...lines,

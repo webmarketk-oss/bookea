@@ -44,20 +44,23 @@ function readOutput(payload) {
   return { calls, message: texts.join("\n").trim() };
 }
 
-async function createResponse({ apiKey, model, instructions, input, tools, fetchImpl }) {
+async function createResponse({ apiKey, model, instructions, input, tools, fetchImpl, reasoning }) {
+  const body = {
+    model,
+    instructions,
+    input: toResponsesInput(input),
+    tools: (tools || []).map(toResponsesTool),
+  };
+  if (reasoning) {
+    body.reasoning = { effort: reasoning === true ? "low" : reasoning };
+  }
   const response = await (fetchImpl || fetch)("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      model,
-      instructions,
-      input: toResponsesInput(input),
-      tools: (tools || []).map(toResponsesTool),
-      reasoning: { effort: "low" },
-    }),
+    body: JSON.stringify(body),
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {

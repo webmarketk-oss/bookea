@@ -1,5 +1,8 @@
 /** Les clés sb_publishable_ / sb_secret_ ne sont pas des JWT. */
-export function isPublishableSupabaseKey(key: string) {
+export function isPublishableSupabaseKey(key: string | null | undefined) {
+  if (typeof key !== "string" || !key) {
+    return false;
+  }
   return key.startsWith("sb_publishable_") || key.startsWith("sb_secret_");
 }
 

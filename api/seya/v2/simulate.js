@@ -1,9 +1,46 @@
 const { applyLeadReply, pickSlotsForState } = require("../agent");
 const { decideTurn } = require("./decide");
-const { chooseModel } = require("./models");
+const { readLabMemory, writeLabMemory } = require("./memory-lab");
+const { chooseModel, modelUsesReasoning } = require("./models");
 const { policyFromCenter } = require("./policy");
 const { createResponse } = require("./responses");
 const { scriptedComplete } = require("./scripted-model");
+
+const WRITE_METHODS = new Set(["insert", "update", "delete", "upsert"]);
+
+function readOnlyQuery(query) {
+  return new Proxy(query, {
+    get(target, prop, receiver) {
+      if (WRITE_METHODS.has(String(prop))) {
+        return () => Promise.reject(new Error("simulator_readonly"));
+      }
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function") {
+        return value;
+      }
+      return (...args) => {
+        const result = value.apply(target, args);
+        if (result && typeof result === "object" && typeof result.insert === "function") {
+          return readOnlyQuery(result);
+        }
+        return result;
+      };
+    },
+  });
+}
+
+function readOnlySupabase(client) {
+  if (!client || client.__simulatorReadonly) {
+    return client;
+  }
+  return {
+    __simulatorReadonly: true,
+    auth: client.auth,
+    from(table) {
+      return readOnlyQuery(client.from(table));
+    },
+  };
+}
 
 function supabaseClient(req) {
   const { createClient } = require("@supabase/supabase-js");
@@ -124,6 +161,7 @@ async function liveComplete(env) {
         apiKey,
         model: chosen.model,
         fetchImpl,
+        reasoning: modelUsesReasoning(chosen.model) ? "low" : false,
         ...input,
       }),
   };
@@ -134,6 +172,8 @@ async function runTurn({ policy, seya, body, agenda, env }) {
   const text = String(body.text || "");
   const history = Array.isArray(body.messages) ? body.messages : [];
   const offer = String(body.offer || "");
+  const prospectKey = String(body.prospectKey || "");
+  const memory = body.memory || (prospectKey ? readLabMemory(policy.centerId, prospectKey) : null);
   const v1 = v1Reply({ policy, seya, text, history, agenda, now, offer });
   let runner = null;
   let modelError = "";
@@ -145,7 +185,7 @@ async function runTurn({ policy, seya, body, agenda, env }) {
   const preview = !runner;
   const v2 = await decideTurn({
     policy,
-    memory: body.memory,
+    memory,
     text,
     history,
     offer,
@@ -153,7 +193,11 @@ async function runTurn({ policy, seya, body, agenda, env }) {
     now,
     model: runner?.model || "scripted-preview",
     complete: runner?.complete || scriptedComplete,
+    simulator: true,
   });
+  if (prospectKey) {
+    writeLabMemory(policy.centerId, prospectKey, v2.memory || null);
+  }
   return {
     center: { id: policy.centerId, name: policy.centerName, mission: policy.mission },
     offer,
@@ -186,7 +230,7 @@ async function handleSimulate(req, res, deps = {}) {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "method_not_allowed" });
   }
-  const supabase = deps.supabase || supabaseClient(req);
+  const supabase = readOnlySupabase(deps.supabase || supabaseClient(req));
   if (!supabase) {
     return res.status(503).json({ error: "supabase_unavailable" });
   }
@@ -230,3 +274,4 @@ module.exports = handleSimulate;
 module.exports.handleSimulate = handleSimulate;
 module.exports.runTurn = runTurn;
 module.exports.v1Reply = v1Reply;
+module.exports.readOnlySupabase = readOnlySupabase;

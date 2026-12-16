@@ -13,6 +13,28 @@ type Turn = {
   hold?: { label?: string; recorded?: boolean } | null;
 };
 
+const LAB_KEY = "seya-v2-memory-lab";
+const SUPABASE_READY = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL) && !String(process.env.NEXT_PUBLIC_SUPABASE_URL).includes("placeholder");
+
+function readLab(centerId: string) {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(LAB_KEY) || "{}") as Record<string, Record<string, unknown>>;
+    return all[centerId] || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLab(centerId: string, memory: Record<string, unknown> | null) {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(LAB_KEY) || "{}") as Record<string, unknown>;
+    all[centerId] = memory;
+    sessionStorage.setItem(LAB_KEY, JSON.stringify(all));
+  } catch {
+    // La mémoire reste dans la page si le navigateur bloque le stockage.
+  }
+}
+
 export default function SeyaV2Page() {
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [centers, setCenters] = useState<Center[]>([]);
@@ -27,6 +49,10 @@ export default function SeyaV2Page() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!SUPABASE_READY) {
+      setAllowed(false);
+      return;
+    }
     let alive = true;
     void (async () => {
       const admin = await loadIsBookeaAdmin();
@@ -52,7 +78,7 @@ export default function SeyaV2Page() {
       setOffers(names);
       setOffer(names[0] || "");
       setMission(payload.policy.mission || "");
-      setMemory(null);
+      setMemory(readLab(centerId));
       setTurn(null);
     });
     return () => {
@@ -69,6 +95,7 @@ export default function SeyaV2Page() {
       offer,
       text,
       memory,
+      prospectKey: "session-navigateur",
       messages: [],
     });
     setBusy(false);
@@ -77,27 +104,35 @@ export default function SeyaV2Page() {
       return;
     }
     setTurn(payload);
-    setMemory(payload.memory || null);
+    const nextMemory = (payload.memory as Record<string, unknown> | null) || null;
+    setMemory(nextMemory);
+    writeLab(centerId, nextMemory);
   }
 
   return (
     <main className="min-h-screen bg-[#f4f7fb] text-slate-950">
-      <div className="mx-auto max-w-6xl space-y-6 p-8">
+      <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
         <header>
           <p className="text-sm font-medium text-violet-600">Bookéa Admin</p>
-          <h1 className="mt-1 text-2xl font-semibold">Simulateur Seya V2</h1>
+          <h1 className="mt-1 text-xl font-semibold sm:text-2xl">Simulateur Seya V2</h1>
           <p className="mt-3 max-w-3xl text-sm text-slate-500">
             Conversation fictive. Aucun WhatsApp, aucun acompte et aucun rendez-vous réel n&apos;est créé.
+            La mémoire de test reste dans cet onglet, pas dans la base de production.
           </p>
         </header>
-        {allowed === null ? <p className="text-sm text-slate-500">Vérification de l&apos;accès…</p> : null}
-        {allowed === false ? <p className="text-sm text-slate-500">Cet espace est réservé aux administrateurs Bookéa.</p> : null}
-        {allowed ? (
+        {!SUPABASE_READY ? (
+          <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            Ce Preview n&apos;a pas encore la configuration Supabase. La connexion administrateur et le modèle ne peuvent pas démarrer.
+          </p>
+        ) : null}
+        {SUPABASE_READY && allowed === null ? <p className="text-sm text-slate-500">Vérification de l&apos;accès…</p> : null}
+        {SUPABASE_READY && allowed === false ? <p className="text-sm text-slate-500">Cet espace est réservé aux administrateurs Bookéa.</p> : null}
+        {SUPABASE_READY && allowed ? (
           <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
             <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5">
               <label className="block text-sm">
                 Centre
-                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2" value={centerId} onChange={(event) => setCenterId(event.target.value)}>
+                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" value={centerId} onChange={(event) => setCenterId(event.target.value)}>
                   {centers.map((center) => (
                     <option key={center.id} value={center.id}>{center.name}</option>
                   ))}
@@ -105,7 +140,7 @@ export default function SeyaV2Page() {
               </label>
               <label className="block text-sm">
                 Offre
-                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2" value={offer} onChange={(event) => setOffer(event.target.value)}>
+                <select className="mt-1 w-full rounded-xl border border-slate-200 p-2 text-base" value={offer} onChange={(event) => setOffer(event.target.value)}>
                   {offers.map((name) => (
                     <option key={name} value={name}>{name}</option>
                   ))}
@@ -114,9 +149,9 @@ export default function SeyaV2Page() {
               <p className="text-sm text-slate-500">Mission enregistrée : {mission || "…"}</p>
               <label className="block text-sm">
                 Message de la cliente
-                <textarea className="mt-1 h-32 w-full rounded-xl border border-slate-200 p-2" value={text} onChange={(event) => setText(event.target.value)} />
+                <textarea className="mt-1 h-32 w-full rounded-xl border border-slate-200 p-2 text-base" value={text} onChange={(event) => setText(event.target.value)} />
               </label>
-              <button className="rounded-full bg-violet-600 px-4 py-2 text-sm text-white disabled:opacity-50" type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
+              <button className="w-full rounded-full bg-violet-600 px-4 py-3 text-sm text-white disabled:opacity-50 sm:w-auto" type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
                 {busy ? "Simulation…" : "Envoyer dans le simulateur"}
               </button>
               {error ? <p className="text-sm text-red-600">{error}</p> : null}

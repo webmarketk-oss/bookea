@@ -1,4 +1,9 @@
 const QUALITY_ORDER = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-4o"];
+const REASONING_MODELS = new Set(["gpt-6.3-astra", "gpt-6.2-sol"]);
+
+function modelUsesReasoning(id) {
+  return REASONING_MODELS.has(String(id || "").trim());
+}
 
 function chooseListedModel(ids, preferred = "") {
   const available = new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean));
@@ -30,7 +35,9 @@ async function chooseModel({ apiKey, fetchImpl, preferred }) {
 
 module.exports = {
   QUALITY_ORDER,
+  REASONING_MODELS,
   chooseListedModel,
   chooseModel,
   listModelIds,
+  modelUsesReasoning,
 };

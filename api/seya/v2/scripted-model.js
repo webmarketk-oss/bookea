@@ -74,7 +74,9 @@ function scriptedComplete({ input }) {
     return call("read_facts", { offer: "" });
   }
   const facts = done.read_facts;
-  const stop = facts.stopped || /ne m.ecrivez plus|arretez|stop\b|ne me contactez plus/.test(value);
+  const stop =
+    facts.stopped ||
+    /ne m.ecrivez plus|ne plus m.ecrire|ne me contactez plus|ne m.envoyez plus|arretez|stop\b|plus de messages|plus rien/.test(value);
   if (stop) {
     return call("commit", {
       action: "stop",

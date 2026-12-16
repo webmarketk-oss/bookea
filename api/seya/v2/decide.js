@@ -12,8 +12,9 @@ async function decideTurn({
   complete,
   model,
   holds,
+  simulator,
 }) {
-  const belt = createToolbelt({ policy, memory, agenda, now, holds });
+  const belt = createToolbelt({ policy, memory, agenda, now, holds, simulator: simulator === true });
   belt.setOffer(offer || "");
   const health = belt.noteHealth(text);
   const tools = belt.definitions();

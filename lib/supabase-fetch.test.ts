@@ -45,6 +45,8 @@ describe("connexion publishable", () => {
   it("reconnaît une clé qui ne doit pas partir en Bearer", () => {
     assert.equal(isPublishableSupabaseKey("sb_publishable_abc"), true);
     assert.equal(isPublishableSupabaseKey("eyJhbGciOiJIUzI1NiJ9.e30.sig"), false);
+    assert.equal(isPublishableSupabaseKey(undefined), false);
+    assert.equal(isPublishableSupabaseKey(""), false);
   });
 
   it("ne montre pas {} quand Auth renvoie un objet vide", () => {
