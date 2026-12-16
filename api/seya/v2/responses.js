@@ -54,15 +54,21 @@ async function createResponse({ apiKey, model, instructions, input, tools, fetch
   if (reasoning) {
     body.reasoning = { effort: reasoning === true ? "low" : reasoning };
   }
-  const response = await (fetchImpl || fetch)("https://api.openai.com/v1/responses", {
+  const post = (payload) => (fetchImpl || fetch)("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
-  const payload = await response.json().catch(() => ({}));
+  let response = await post(body);
+  let payload = await response.json().catch(() => ({}));
+  if (!response.ok && body.reasoning && /reasoning|unsupported|unknown parameter/i.test(String(payload?.error?.message || ""))) {
+    delete body.reasoning;
+    response = await post(body);
+    payload = await response.json().catch(() => ({}));
+  }
   if (!response.ok) {
     const error = new Error(payload?.error?.message || "responses_failed");
     error.status = response.status;

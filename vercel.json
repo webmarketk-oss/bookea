@@ -41,6 +41,9 @@
     },
     "api/seya/agent-settings.js": {
       "maxDuration": 15
+    },
+    "api/seya/v2/simulate.js": {
+      "maxDuration": 60
     }
   },
   "rewrites": [

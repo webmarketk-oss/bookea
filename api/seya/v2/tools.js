@@ -1,5 +1,6 @@
 const { isSlotBusy, suggestAvailableSlots } = require("../agent");
 const { classifyHealthMessage } = require("../health");
+const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
 const { applyMemoryPatch, knownSummary } = require("./memory");
 const { briefForOffer, hoursLine, priceLines, serviceForOffer } = require("./policy");
@@ -18,13 +19,38 @@ function depositFact(link, simulator) {
   return `${link.name || "Acompte"} : ${message || url}`;
 }
 
-function createToolbelt({ policy, memory, agenda, now, holds, simulator }) {
+function createToolbelt({ policy, memory, agenda, now, holds, simulator, text }) {
   const offered = [];
   const sharedHolds = holds || new Set();
   let hold = null;
   let facts = [];
   const health = { personal: false, general: false };
-  const state = { memory: applyMemoryPatch(memory, {}) };
+  const state = { memory: applyMemoryPatch(memory, {}), plan: null };
+  const turnText = String(text || "");
+
+  function rememberCrm(plan) {
+    if (plan?.applied && plan.lead) {
+      state.memory = { ...state.memory, crm: plan.lead };
+      state.plan = plan;
+    } else if (!state.plan) {
+      state.plan = plan;
+    }
+    return plan;
+  }
+
+  function syncCrm(proposal) {
+    return rememberCrm(planCrmChange({
+      text: turnText,
+      now,
+      lead: state.memory.crm,
+      proposal,
+      evidence: null,
+      recipients: policy?.notifyEmails || [],
+      person: "Prospect",
+      phone: "",
+      centerName: policy?.centerName || "",
+    }));
+  }
 
   function searchSlots(args = {}) {
     if (!policy.canBook) {
@@ -181,6 +207,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator }) {
     if (name === "hold_slot") {
       return holdSlot(args);
     }
+    if (name === "sync_crm") {
+      return syncCrm(args);
+    }
     if (name === "commit") {
       return commit(args);
     }
@@ -199,6 +228,8 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator }) {
     slotsOffered: () => offered.slice(),
     hold: () => hold,
     memory: () => state.memory,
+    sync: () => syncCrm({}),
+    crm: () => state.plan,
     setOffer(offer) {
       state.offer = offer;
     },
@@ -244,6 +275,16 @@ function definitions() {
         additionalProperties: false,
         properties: { slotId: { type: "string" } },
         required: ["slotId"],
+      },
+    },
+    {
+      name: "sync_crm",
+      description: "Propose un statut CRM. L'outil applique les règles du centre et peut refuser. Il n'écrit pas dans le CRM.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: { status: { type: "string" } },
+        required: ["status"],
       },
     },
     {

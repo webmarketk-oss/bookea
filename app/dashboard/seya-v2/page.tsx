@@ -5,15 +5,42 @@ import { loadAccessibleCenters, loadIsBookeaAdmin } from "@/lib/center-access";
 import { createClient } from "@/lib/supabase";
 
 type Center = { id: string; name: string; slug: string };
+type CrmNotice = {
+  deliver?: boolean;
+  duplicate?: boolean;
+  reason?: string;
+  to?: string[];
+  subject?: string;
+  text?: string;
+};
+type CrmPlan = {
+  wrote?: boolean;
+  applied?: boolean;
+  reason?: string;
+  status?: string;
+  previousStatus?: string;
+  recallDate?: string | null;
+  recallTime?: string;
+  appointmentDate?: string;
+  appointmentTime?: string;
+  comment?: string;
+  relance?: { mode?: string; until?: string | null };
+  notification?: CrmNotice | null;
+  lead?: { history?: Array<{ at?: string; origin?: string; from?: string; to?: string; note?: string }> };
+};
+type Line = { author: "lead" | "v2" | "v1"; text: string };
 type Turn = {
   v1?: { reply?: string; ms?: number };
   v2?: { ok?: boolean; reply?: string; ms?: number; action?: string; preview?: boolean; model?: string; modelError?: string };
   memory?: Record<string, unknown> | null;
   slots?: Array<{ label?: string; time?: string }>;
   hold?: { label?: string; recorded?: boolean } | null;
+  crm?: CrmPlan | null;
+  wroteCrm?: boolean;
 };
 
 const LAB_KEY = "seya-v2-memory-lab";
+const THREAD_KEY = "seya-v2-thread";
 const SUPABASE_READY = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL) && !String(process.env.NEXT_PUBLIC_SUPABASE_URL).includes("placeholder");
 
 function readLab(centerId: string) {
@@ -22,6 +49,25 @@ function readLab(centerId: string) {
     return all[centerId] || null;
   } catch {
     return null;
+  }
+}
+
+function readThread(centerId: string): Line[] {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(THREAD_KEY) || "{}") as Record<string, Line[]>;
+    return Array.isArray(all[centerId]) ? all[centerId] : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeThread(centerId: string, lines: Line[]) {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(THREAD_KEY) || "{}") as Record<string, unknown>;
+    all[centerId] = lines;
+    sessionStorage.setItem(THREAD_KEY, JSON.stringify(all));
+  } catch {
+    // Le fil reste affiché dans la page.
   }
 }
 
@@ -42,6 +88,9 @@ export default function SeyaV2Page() {
   const [offers, setOffers] = useState<string[]>([]);
   const [offer, setOffer] = useState("");
   const [mission, setMission] = useState("");
+  const [relances, setRelances] = useState<number[]>([]);
+  const [notifyCount, setNotifyCount] = useState<number | null>(null);
+  const [thread, setThread] = useState<Line[]>([]);
   const [text, setText] = useState("C'est combien, et je peux venir jeudi après 18h ?");
   const [memory, setMemory] = useState<Record<string, unknown> | null>(null);
   const [turn, setTurn] = useState<Turn | null>(null);
@@ -78,7 +127,10 @@ export default function SeyaV2Page() {
       setOffers(names);
       setOffer(names[0] || "");
       setMission(payload.policy.mission || "");
+      setRelances(Array.isArray(payload.policy.relances) ? payload.policy.relances : []);
+      setNotifyCount(typeof payload.policy.notifyCount === "number" ? payload.policy.notifyCount : null);
       setMemory(readLab(centerId));
+      setThread(readThread(centerId));
       setTurn(null);
     });
     return () => {
@@ -86,27 +138,53 @@ export default function SeyaV2Page() {
     };
   }, [centerId, allowed]);
 
+  function asDialogue(lines: Line[], side: "v2" | "v1") {
+    return lines
+      .filter((item) => item.author === "lead" || item.author === side)
+      .map((item) => ({ author: item.author === "lead" ? "lead" : "seya", text: item.text }));
+  }
+
   async function send() {
+    const message = text.trim();
+    if (!message || busy) return;
     setBusy(true);
     setError("");
     const payload = await post({
       action: "turn",
       centerId,
       offer,
-      text,
+      text: message,
       memory,
       prospectKey: "session-navigateur",
-      messages: [],
+      v2Messages: asDialogue(thread, "v2"),
+      v1Messages: asDialogue(thread, "v1"),
     });
     setBusy(false);
     if (!payload?.ok) {
       setError(payload?.error || "Le simulateur n'a pas répondu.");
       return;
     }
+    const nextThread = [
+      ...thread,
+      { author: "lead" as const, text: message },
+      { author: "v2" as const, text: String(payload.v2?.reply || "") },
+      { author: "v1" as const, text: String(payload.v1?.reply || "") },
+    ];
+    setThread(nextThread);
+    writeThread(centerId, nextThread);
+    setText("");
     setTurn(payload);
     const nextMemory = (payload.memory as Record<string, unknown> | null) || null;
     setMemory(nextMemory);
     writeLab(centerId, nextMemory);
+  }
+
+  function clearTalk() {
+    setThread([]);
+    setTurn(null);
+    setMemory(null);
+    writeThread(centerId, []);
+    writeLab(centerId, null);
   }
 
   return (
@@ -116,7 +194,7 @@ export default function SeyaV2Page() {
           <p className="text-sm font-medium text-violet-600">Bookéa Admin</p>
           <h1 className="mt-1 text-xl font-semibold sm:text-2xl">Simulateur Seya V2</h1>
           <p className="mt-3 max-w-3xl text-sm text-slate-500">
-            Conversation fictive. Aucun WhatsApp, aucun acompte et aucun rendez-vous réel n&apos;est créé.
+            Conversation fictive. Aucun WhatsApp, aucun acompte, aucun rendez-vous et aucun statut CRM réel n&apos;est créé.
             La mémoire de test reste dans cet onglet, pas dans la base de production.
           </p>
         </header>
@@ -147,16 +225,37 @@ export default function SeyaV2Page() {
                 </select>
               </label>
               <p className="text-sm text-slate-500">Mission enregistrée : {mission || "…"}</p>
+              <p className="text-sm text-slate-500">
+                Relances du centre : {relances.length ? relances.map((day) => `J+${day}`).join(", ") : "…"}
+              </p>
+              <p className="text-sm text-slate-500">
+                Destinataires e-mail : {notifyCount == null ? "…" : notifyCount}
+              </p>
               <label className="block text-sm">
                 Message de la cliente
                 <textarea className="mt-1 h-32 w-full rounded-xl border border-slate-200 p-2 text-base" value={text} onChange={(event) => setText(event.target.value)} />
               </label>
-              <button className="w-full rounded-full bg-violet-600 px-4 py-3 text-sm text-white disabled:opacity-50 sm:w-auto" type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
-                {busy ? "Simulation…" : "Envoyer dans le simulateur"}
-              </button>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <button className="w-full rounded-full bg-violet-600 px-4 py-3 text-sm text-white disabled:opacity-50 sm:w-auto" type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
+                  {busy ? "Simulation…" : "Envoyer dans le simulateur"}
+                </button>
+                <button className="w-full rounded-full border border-slate-200 px-4 py-3 text-sm text-slate-600 sm:w-auto" type="button" onClick={clearTalk}>
+                  Effacer cet essai
+                </button>
+              </div>
               {error ? <p className="text-sm text-red-600">{error}</p> : null}
             </section>
             <section className="space-y-4">
+              <article className="rounded-3xl border border-slate-200 bg-white p-5">
+                <h2 className="font-medium">Conversation</h2>
+                <div className="mt-3 space-y-3">
+                  {thread.length ? thread.map((line, index) => (
+                    <p key={`${line.author}-${index}`} className="whitespace-pre-wrap text-sm">
+                      <span className="font-medium">{line.author === "lead" ? "Prospect" : line.author === "v2" ? "Seya V2" : "Seya V1"}.</span> {line.text}
+                    </p>
+                  )) : <p className="text-sm text-slate-500">Le fil de l&apos;essai apparaîtra ici, tour après tour.</p>}
+                </div>
+              </article>
               <article className="rounded-3xl border border-slate-200 bg-white p-5">
                 <h2 className="font-medium">Seya V2 {turn?.v2?.preview ? "· aperçu sans clé modèle" : ""}</h2>
                 <p className="mt-2 whitespace-pre-wrap text-sm">{turn?.v2?.reply || "La réponse apparaîtra ici."}</p>
@@ -181,6 +280,33 @@ export default function SeyaV2Page() {
                 {turn?.hold ? <p className="mt-2 text-sm">Blocage simulé : {turn.hold.label}. Enregistré : {turn.hold.recorded ? "oui" : "non"}.</p> : null}
               </article>
               <article className="rounded-3xl border border-slate-200 bg-white p-5">
+                <h2 className="font-medium">CRM simulé</h2>
+                <p className="mt-2 text-sm">
+                  {turn?.crm?.status ? `Statut : ${turn.crm.status}` : "Le statut apparaîtra ici."}
+                  {turn?.crm?.previousStatus && turn.crm.previousStatus !== turn.crm.status ? ` (avant : ${turn.crm.previousStatus})` : ""}
+                </p>
+                <p className="mt-1 text-sm text-slate-600">
+                  {turn?.crm?.recallDate ? `Rappel : ${turn.crm.recallDate}${turn.crm.recallTime ? ` à ${turn.crm.recallTime}` : ""}` : "Pas de date de rappel."}
+                </p>
+                {turn?.crm?.appointmentDate ? (
+                  <p className="mt-1 text-sm text-slate-600">
+                    Rendez-vous confirmé dans l&apos;agenda : {turn.crm.appointmentDate}{turn.crm.appointmentTime ? ` à ${turn.crm.appointmentTime}` : ""}
+                  </p>
+                ) : null}
+                {turn?.crm?.comment ? <p className="mt-1 text-sm">{turn.crm.comment}</p> : null}
+                <p className="mt-1 text-sm text-slate-600">{relanceLabel(turn?.crm?.relance)}</p>
+                <p className="mt-2 text-sm">{noticeLabel(turn?.crm?.notification)}</p>
+                {turn?.crm?.notification?.subject ? <p className="mt-1 text-xs text-slate-500">{turn.crm.notification.subject}</p> : null}
+                <ul className="mt-3 space-y-1 text-xs text-slate-500">
+                  {(turn?.crm?.lead?.history || []).map((event, index) => (
+                    <li key={`${event.at}-${index}`}>
+                      {event.at} · {event.origin} · {event.from} → {event.to} · {event.note}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-slate-500">Écriture dans le CRM réel : {turn?.wroteCrm ? "oui" : "non"}.</p>
+              </article>
+              <article className="rounded-3xl border border-slate-200 bg-white p-5">
                 <h2 className="font-medium">Mémoire</h2>
                 <pre className="mt-2 overflow-auto text-xs text-slate-600">{JSON.stringify(memory, null, 2) || "Vide."}</pre>
               </article>
@@ -190,6 +316,35 @@ export default function SeyaV2Page() {
       </div>
     </main>
   );
+}
+
+function relanceLabel(relance?: { mode?: string; until?: string | null }) {
+  if (relance?.mode === "hold_until" && relance.until) {
+    return `Relances automatiques en attente jusqu'au ${relance.until}.`;
+  }
+  if (relance?.mode === "hold") {
+    return "Relances automatiques en pause pour ce statut.";
+  }
+  if (relance?.mode === "continue") {
+    return "Relances automatiques inchangées.";
+  }
+  return "";
+}
+
+function noticeLabel(notice?: CrmNotice | null) {
+  if (!notice) {
+    return "Aucune notification e-mail.";
+  }
+  if (notice.duplicate) {
+    return "Notification déjà prévue : pas de second e-mail.";
+  }
+  if (notice.reason === "no_recipient") {
+    return "Aucun destinataire e-mail enregistré pour ce centre.";
+  }
+  if (notice.deliver) {
+    return `E-mail préparé pour ${(notice.to || []).join(", ")}. Il n'est pas envoyé depuis le simulateur.`;
+  }
+  return "Aucune notification e-mail.";
 }
 
 async function post(body: Record<string, unknown>) {

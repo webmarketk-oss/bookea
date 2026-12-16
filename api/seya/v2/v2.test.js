@@ -97,7 +97,8 @@ describe("Seya V2", () => {
       "gpt-6.3-astra",
     );
     assert.equal(chooseListedModel(["gpt-4o-mini", "gpt-4o"]), "gpt-4o");
-    assert.equal(chooseListedModel(["gpt-4o-mini"]), "");
+    assert.equal(chooseListedModel(["gpt-4o", "gpt-4.1", "text-embedding-3-large"]), "gpt-4.1");
+    assert.equal(chooseListedModel(["gpt-4o-mini"]), "gpt-4o-mini");
   });
 
   it("répond au prix et au samedi avec les faits du centre", async () => {

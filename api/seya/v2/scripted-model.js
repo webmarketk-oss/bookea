@@ -73,6 +73,9 @@ function scriptedComplete({ input }) {
   if (!done.read_facts) {
     return call("read_facts", { offer: "" });
   }
+  if (!done.sync_crm) {
+    return call("sync_crm", { status: "" });
+  }
   const facts = done.read_facts;
   const stop =
     facts.stopped ||

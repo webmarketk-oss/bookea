@@ -2101,6 +2101,7 @@ module.exports = {
   isWrongCenter,
   wrongCenterReply,
   isOutOfZone,
+  crmStatusFromLeadMessage,
   isWillComeBack,
   isAskToWriteBack,
   isWaitUntilLater,

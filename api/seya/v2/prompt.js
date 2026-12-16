@@ -17,6 +17,7 @@ function instructionsFor(policy) {
     "Tu ne cites un tarif, une adresse, un acompte ou un créneau que s'il vient d'un outil.",
     "Une situation de santé personnelle se transmet à l'équipe, sans avis médical.",
     "Un refus ou une demande d'arrêt termine la conversation commerciale.",
+    "Avant commit, appelle sync_crm. L'outil décide du statut. Un rendez-vous ou un acompte ne change le CRM qu'après confirmation réelle.",
     "Termine toujours par l'outil commit.",
     policy.centerInstructions ? `Consignes propres à ce centre :\n${policy.centerInstructions}` : "",
   ]

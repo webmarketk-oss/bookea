@@ -1,7 +1,7 @@
 const { applyLeadReply, pickSlotsForState } = require("../agent");
 const { decideTurn } = require("./decide");
 const { readLabMemory, writeLabMemory } = require("./memory-lab");
-const { chooseModel, modelUsesReasoning } = require("./models");
+const { chooseModel, clearModelCache, modelUsesReasoning } = require("./models");
 const { policyFromCenter } = require("./policy");
 const { createResponse } = require("./responses");
 const { scriptedComplete } = require("./scripted-model");
@@ -179,30 +179,52 @@ async function runTurn({ policy, seya, body, agenda, env }) {
   const now = body.now ? new Date(body.now) : new Date();
   const text = String(body.text || "");
   const history = Array.isArray(body.messages) ? body.messages : [];
+  const v2History = Array.isArray(body.v2Messages) ? body.v2Messages : history;
+  const v1History = Array.isArray(body.v1Messages) ? body.v1Messages : history;
   const offer = String(body.offer || "");
   const prospectKey = String(body.prospectKey || "");
   const memory = body.memory || (prospectKey ? readLabMemory(policy.centerId, prospectKey) : null);
-  const v1 = v1Reply({ policy, seya, text, history, agenda, now, offer });
+  const v1 = v1Reply({ policy, seya, text, history: v1History, agenda, now, offer });
   let runner = null;
   let modelError = "";
   try {
     runner = await liveComplete(env || process.env);
   } catch (error) {
+    clearModelCache();
     modelError = publicModelError(error);
   }
-  const preview = !runner;
-  const v2 = await decideTurn({
-    policy,
-    memory,
-    text,
-    history,
-    offer,
-    agenda,
-    now,
-    model: runner?.model || "scripted-preview",
-    complete: runner?.complete || scriptedComplete,
-    simulator: true,
-  });
+  let preview = !runner;
+  let v2;
+  try {
+    v2 = await decideTurn({
+      policy,
+      memory,
+      text,
+      history: v2History,
+      offer,
+      agenda,
+      now,
+      model: runner?.model || "scripted-preview",
+      complete: runner?.complete || scriptedComplete,
+      simulator: true,
+    });
+  } catch (error) {
+    clearModelCache();
+    preview = true;
+    modelError = modelError || publicModelError(error);
+    v2 = await decideTurn({
+      policy,
+      memory,
+      text,
+      history: v2History,
+      offer,
+      agenda,
+      now,
+      model: "scripted-preview",
+      complete: scriptedComplete,
+      simulator: true,
+    });
+  }
   if (prospectKey) {
     writeLabMemory(policy.centerId, prospectKey, v2.memory || null);
   }
@@ -214,6 +236,8 @@ async function runTurn({ policy, seya, body, agenda, env }) {
     slots: v2.slots || [],
     hold: v2.hold || null,
     memory: v2.memory || body.memory || null,
+    crm: v2.crm || null,
+    wroteCrm: false,
     wroteAppointment: false,
     sentMessage: false,
   };
@@ -229,6 +253,8 @@ function publicPolicy(policy) {
     offers: (policy.offerMaps || []).map((item) => item.label || item.match).filter(Boolean),
     services: policy.services.map((item) => item.name),
     relanceEnabled: policy.relanceEnabled,
+    relances: (policy.relances || []).map((item) => item.afterDays),
+    notifyCount: (policy.notifyEmails || []).length,
   };
 }
 
@@ -253,7 +279,7 @@ async function handleSimulate(req, res, deps = {}) {
   }
   const { data, error } = await supabase
     .from("centers")
-    .select("id,name,slug,city,settings")
+    .select("id,name,slug,city,email,settings")
     .eq("id", centerId)
     .maybeSingle();
   if (error || !data) {

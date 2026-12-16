@@ -1,4 +1,5 @@
 const { readHours } = require("../agent");
+const { centerNotifyEmails } = require("../center-notify");
 const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
 
@@ -79,7 +80,16 @@ function policyFromCenter(center) {
         url: String(item.url || "").trim(),
         message: String(item.message || "").trim(),
       })),
+    notifyEmails: notifyEmails(center, seya),
   };
+}
+
+function notifyEmails(center, seya) {
+  try {
+    return centerNotifyEmails(center, seya);
+  } catch {
+    return [];
+  }
 }
 
 function serviceForOffer(policy, offer) {
