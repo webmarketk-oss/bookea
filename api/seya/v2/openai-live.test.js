@@ -200,9 +200,11 @@ test("conversations complètes avec le modèle, sans écrire", { skip: process.e
   });
   assert.equal(slot.ok, true);
   assert.equal(/890|Institut Aurore|bilan est toujours disponible/.test(slot.reply), false);
-  assert.equal(/samedi|dimanche/.test((slot.slots || []).map((item) => item.label).join(" ")), false);
+  const slotLabels = (slot.slots || []).map((item) => item.label).join(" | ");
+  console.log(`créneaux ${slotLabels}`);
+  assert.equal(/samedi|dimanche/i.test(`${slotLabels} ${slot.reply}`), false);
   if (slot.slots?.length) {
-    assert.match(slot.slots[0].label, /jeudi/i);
+    assert.match(slot.slots[0].label, /\bjeu/i);
   }
 
   const lierre = center({
