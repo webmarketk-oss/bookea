@@ -44,6 +44,9 @@
     },
     "api/seya/v2/simulate.js": {
       "maxDuration": 60
+    },
+    "api/seya/v2/probe.js": {
+      "maxDuration": 300
     }
   },
   "rewrites": [

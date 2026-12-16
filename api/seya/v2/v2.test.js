@@ -8,6 +8,7 @@ const { policyFromCenter } = require("./policy");
 const { createInboxQueue } = require("./queue");
 const { contextualRelanceText, planRelance } = require("./relance-plan");
 const { handleSimulate } = require("./simulate");
+const handleProbe = require("./probe");
 const { scriptedComplete } = require("./scripted-model");
 const { createToolbelt } = require("./tools");
 
@@ -141,6 +142,9 @@ describe("Seya V2", () => {
     const stopped = await turn(policy, "Merci, ne m'écrivez plus.");
     assert.equal(stopped.action, "stop");
     assert.equal(stopped.memory.stopped, true);
+    const named = applyMemoryPatch(emptyMemory(), { profile: { firstName: "Camille" }, objections: ["prix"] });
+    assert.equal(named.profile.firstName, "Camille");
+    assert.equal(applyMemoryPatch(named, {}).profile.firstName, "Camille");
     const plan = planRelance({
       policy,
       memory: stopped.memory,
@@ -324,5 +328,8 @@ describe("Seya V2", () => {
     assert.equal(allowed.body.wroteAppointment, false);
     assert.equal(allowed.body.v2.preview, true);
     assert.equal(inserts.length, 0);
+    const closed = mockRes();
+    await handleProbe({ method: "POST", headers: { "x-seya-probe": "secret" } }, closed);
+    assert.equal(closed.statusCode, 404);
   });
 });

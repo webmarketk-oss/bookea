@@ -289,7 +289,7 @@ function definitions() {
     },
     {
       name: "commit",
-      description: "Valide la réponse WhatsApp. Refusée si un fait n'est pas sorti d'un outil.",
+      description: "Valide la réponse. Refusée si un fait n'est pas sorti d'un outil. memoryPatch.profile.firstName garde le prénom.",
       parameters: {
         type: "object",
         additionalProperties: false,

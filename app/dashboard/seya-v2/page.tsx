@@ -89,7 +89,14 @@ export default function SeyaV2Page() {
   const [offer, setOffer] = useState("");
   const [mission, setMission] = useState("");
   const [relances, setRelances] = useState<number[]>([]);
+  const [relanceMessages, setRelanceMessages] = useState<string[]>([]);
   const [notifyCount, setNotifyCount] = useState<number | null>(null);
+  const [hours, setHours] = useState("");
+  const [city, setCity] = useState("");
+  const [canBook, setCanBook] = useState<boolean | null>(null);
+  const [templates, setTemplates] = useState<string[]>([]);
+  const [whatsappEnabled, setWhatsappEnabled] = useState<boolean | null>(null);
+  const [hasInstructions, setHasInstructions] = useState(false);
   const [thread, setThread] = useState<Line[]>([]);
   const [text, setText] = useState("C'est combien, et je peux venir jeudi après 18h ?");
   const [memory, setMemory] = useState<Record<string, unknown> | null>(null);
@@ -128,7 +135,14 @@ export default function SeyaV2Page() {
       setOffer(names[0] || "");
       setMission(payload.policy.mission || "");
       setRelances(Array.isArray(payload.policy.relances) ? payload.policy.relances : []);
+      setRelanceMessages(Array.isArray(payload.policy.relanceMessages) ? payload.policy.relanceMessages : []);
       setNotifyCount(typeof payload.policy.notifyCount === "number" ? payload.policy.notifyCount : null);
+      setHours(String(payload.policy.hours || ""));
+      setCity(String(payload.policy.city || ""));
+      setCanBook(typeof payload.policy.canBook === "boolean" ? payload.policy.canBook : null);
+      setTemplates(Array.isArray(payload.policy.templates) ? payload.policy.templates : []);
+      setWhatsappEnabled(typeof payload.policy.whatsappEnabled === "boolean" ? payload.policy.whatsappEnabled : null);
+      setHasInstructions(payload.policy.hasInstructions === true);
       setMemory(readLab(centerId));
       setThread(readThread(centerId));
       setTurn(null);
@@ -224,10 +238,26 @@ export default function SeyaV2Page() {
                   ))}
                 </select>
               </label>
-              <p className="text-sm text-slate-500">Mission enregistrée : {mission || "…"}</p>
+              <p className="text-sm text-slate-500">Mission enregistrée : {mission || "…"}{city ? ` · ${city}` : ""}</p>
+              <p className="text-sm text-slate-500">
+                Prise de rendez-vous : {canBook == null ? "…" : canBook ? "oui, sur les créneaux réels" : "non, le centre a choisi un autre mode"}
+              </p>
+              <p className="text-sm text-slate-500">WhatsApp : {whatsappEnabled == null ? "…" : whatsappEnabled ? "activé" : "désactivé"}</p>
+              <p className="text-sm text-slate-500">Horaires enregistrés : {hours || "…"}</p>
               <p className="text-sm text-slate-500">
                 Relances du centre : {relances.length ? relances.map((day) => `J+${day}`).join(", ") : "…"}
               </p>
+              {relanceMessages.some(Boolean) ? (
+                <ul className="space-y-1 text-xs text-slate-500">
+                  {relanceMessages.map((message, index) => (
+                    <li key={`relance-${index}`}>{message ? `J+${relances[index] ?? index + 1} : ${message}` : `J+${relances[index] ?? index + 1} : texte par défaut`}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="text-sm text-slate-500">
+                Modèles WhatsApp : {templates.length ? templates.join(", ") : "aucun modèle propre enregistré"}
+              </p>
+              <p className="text-sm text-slate-500">Consignes du centre : {hasInstructions ? "oui" : "aucune consigne propre"}</p>
               <p className="text-sm text-slate-500">
                 Destinataires e-mail : {notifyCount == null ? "…" : notifyCount}
               </p>

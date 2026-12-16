@@ -2,7 +2,7 @@ const { applyLeadReply, pickSlotsForState } = require("../agent");
 const { decideTurn } = require("./decide");
 const { readLabMemory, writeLabMemory } = require("./memory-lab");
 const { chooseModel, clearModelCache, modelUsesReasoning } = require("./models");
-const { policyFromCenter } = require("./policy");
+const { hoursLine, policyFromCenter } = require("./policy");
 const { createResponse } = require("./responses");
 const { scriptedComplete } = require("./scripted-model");
 
@@ -254,7 +254,13 @@ function publicPolicy(policy) {
     services: policy.services.map((item) => item.name),
     relanceEnabled: policy.relanceEnabled,
     relances: (policy.relances || []).map((item) => item.afterDays),
+    relanceMessages: (policy.relances || []).map((item) => String(item.message || "").slice(0, 160)),
     notifyCount: (policy.notifyEmails || []).length,
+    hours: hoursLine(policy),
+    city: policy.city,
+    whatsappEnabled: policy.whatsappEnabled,
+    templates: (policy.offerMaps || []).map((item) => item.template).filter(Boolean),
+    hasInstructions: Boolean(policy.centerInstructions),
   };
 }
 

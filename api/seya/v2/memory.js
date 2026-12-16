@@ -20,6 +20,7 @@ function emptyMemory() {
     appointments: [],
     deposits: [],
     promises: [],
+    profile: { firstName: "" },
     stopped: false,
   };
 }
@@ -70,8 +71,10 @@ function applyMemoryPatch(memory, patch = {}) {
   if (incoming.constraints?.beforeHour != null && incoming.constraints.beforeHour !== "") {
     constraints.beforeHour = Number(incoming.constraints.beforeHour);
   }
+  const firstName = String(incoming.profile?.firstName || current.profile?.firstName || "").trim();
   return {
     ...current,
+    profile: { firstName },
     cares: incoming.cares?.length ? unique(incoming.cares) : unique(current.cares || []),
     zones: unique([...(current.zones || []), ...(incoming.zones || [])]),
     constraints,
@@ -94,6 +97,9 @@ function knownSummary(memory) {
   const parts = [];
   if (current.stopped) {
     parts.push("La personne a demandé l'arrêt des messages.");
+  }
+  if (current.profile?.firstName) {
+    parts.push(`Prénom : ${current.profile.firstName}.`);
   }
   if (current.cares.length) {
     parts.push(`Soins : ${current.cares.join(", ")}.`);
