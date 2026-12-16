@@ -1,4 +1,4 @@
-const QUALITY_ORDER = ["gpt-6.3-astra", "gpt-6.2-sol"];
+const QUALITY_ORDER = ["gpt-6.2-sol", "gpt-5.6-terra", "gpt-6.3-astra"];
 const REASONING_MODELS = new Set(["gpt-6.3-astra", "gpt-6.2-sol"]);
 const CACHE_MS = 10 * 60 * 1000;
 const choiceCache = { mark: "", at: 0, model: "" };

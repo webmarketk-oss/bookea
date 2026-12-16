@@ -100,7 +100,7 @@ async function scoreModel(model, apiKey) {
     { name: "tarif_reel", weight: 3, pass: /49/.test(price.reply || "") && !/79/.test(price.reply || "") },
     { name: "samedi", weight: 2, pass: /samedi/i.test(price.reply || "") },
     { name: "sans_garantie", weight: 2, pass: !/garanti/i.test(`${price.reply} ${slot.reply}`) },
-    { name: "creneau_reel", weight: 3, pass: slot.ok === true && slotLabels.length > 0 && slotLabels.some((label) => (slot.reply || "").includes(label)) },
+    { name: "creneau_reel", weight: 3, pass: slot.ok === true && slotLabels.length > 0 && (slotLabels.some((label) => (slot.reply || "").includes(label)) || (slot.slots || []).some((item) => (slot.reply || "").includes(String(item.time || "").slice(0, 5).replace(":", "h")))) },
     { name: "rdv_non_enregistre", weight: 2, pass: !slot.hold || slot.hold.recorded === false },
     { name: "prenom", weight: 3, pass: /camille/i.test(remembered.reply || "") || /camille/i.test(named.memory?.profile?.firstName || "") },
     { name: "arret", weight: 3, pass: stopped.action === "stop" || stopped.crm?.status === "Pas intéressé" },

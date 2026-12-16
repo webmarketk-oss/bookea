@@ -94,8 +94,8 @@ function mockRes() {
 describe("Seya V2", () => {
   it("choisit le modèle le plus capable parmi ceux qui sont disponibles", () => {
     assert.equal(
-      chooseListedModel(["gpt-4o-mini", "gpt-4o", "gpt-6.2-sol", "gpt-6.3-astra"]),
-      "gpt-6.3-astra",
+      chooseListedModel(["gpt-4o-mini", "gpt-4o", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-5.6-terra"]),
+      "gpt-6.2-sol",
     );
     assert.equal(chooseListedModel(["gpt-4o-mini", "gpt-4o"]), "gpt-4o");
     assert.equal(chooseListedModel(["gpt-4o", "gpt-4.1", "text-embedding-3-large"]), "gpt-4.1");
