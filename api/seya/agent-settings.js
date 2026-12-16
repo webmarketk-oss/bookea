@@ -146,6 +146,8 @@ function applyAgentSettings(currentSettings, payload, center) {
   if (repaired.changed) {
     merged = repaired.settings;
   }
+  const { lockCenterSettings } = require("./v2/modules");
+  merged = lockCenterSettings(currentSeya, merged);
   const { conversations: _omit, ...seya } = keepFilledSeya(currentSeya, {
     ...currentSeya,
     ...merged,

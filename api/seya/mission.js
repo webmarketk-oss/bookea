@@ -26,6 +26,12 @@ function resolveSeyaMission(value) {
 
 function missionStepInstruction(value) {
   const mission = resolveSeyaMission(value);
+  if (value && typeof value === "object" && !Array.isArray(value) && mission === "qualify_callback") {
+    const { moduleAllowed } = require("./v2/modules");
+    if (!moduleAllowed(value, "qualify")) {
+      return "La qualification n'est pas incluse pour ce centre. Tu transmets à l'équipe sans questionnaire. La mission enregistrée reste en place.";
+    }
+  }
   const shared =
     "Quand le besoin est compris, tu expliques que le bilan permet d’évaluer ses besoins et de présenter les solutions adaptées, puis ";
   const tail =
@@ -41,7 +47,16 @@ function missionStepInstruction(value) {
 
 function canBookSeya(value) {
   const mission = resolveSeyaMission(value);
-  return mission === "book" || mission === "welcome_relance_book";
+  if (mission !== "book" && mission !== "welcome_relance_book") {
+    return false;
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const { moduleAllowed } = require("./v2/modules");
+    if (!moduleAllowed(value, "booking")) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isWelcomeRelanceOnly(value) {

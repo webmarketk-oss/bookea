@@ -107,6 +107,7 @@ const STICKY_SEYA_KEYS = [
   "egress",
   "negotiation",
   "recovery",
+  "modules",
 ];
 
 function keepFilledSeya(current, incoming) {

@@ -1,18 +1,21 @@
+import { SeyaV2Offers } from "@/components/tarifs/seya-v2-offers";
 import { WhatsappPacks } from "@/components/tarifs/pack-subscribe";
 
 export default function TarifWhatsappPage() {
   return (
-    <section className="space-y-5">
+    <section className="space-y-8">
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-semibold">Agent Seya WhatsApp</h2>
+        <h2 className="text-lg font-semibold">Seya Essential</h2>
         <p className="mt-2 max-w-3xl text-sm font-medium leading-6 text-slate-600">
-          Relance, qualification et reprise de rendez-vous sur vos leads. Seya
-          écrit au prospect, qualifie la demande et relance pour reposer un RDV.
-          Souscrire pose tout de suite le plafond de conversations.
+          Accueil WhatsApp, qualification, prise de rendez-vous et relances
+          classiques. Les tarifs de base restent ceux du volume de leads.
+          Performance et Business s&apos;ajoutent à ce tarif.
         </p>
       </div>
 
       <WhatsappPacks />
+
+      <SeyaV2Offers />
     </section>
   );
 }

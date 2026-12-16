@@ -23,6 +23,7 @@ import {
 import { mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch } from "@/api/seya/settings-patch";
 import { normalizeNegotiation } from "@/api/seya/v2/negotiation";
 import { normalizeRecovery } from "@/api/seya/v2/recovery";
+import { normalizeModules } from "@/api/seya/v2/modules";
 import { mutateCenterSettings } from "@/api/seya/settings-write";
 import { loadConversationList, withConversationSource } from "@/api/seya/conversation-source";
 import { readCenterEgressFlags } from "@/lib/center-egress";
@@ -161,8 +162,18 @@ export type SeyaRecovery = {
   depositCondition: string;
 };
 
+export type SeyaModules = {
+  grants: Record<string, boolean>;
+  planId: string | null;
+  formula: "essential" | "performance" | "business" | "custom" | null;
+  gifted: Record<string, boolean>;
+  prices: Record<string, number>;
+  addons: string[];
+};
+
 export type SeyaNegotiation = {
   enabled: boolean;
+  commercialEnabled: boolean;
   followups: SeyaRelance[];
   maxDiscountPercent: number;
   freeSessions: number;
@@ -190,6 +201,7 @@ export type SeyaAgentSettings = {
   offerMaps: SeyaOfferMap[];
   negotiation: SeyaNegotiation;
   recovery: SeyaRecovery;
+  modules: SeyaModules;
 };
 
 export type SeyaConversationStatus =
@@ -420,6 +432,7 @@ export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   offerMaps: defaultSeyaOfferMaps,
   negotiation: normalizeNegotiation({}) as SeyaNegotiation,
   recovery: normalizeRecovery({}) as SeyaRecovery,
+  modules: normalizeModules({}) as SeyaModules,
 };
 
 export function isJunkTreatmentName(value?: string | null) {
@@ -824,6 +837,7 @@ export function normalizeSeyaAgentSettings(
     offerMaps: normalizeOfferMaps(value?.offerMaps),
     negotiation: normalizeNegotiation(value?.negotiation) as SeyaNegotiation,
     recovery: normalizeRecovery(value?.recovery) as SeyaRecovery,
+    modules: normalizeModules(value?.modules) as SeyaModules,
   };
 }
 

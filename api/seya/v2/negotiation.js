@@ -18,6 +18,7 @@ function normalizeNegotiation(raw) {
   const rows = Array.isArray(source.followups) ? source.followups : [];
   return {
     enabled: source.enabled === true,
+    commercialEnabled: source.commercialEnabled === true,
     followups: [2, 7, 21].map((fallback, index) => {
       const row = rows[index] && typeof rows[index] === "object" ? rows[index] : {};
       return {
@@ -152,7 +153,16 @@ function result(rules, quote, extra) {
 }
 
 function decideCommercial({ negotiation, quote, text, proposal, now, origin, service }) {
+  const raw = negotiation && typeof negotiation === "object" ? negotiation : {};
   const rules = normalizeNegotiation(negotiation);
+  if (raw.quotesGranted === false) {
+    rules.enabled = false;
+  }
+  if (raw.commercialGranted === false || (raw.commercialGranted === true && raw.commercialEnabled !== true)) {
+    rules.maxDiscountPercent = 0;
+    rules.freeSessions = 0;
+    rules.perks = [];
+  }
   const request = proposal && typeof proposal === "object" ? proposal : {};
   const next = withService(quote, service, request.sessionsCount, request.comment, now);
   if (!rules.enabled) {

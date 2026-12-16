@@ -22,6 +22,8 @@ import {
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 
+import { SeyaV2Access } from "@/components/admin/seya-v2-access";
+import { normalizeModules } from "@/api/seya/v2/modules";
 import { formatEuro } from "@/lib/bookea-tarifs";
 import { setCenterSeyaQuota } from "@/lib/center-billing";
 import { loadIsBookeaAdmin, saveActiveCenterId } from "@/lib/center-access";
@@ -128,6 +130,7 @@ type CenterCardData = Omit<CenterRow, "settings" | "phone"> & {
   bookeaPlan: BookeaPlan | null;
   offerHistory: OfferHistoryItem[];
   facebookPage: { pageId: string; pageName: string } | null;
+  seyaAccess: ReturnType<typeof normalizeModules>;
 };
 
 const defaultSources = [
@@ -149,6 +152,7 @@ export default function AdminCentresPage() {
   const [togglingCenterId, setTogglingCenterId] = useState<string | null>(null);
   const [creditingCenterId, setCreditingCenterId] = useState<string | null>(null);
   const [savingSeyaCenterId, setSavingSeyaCenterId] = useState<string | null>(null);
+  const [savingAccessCenterId, setSavingAccessCenterId] = useState<string | null>(null);
   const [savingIdentityCenterId, setSavingIdentityCenterId] = useState<string | null>(
     null,
   );
@@ -314,6 +318,10 @@ export default function AdminCentresPage() {
             bookeaPlan,
             offerHistory,
             facebookPage: facebookByCenter.get(center.id) || null,
+            seyaAccess: normalizeModules(
+              (center.settings?.seya as { modules?: unknown } | undefined)?.modules
+                ?? (center.seya as { modules?: unknown } | null)?.modules,
+            ),
           };
         }),
       );
@@ -652,6 +660,49 @@ export default function AdminCentresPage() {
       });
     } finally {
       setSavingSeyaCenterId(null);
+    }
+  }
+
+  async function handleSaveSeyaAccess(
+    centerId: string,
+    payload: {
+      grants?: Record<string, boolean>;
+      formula?: string | null;
+      gifted?: Record<string, boolean>;
+      prices?: Record<string, number>;
+    },
+  ) {
+    setSavingAccessCenterId(centerId);
+    setNotice(null);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const response = await fetch("/api/seya/v2/modules-admin", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({ centerId, ...payload }),
+      });
+      const body = (await response.json()) as { ok?: boolean; error?: string; modules?: ReturnType<typeof normalizeModules> };
+      if (!response.ok || !body.ok || !body.modules) {
+        throw new Error(body.error || "Impossible d'enregistrer les options Seya.");
+      }
+      setCenters((current) =>
+        current.map((center) =>
+          center.id === centerId ? { ...center, seyaAccess: normalizeModules(body.modules) } : center,
+        ),
+      );
+      setNotice({ type: "success", message: "Options Seya enregistrées, sans changer la facturation." });
+    } catch (error) {
+      setNotice({
+        type: "error",
+        message: error instanceof Error ? error.message : "Impossible d'enregistrer les options Seya.",
+      });
+    } finally {
+      setSavingAccessCenterId(null);
     }
   }
 
@@ -1092,6 +1143,8 @@ export default function AdminCentresPage() {
                   onSaveIdentity={(identity) =>
                     handleSaveIdentity(center.id, identity)
                   }
+                  savingAccess={savingAccessCenterId === center.id}
+                  onSaveAccess={(payload) => handleSaveSeyaAccess(center.id, payload)}
                 />
               ))
             )}
@@ -1118,6 +1171,8 @@ function CenterCard({
   onCreditSms,
   onSetSeyaQuota,
   onSaveIdentity,
+  savingAccess,
+  onSaveAccess,
 }: {
   center: CenterCardData;
   attaching: boolean;
@@ -1141,6 +1196,13 @@ function CenterCard({
     address: string;
     phone: string;
     email: string;
+  }) => void;
+  savingAccess: boolean;
+  onSaveAccess: (payload: {
+    grants?: Record<string, boolean>;
+    formula?: string | null;
+    gifted?: Record<string, boolean>;
+    prices?: Record<string, number>;
   }) => void;
 }) {
   const [ownerEmail, setOwnerEmail] = useState("");
@@ -1582,6 +1644,12 @@ function CenterCard({
               </button>
             </div>
           </form>
+
+          <SeyaV2Access
+            access={center.seyaAccess}
+            saving={savingAccess}
+            onSave={onSaveAccess}
+          />
 
           <form onSubmit={submitSmsCredit} className="mt-5 border-t border-slate-200 pt-4">
             <div className="mb-3 flex items-center justify-between gap-3">

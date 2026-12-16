@@ -7,9 +7,10 @@ export function brevoSmsCost(quantity: number): number {
 }
 
 export const WHATSAPP_PACK_POINTS = [
-  "Relance",
+  "Accueil WhatsApp",
   "Qualification",
-  "Reprise de RDV",
+  "Prise de rendez-vous",
+  "Relances classiques",
 ] as const;
 
 export const whatsappLeadPacks: ReadonlyArray<{ leads: number; price: number }> =

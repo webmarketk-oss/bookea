@@ -4,6 +4,7 @@ const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
 const { normalizeNegotiation } = require("./negotiation");
 const { normalizeRecovery } = require("./recovery");
+const { moduleAllowed } = require("./modules");
 
 const MISSIONS = ["book", "welcome_relance", "welcome_relance_book", "qualify_callback"];
 
@@ -61,7 +62,7 @@ function policyFromCenter(center) {
     address,
     mission,
     missionRecorded: MISSIONS.includes(missionRaw),
-    canBook: canBookSeya(mission),
+    canBook: canBookSeya(mission) && moduleAllowed(seya, "booking"),
     whatsappEnabled: seya.whatsappAgentEnabled !== false,
     relanceEnabled: typeof seya.relanceEnabled === "boolean" ? seya.relanceEnabled : mission === "welcome_relance" || mission === "welcome_relance_book",
     relances,
@@ -83,8 +84,16 @@ function policyFromCenter(center) {
         message: String(item.message || "").trim(),
       })),
     notifyEmails: notifyEmails(center, seya),
-    negotiation: normalizeNegotiation(seya.negotiation),
-    recovery: normalizeRecovery(seya.recovery),
+    negotiation: {
+      ...normalizeNegotiation(seya.negotiation),
+      quotesGranted: moduleAllowed(seya, "quotes"),
+      commercialGranted: moduleAllowed(seya, "negotiation"),
+    },
+    recovery: {
+      ...normalizeRecovery(seya.recovery),
+      cancelGranted: moduleAllowed(seya, "recovery_cancel"),
+      noShowGranted: moduleAllowed(seya, "recovery_noshow"),
+    },
   };
 }
 

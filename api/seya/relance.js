@@ -251,7 +251,8 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     now,
   );
   const conversations = recovered.conversations;
-  if (!agent.relanceEnabled || isSeyaOff(seya, center?.name, latest.settings)) {
+  const { moduleAllowed } = require("./v2/modules");
+  if (!agent.relanceEnabled || !moduleAllowed(seya, "relance") || isSeyaOff(seya, center?.name, latest.settings)) {
     await syncCrmStatusOnly(supabase, center.id, conversations, now, retried.changed || recovered.changed);
     return [];
   }
@@ -423,7 +424,8 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
 function currentRelanceDecision({ center, seya, settings, queued, fresh, now, crmHold }) {
   const agent = agentSettings(seya);
   const conversation = fresh || queued;
-  if (!agent.relanceEnabled || isSeyaOff(seya, center?.name, settings)) {
+  const { moduleAllowed } = require("./v2/modules");
+  if (!agent.relanceEnabled || !moduleAllowed(seya, "relance") || isSeyaOff(seya, center?.name, settings)) {
     return { send: false, reason: "off" };
   }
   if (leadMessageCount(conversation) !== leadMessageCount(queued)) {

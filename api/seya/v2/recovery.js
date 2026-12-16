@@ -113,9 +113,11 @@ function decideRecovery({
   duplicate,
   timeZone,
 }) {
+  const raw = recovery && typeof recovery === "object" ? recovery : {};
   const rules = normalizeRecovery(recovery);
   const channelKind = kind === "no_show" ? "no_show" : "cancel";
-  const enabled = channelKind === "no_show" ? rules.noShowEnabled : rules.cancelEnabled;
+  const granted = channelKind === "no_show" ? raw.noShowGranted !== false : raw.cancelGranted !== false;
+  const enabled = (channelKind === "no_show" ? rules.noShowEnabled : rules.cancelEnabled) && granted;
   const base = {
     wrote: false,
     recorded: false,

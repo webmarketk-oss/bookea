@@ -2471,10 +2471,21 @@ function NegotiationSettings({
       </p>
       <ToggleRow
         title="Suivi automatique des devis"
-        hint="Seya relance un devis ouvert selon les délais ci-dessous. Rien n'est envoyé tant que Seya V2 n'est pas en service."
+        hint={settings.modules.grants.quotes ? "Seya relance un devis ouvert selon les délais ci-dessous. Rien n'est envoyé tant que Seya V2 n'est pas en service." : "Non inclus dans l'abonnement de ce centre. Les textes restent enregistrés."}
         enabled={negotiation.enabled}
+        locked={!settings.modules.grants.quotes}
         onToggle={() => {
           patch({ enabled: !negotiation.enabled });
+          window.setTimeout(onSave, 0);
+        }}
+        />
+      <ToggleRow
+        title="Négociation commerciale"
+        hint={settings.modules.grants.negotiation && settings.modules.grants.quotes ? "Remises et séances offertes, seulement dans les plafonds du centre. Le suivi des devis doit rester actif." : "Réservée à l'abonnement qui inclut le suivi des devis."}
+        enabled={negotiation.commercialEnabled}
+        locked={!settings.modules.grants.negotiation || !settings.modules.grants.quotes || !negotiation.enabled}
+        onToggle={() => {
+          patch({ commercialEnabled: !negotiation.commercialEnabled });
           window.setTimeout(onSave, 0);
         }}
       />
@@ -2629,8 +2640,9 @@ function RecoverySettings({
       </p>
       <ToggleRow
         title="Relances après une annulation"
-        hint="Seya reprend contact seulement si ce centre l'autorise."
+        hint={settings.modules.grants.recovery_cancel ? "Seya reprend contact seulement si ce centre l'autorise." : "Non incluse dans l'abonnement. Les textes restent enregistrés."}
         enabled={recovery.cancelEnabled}
+        locked={!settings.modules.grants.recovery_cancel}
         onToggle={() => {
           patch({ cancelEnabled: !recovery.cancelEnabled });
           window.setTimeout(onSave, 0);
@@ -2638,8 +2650,9 @@ function RecoverySettings({
       />
       <ToggleRow
         title="Relances après un No show"
-        hint="Indépendant des relances d'annulation."
+        hint={settings.modules.grants.recovery_noshow ? "Indépendant des relances d'annulation." : "Non incluse dans l'abonnement. Les textes restent enregistrés."}
         enabled={recovery.noShowEnabled}
+        locked={!settings.modules.grants.recovery_noshow}
         onToggle={() => {
           patch({ noShowEnabled: !recovery.noShowEnabled });
           window.setTimeout(onSave, 0);

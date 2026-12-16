@@ -168,6 +168,10 @@ async function sendDueWelcomes(
   if (isSeyaWelcomeOff(latest.seya, center?.name, latest.settings)) {
     return [];
   }
+  const { moduleAllowed } = require("./v2/modules");
+  if (!moduleAllowed(latest.seya, "welcome")) {
+    return [];
+  }
 
   const conversations = Array.isArray(latest.seya.conversations)
     ? latest.seya.conversations
