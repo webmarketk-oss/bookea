@@ -123,9 +123,44 @@ function nextQuestion(policy) {
   return "Souhaitez-vous que l'équipe du centre vous rappelle ?";
 }
 
+function namedCares(policy, text) {
+  const value = plain(text);
+  if (!asksPrice(text) || !value) {
+    return [];
+  }
+  const names = [];
+  for (const item of [...(policy?.briefs || []), ...(policy?.services || [])]) {
+    const name = plain(item?.name);
+    if (name.length > 3 && value.includes(name) && !names.includes(item.name)) {
+      names.push(item.name);
+    }
+  }
+  return names;
+}
+
 function selectPriceLines({ policy, offer, text }) {
   const disclosure = normalizePriceDisclosure(policy?.priceDisclosure);
   const mode = effectiveMode(disclosure, policy?.centerInstructions);
+  const several = namedCares(policy, text);
+  if (several.length > 1) {
+    const lines = [];
+    for (const name of several) {
+      const entries = catalog(policy, name);
+      const line = entries.find((item) => item.kind === "service")
+        || entries.find((item) => item.kind === "bilan" || item.kind === "discovery" || item.kind === "session");
+      if (line && !lines.includes(line.line)) {
+        lines.push(line.line);
+      }
+    }
+    return {
+      mode,
+      lines,
+      withheld: [],
+      explicitPackage: false,
+      discoveryOffer: false,
+      nextQuestion: nextQuestion(policy),
+    };
+  }
   const chosenOffer = offerForTurn(policy, offer, text);
   const entries = catalog(policy, chosenOffer);
   const explicitCure = asksPackagePrice(text);

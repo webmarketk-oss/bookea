@@ -31,7 +31,7 @@ Les options s'accordent une par une sur la même carte : récupération des annu
 
 Le suivi des devis, une fois l'option et le suivi du centre ouverts, part par le cron de relance déjà en place. La négociation, la confirmation et la récupération agissent dans la réponse V2 quand la personne écrit. Elles n'ajoutent pas de cron.
 
-La prise de rendez-vous réelle n'est pas encore branchée sur V2. Un centre en V2 propose les créneaux dans la réponse et n'enregistre pas le rendez-vous. Deux centres qui ont les mêmes horaires et les mêmes rendez-vous reçoivent les mêmes propositions, même si les lignes de l'agenda ne sont pas rangées pareil. Un jour fermé ou un créneau déjà pris est exclu. Un centre dont la mission est de poser le rendez-vous reste en V1 jusqu'à ce branchement.
+La prise de rendez-vous V2 utilise le même enregistrement que V1. Le message de confirmation part après l'écriture dans l'agenda. Un créneau déjà pris n'est pas confirmé. L'acompte configuré sur le soin est annoncé dans ce message, pas avant. Une annulation ou une présence confirmée écrit une seule fois. Deux centres qui ont les mêmes horaires et les mêmes rendez-vous reçoivent les mêmes propositions, même si les lignes de l'agenda ne sont pas rangées pareil. Un jour fermé est exclu. Si le modèle V2 ne répond pas, ce message reprend V1 sans second envoi et sans effacer la mémoire V2 déjà enregistrée.
 
 Les optimisations de lecture de Vichy et de Clermont-Ferrand ne sont pas étendues par cette publication. Leur généralisation attend la décision prise sur le rapport du 16 décembre.
 

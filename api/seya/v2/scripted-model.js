@@ -1,4 +1,5 @@
 const { speakPrices } = require("./price-talk");
+const { CHECKING_REPLY, explicitSlotAccept } = require("./booking");
 
 function plain(text) {
   return String(text || "")
@@ -47,6 +48,12 @@ function constraintsFrom(text) {
   const after = value.match(/apres\s+(\d{1,2})\s*h/);
   if (after) {
     afterHour = Number(after[1]);
+  } else {
+    const clock = value.match(/(\d{1,2})\s*h/);
+    const hour = Number(clock?.[1]);
+    if (hour >= 7 && hour <= 21) {
+      afterHour = hour;
+    }
   }
   let dayPart = "";
   if (afterHour >= 17 || /fin de journee|soir/.test(value)) {
@@ -122,7 +129,9 @@ function scriptedComplete({ input }) {
       memoryPatch: { stage: "handoff", hesitations: ["santé"] },
     });
   }
-  const wantsTime = /dispo|creneau|apres \d{1,2}|venir/.test(value);
+  const accepting = /d['’]?accord|je prends|je reserve|ok pour|oui pour|parfait pour/.test(value);
+  const namesWhen = /\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/.test(value) || /\d{1,2}\s*h/.test(value);
+  const wantsTime = /dispo|creneau|apres \d{1,2}|venir/.test(value) || (accepting && namesWhen);
   if (wantsTime && facts.missionCanBook && !done.search_slots) {
     return call("search_slots", { offer: "", ...constraintsFrom(text) });
   }
@@ -139,6 +148,17 @@ function scriptedComplete({ input }) {
         },
       },
     });
+  }
+  if (done.hold_slot?.ok === true) {
+    return call("commit", {
+      action: "book",
+      reply: CHECKING_REPLY,
+      memoryPatch: { stage: "book" },
+    });
+  }
+  const accepted = explicitSlotAccept(text, done.search_slots?.slots || []);
+  if (accepted && facts.missionCanBook) {
+    return call("hold_slot", { slotId: accepted.id });
   }
   const parts = [];
   const patch = { questionsAsked: [], factsTold: [], objections: [], hesitations: [], cares: [] };

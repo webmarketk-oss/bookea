@@ -1,9 +1,10 @@
 /**
  * Réponse WhatsApp V2 pour un centre explicitement basculé.
- * Aucune écriture d'agenda ni de CRM : le rendez-vous réel reste sur le chemin V1.
+ * Le rendez-vous réel est confié au même enregistrement que V1, via shouldBook.
  * Une erreur ou une clé absente renvoie null, et l'appelant reprend V1 pour ce message.
  */
 const { message } = require("../agent");
+const { CHECKING_REPLY, MOVE_REPLY, bookingIntent, describeBooking } = require("./booking");
 const { decideTurn } = require("./decide");
 const { conversationEngine } = require("./engine");
 const { chooseModel, modelUsesReasoning } = require("./models");
@@ -82,21 +83,98 @@ async function tryLiveV2Reply({
   if (!result?.ok || !reply) {
     return null;
   }
+  const stopped = result.memory?.stopped === true || result.action === "stop";
+  const slots = Array.isArray(result.slots) && result.slots.length
+    ? result.slots
+    : conversation?.proposedSlots || [];
+  const held = result.hold && result.hold.date && result.hold.time && result.action === "book"
+    ? result.hold
+    : null;
+  const described = held
+    ? describeBooking({
+      slot: held,
+      policy,
+      seya: source,
+      conversation,
+      text,
+      appointments,
+    })
+    : bookingIntent({
+      policy,
+      text,
+      conversation,
+      slots,
+      appointments,
+      seya: source,
+      stopped,
+    });
+  const moving = result.confirmation?.moved === true && described.book === true;
+  const cancelling = result.confirmation?.cancelled === true
+    && policy.confirmation?.granted === true
+    && policy.confirmation?.allowCancel === true
+    && !moving;
+  const depositBlocks = result.recovery?.depositRequired === true && result.memory?.depositPaid !== true;
+  const shouldBook = !stopped && !cancelling && !depositBlocks && described.book ? described.shouldBook : null;
+  const presence = !shouldBook && !cancelling && result.confirmation?.confirmed === true && !result.confirmation?.moved
+    ? {
+      status: "RDV confirmé",
+      date: result.confirmation.appointment?.date || "",
+      time: result.confirmation.appointment?.time || "",
+    }
+    : null;
+  const outgoing = described.reason === "taken"
+    ? "Ce créneau n’est plus disponible. Souhaitez-vous que je regarde un autre horaire ?"
+    : shouldBook
+      ? (moving ? MOVE_REPLY : CHECKING_REPLY)
+      : cancelling
+        ? "Je vérifie l'annulation de votre rendez-vous."
+        : reply;
   return {
     conversation: {
       ...conversation,
-      messages: [...(conversation?.messages || []), message("lead", text), message("seya", reply)],
+      messages: [...(conversation?.messages || []), message("lead", text), message("seya", outgoing)],
       v2Memory: result.memory,
-      stopped: result.memory?.stopped === true,
-      proposedSlots: Array.isArray(result.slots) ? result.slots : conversation?.proposedSlots || [],
+      stopped,
+      proposedSlots: shouldBook ? [] : slots,
       updatedAt: (now instanceof Date ? now : new Date()).toISOString(),
     },
-    shouldBook: null,
+    shouldBook,
+    depositNotice: shouldBook ? described.depositNotice || "" : "",
+    cancelAppointment: cancelling,
+    presence,
     via: "v2",
     model: result.model || runner.model,
   };
 }
 
+async function selectLiveReply(v2, loadV1) {
+  if (v2?.via === "v2" && v2.conversation) {
+    return v2;
+  }
+  return loadV1();
+}
+
+function keepV2Memory(result, existing) {
+  if (!result?.conversation || !existing) {
+    return result;
+  }
+  if (existing.v2Memory && !result.conversation.v2Memory) {
+    result.conversation.v2Memory = existing.v2Memory;
+  }
+  if (existing.stopped === true || existing.v2Memory?.stopped === true) {
+    result.conversation.stopped = true;
+    result.conversation.v2Memory = {
+      ...(result.conversation.v2Memory || existing.v2Memory || {}),
+      stopped: true,
+    };
+    result.shouldBook = null;
+    result.cancelAppointment = false;
+  }
+  return result;
+}
+
 module.exports = {
+  keepV2Memory,
+  selectLiveReply,
   tryLiveV2Reply,
 };

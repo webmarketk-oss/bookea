@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { createClient } = require("@supabase/supabase-js");
 const { generateSeyaReply, hasAiKey } = require("./ai");
-const { tryLiveV2Reply } = require("./v2/live-reply");
+const { keepV2Memory, selectLiveReply, tryLiveV2Reply } = require("./v2/live-reply");
+const { cancelOwnedAppointment, notePresence } = require("./v2/agenda-effect");
 const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
 const { pickBookingResources } = require("./axis-resources");
 const { notifyCenterSeyaAction, sendCallbackHandoff } = require("./center-notify");
@@ -1094,17 +1095,20 @@ async function handleIncoming(
       undefined,
       seya,
     );
-    result =
-      (await tryLiveV2Reply({
-        center,
-        seya,
-        conversation: existing,
-        text: incoming.text,
-        appointments,
-        slots: offeredSlots,
-        now: new Date(),
-      })) ||
-      (await generateSeyaReplyWithRetry({
+    const v2 = await tryLiveV2Reply({
+      center,
+      seya,
+      conversation: existing,
+      text: incoming.text,
+      appointments,
+      slots: offeredSlots,
+      now: new Date(),
+    }).catch((v2Error) => {
+      console.error("[seya/whatsapp] v2", v2Error);
+      return null;
+    });
+    result = await selectLiveReply(v2, () =>
+      generateSeyaReplyWithRetry({
         conversation: existing,
         text: incoming.text,
         seya,
@@ -1114,7 +1118,11 @@ async function handleIncoming(
         centerName: center.name,
         centerAddress: readCenterAddress(center),
         centerId: center.id,
-      }));
+      }),
+    );
+    if (result?.via !== "v2") {
+      keepV2Memory(result, existing);
+    }
   } catch (generateError) {
     console.error("[seya/whatsapp] generate failed", generateError);
     const next = {
@@ -1251,6 +1259,9 @@ async function handleIncoming(
           brief: seya.brief,
         }),
       );
+      if (result.depositNotice) {
+        followUps.push(result.depositNotice);
+      }
       const bookedMail = await notifyCenterSeyaAction({
         center,
         seya,
@@ -1313,6 +1324,51 @@ async function handleIncoming(
           ? `Ce créneau n’est plus disponible. ${humanSlotReply(alternatives, next.bookingState)}`
           : "Ce créneau n’est plus disponible. Souhaitez-vous que je regarde un autre horaire ?",
       );
+    }
+  }
+
+  let presenceApplied = false;
+  if (result?.via === "v2" && result.cancelAppointment && !wantedSlot) {
+    const outcome = await cancelOwnedAppointment(supabase, {
+      centerId: center.id,
+      context,
+      conversation: existing,
+    }).catch((cancelError) => {
+      console.error("[seya/whatsapp] cancel", cancelError);
+      return { cancelled: false, reason: "write" };
+    });
+    const text = outcome.cancelled
+      ? "Votre rendez-vous est annulé."
+      : "Je n'ai pas trouvé ce rendez-vous dans l'agenda. Je transmets la demande à l'équipe.";
+    draftedReply = text;
+    const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
+    if (seyaIndex >= 0) {
+      next.messages[seyaIndex] = { ...next.messages[seyaIndex], text };
+    }
+    if (outcome.cancelled) {
+      next.status = "Annulation";
+      next.bookedSlot = undefined;
+      if (next.bookingState) {
+        next.bookingState.appointmentStatus = "none";
+        next.bookingState.pendingQuestion = null;
+        next.bookingState.lastOfferedSlots = [];
+      }
+    }
+  } else if (result?.via === "v2" && result.presence && !wantedSlot) {
+    const noted = await notePresence(supabase, center.id, context, result.presence).catch((presenceError) => {
+      console.error("[seya/whatsapp] presence", presenceError);
+      return { applied: false, reason: "write" };
+    });
+    presenceApplied = noted.applied === true || noted.reason === "already";
+    if (noted.applied) {
+      next.status = "RDV confirmé";
+    }
+    if (noted.reason === "write") {
+      draftedReply = "Je transmets votre confirmation à l'équipe du centre.";
+      const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
+      if (seyaIndex >= 0) {
+        next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
+      }
     }
   }
 
@@ -1468,7 +1524,7 @@ async function handleIncoming(
   next.sendError = failed
     ? deliveryAlert("send", failed.error || failed.reason)
     : null;
-  if (!result.shouldBook) {
+  if (!result.shouldBook && !presenceApplied && !result?.cancelAppointment) {
     const crmPatch = await syncCrmFromSeyaIntent(
       supabase,
       center.id,

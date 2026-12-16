@@ -191,9 +191,18 @@ function understandThread(conversation, extraText) {
   let family = "";
   let need = "";
   const newestFirst = [...leadTexts].reverse();
-  const sideQuestion = (text, index) =>
-    index > 0 &&
-    (/\?\s*$/.test(text) || /\b(vous faites|vous proposez|faites[- ]vous|proposez[- ]vous)\b/.test(normalizeCare(text)));
+  const asksWithoutSwitching = (text) => {
+    const raw = String(text || "").trim();
+    const value = normalizeCare(raw);
+    if (/(plutot|cest pour|je veux|je voudrais|je cherche|pour moi|interesse|finalement|non pour)/.test(value)) {
+      return false;
+    }
+    return (
+      /\?\s*$/.test(raw) ||
+      /\b(vous faites|vous faisiez|vous proposez|faites[- ]vous|proposez[- ]vous)\b/.test(value)
+    );
+  };
+  const sideQuestion = (text) => asksWithoutSwitching(text);
   const spokenFamily =
     newestFirst.map((text, index) => (sideQuestion(text, index) ? "" : inferCareFamily(text))).find(Boolean) ||
     newestFirst.map((text) => inferCareFamily(text)).find(Boolean) ||

@@ -104,4 +104,30 @@ describe("communication des tarifs", () => {
     const refused = belt.execute("commit", { action: "reply", reply: "La cure est à 890 €." });
     assert.equal(refused.accepted, false);
   });
+
+  it("annonce chaque soin nommé, et garde le parcours si aucun soin n'est nommé", () => {
+    const policy = policyFromCenter({
+      id: "price-center",
+      name: "Centre Tarif",
+      settings: {
+        public: {
+          services: [
+            { name: "Soin visage", price: 49, duration: 45, visible: true },
+            { name: "Soin minceur", price: 180, duration: 60, visible: true },
+          ],
+        },
+        seya: { seyaMission: "qualify_callback", priceDisclosure: { mode: "packages_on_request" } },
+      },
+    });
+    const both = selectPriceLines({
+      policy,
+      offer: "Soin minceur",
+      text: "C'est combien le soin visage et le soin minceur ?",
+    });
+    assert.equal(both.lines.some((line) => line.includes("49")), true);
+    assert.equal(both.lines.some((line) => line.includes("180")), true);
+    const journey = selectPriceLines({ policy, offer: "Soin minceur", text: "C'est combien ?" });
+    assert.equal(journey.lines.some((line) => line.includes("180")), true);
+    assert.equal(journey.lines.some((line) => line.includes("49")), false);
+  });
 });
