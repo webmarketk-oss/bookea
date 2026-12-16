@@ -9,7 +9,8 @@ const {
 } = require("./agent");
 const { isWelcomeDue, sendDueWelcomes } = require("./welcome");
 const { backfillCenterConversations } = require("./conversation-mirror");
-const { sendSharedWhatsApp } = require("./whatsapp");
+const { recoverPendingCrm, sendSharedWhatsApp } = require("./whatsapp");
+const { graphAlertNote } = require("./graph-error");
 const { isNearDuplicate } = require("./price");
 const {
   closeConversationForCrmStatus,
@@ -299,6 +300,13 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     now,
   );
   const conversations = recovered.conversations;
+  await recoverPendingCrm(
+    supabase,
+    { ...center, settings: latest.settings },
+    seya,
+    conversations,
+    now,
+  );
   if (!agent.relanceEnabled || isSeyaOff(seya, center?.name, latest.settings)) {
     await syncCrmStatusOnly(supabase, center.id, conversations, now, retried.changed || recovered.changed);
     return [];
@@ -414,7 +422,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
         failed += 1;
         if (result.code && !sent.graph) {
           Object.defineProperty(sent, "graph", {
-            value: `graph=${result.code} cause=${result.cause || "meta"}`,
+            value: graphAlertNote(result),
           });
         }
         console.error("[seya/whatsapp] refus", {
@@ -474,7 +482,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
       failed += 1;
       if (result.code && !sent.graph) {
         Object.defineProperty(sent, "graph", {
-          value: `graph=${result.code} cause=${result.cause || "meta"}`,
+          value: graphAlertNote(result),
         });
       }
       console.error("[seya/whatsapp] refus", {

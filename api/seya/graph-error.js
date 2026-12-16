@@ -83,6 +83,14 @@ function isGraphRecipient(value) {
   return /^[1-9]\d{7,14}$/.test(String(value || ""));
 }
 
+function graphAlertNote(result) {
+  const template = String(result?.template || "")
+    .replace(/[^A-Za-z0-9_.-]/g, "")
+    .slice(0, 80);
+  const note = `graph=${result?.code || ""} cause=${result?.cause || "meta"}`;
+  return template ? `${note} template=${template}` : note;
+}
+
 function graphFailure(error) {
   const code = Number(error?.code);
   const details = `${error?.message || ""} ${error?.error_data?.details || ""}`;
@@ -109,6 +117,7 @@ function graphFailure(error) {
 }
 
 module.exports = {
+  graphAlertNote,
   graphFailure,
   headerTextParameter,
   isGraphRecipient,

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { createClient } = require("@supabase/supabase-js");
 const { generateSeyaReply, hasAiKey } = require("./ai");
-const { inferCareFamily, isGenericWelcomeTemplate, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
+const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
 const { pickBookingResources } = require("./axis-resources");
 const { notifyCenterSeyaAction, sendCallbackHandoff } = require("./center-notify");
 const { TEMPLATE_ROLE_ORDER, templateSlotRoles } = require("./template-slots");
@@ -169,6 +169,9 @@ async function handler(req, res) {
       handleIncomingQueued(supabase, message),
     );
     if (accepted.mode === "inline") {
+      if ((accepted.results || []).some((item) => item?.retry)) {
+        return res.status(503).json({ received: true, retry: true });
+      }
       return res.status(200).json({
         received: true,
         handled: accepted.results.length,
@@ -480,15 +483,26 @@ function wait(ms) {
 }
 
 function isRetryableSend(result) {
-  if (!result || result.sent) {
+  if (!result || result.sent || result.permanent || result.needsCorrection) {
     return false;
   }
   const reason = String(result.reason || "");
-  if (reason === "not_connected" || reason === "template_required") {
+  if (
+    reason === "not_connected" ||
+    reason === "template_required" ||
+    reason === "template_unsupported" ||
+    reason === "needs_correction" ||
+    reason === "phone"
+  ) {
     return false;
   }
   const code = Number(result.code);
-  if (code === 190 || code === 131026 || code === 131030) {
+  if (
+    code === 190 ||
+    code === 131026 ||
+    code === 131030 ||
+    graphFailure({ code }).kind === "permanent"
+  ) {
     return false;
   }
   return true;
@@ -958,7 +972,8 @@ async function handleIncoming(
         phone: incoming.phone,
         routed: true,
         centerId: center.id,
-        skipped: "duplicate",
+        skipped: claim.inProgress ? "in_progress" : "duplicate",
+        retry: Boolean(claim.inProgress),
       };
     }
     if (claim.state === "claimed") {
@@ -1214,35 +1229,60 @@ async function handleIncoming(
           Object.assign(next, withCrmStatus(next, booking.leadStatus, null));
         }
       }
-      next.status = "RDV confirmé";
       next.bookedSlot = wantedSlot;
       next.proposedSlots = [];
-      if (next.bookingState) {
-        next.bookingState.lastOfferedSlots = [];
-        next.bookingState.appointmentStatus = "confirmed";
-        next.bookingState.pendingQuestion = null;
-      }
-      followUps.push(
-        confirmedAppointmentReply({
-          slot: wantedSlot,
-          centerName: center.name,
-          centerAddress: readCenterAddress(center),
-          brief: seya.brief,
-        }),
-      );
-      const bookedMail = await notifyCenterSeyaAction({
-        center,
-        seya,
-        conversation: next,
-        kind: "booked",
+      const confirmText = confirmedAppointmentReply({
         slot: wantedSlot,
-        previousSlot: existing.bookedSlot?.date && existing.bookedSlot?.time ? existing.bookedSlot : null,
-      }).catch((error) => {
-        console.error("[seya/whatsapp] center notify booked", error);
-        return { conversation: next };
+        centerName: center.name,
+        centerAddress: readCenterAddress(center),
+        brief: seya.brief,
       });
-      if (bookedMail?.conversation?.centerNotifyKey) {
-        next.centerNotifyKey = bookedMail.conversation.centerNotifyKey;
+      const alreadyConfirmed = Boolean(booking?.already) && existing.status === "RDV confirmé";
+      let confirmation = alreadyConfirmed ? "already" : "pending";
+      if (!booking?.crmPending && !alreadyConfirmed) {
+        confirmation = await deliverBookingConfirmation(supabase, center.id, next, confirmText);
+        if (confirmation === "sent") {
+          next.messages = [
+            ...(next.messages || []),
+            { author: "seya", text: confirmText, at: new Date().toISOString() },
+          ];
+        }
+      }
+      if (booking?.crmPending || confirmation === "pending") {
+        next.crmPending = true;
+        next.status = existing.status === "RDV confirmé" ? existing.status : "RDV pris";
+        if (next.bookingState) {
+          next.bookingState.lastOfferedSlots = [];
+          next.bookingState.appointmentStatus = "recorded";
+          next.bookingState.pendingQuestion = null;
+        }
+      } else {
+        next.crmPending = false;
+        next.status = "RDV confirmé";
+        if (confirmation === "stopped") {
+          next.sendError = "needs_correction";
+        }
+        if (next.bookingState) {
+          next.bookingState.lastOfferedSlots = [];
+          next.bookingState.appointmentStatus = "confirmed";
+          next.bookingState.pendingQuestion = null;
+        }
+      }
+      if ((confirmation === "sent" || confirmation === "already") && !(booking?.already && existing.centerNotifyKey)) {
+        const bookedMail = await notifyCenterSeyaAction({
+          center,
+          seya,
+          conversation: next,
+          kind: "booked",
+          slot: wantedSlot,
+          previousSlot: existing.bookedSlot?.date && existing.bookedSlot?.time ? existing.bookedSlot : null,
+        }).catch((error) => {
+          console.error("[seya/whatsapp] center notify booked", error);
+          return { conversation: next };
+        });
+        if (bookedMail?.conversation?.centerNotifyKey) {
+          next.centerNotifyKey = bookedMail.conversation.centerNotifyKey;
+        }
       }
     } catch (bookError) {
       console.error("[seya/whatsapp] book failed", bookError);
@@ -1647,6 +1687,42 @@ async function markLeadBookedBySeya(supabase, centerId, lead, slot, moved) {
   return status;
 }
 
+function bookingConfirmKey(conversation, slot) {
+  const who = conversation?.leadId || conversation?.phone || "rdv";
+  return `confirm:${who}:${slotDate(slot?.date)}:${slotTime(slot?.time)}`;
+}
+
+async function deliverBookingConfirmation(supabase, centerId, conversation, text) {
+  const { deliverOnce } = require("./outbound-receipt");
+  const result = await deliverOnce({
+    supabase,
+    centerId,
+    dedupeKey: bookingConfirmKey(conversation, conversation.bookedSlot),
+    purpose: "confirm",
+    now: new Date(),
+    confirm: async () => "missing",
+    send: () =>
+      sendSharedWhatsApp(conversation.phone, text, {
+        firstName: conversation.firstName,
+        centerName: "",
+        treatment: conversation.qualification?.need || conversation.treatment || "",
+      }),
+  }).catch((error) => {
+    console.error("[seya/whatsapp] confirmation", error instanceof Error ? error.message : "confirm");
+    return { sent: false };
+  });
+  if (result?.needsCorrection || result?.permanent) {
+    return "stopped";
+  }
+  if (result?.sent && result?.recovered) {
+    return "already";
+  }
+  if (result?.sent) {
+    return "sent";
+  }
+  return "pending";
+}
+
 /** `previousSlot` : créneau déjà confirmé avant ce message (déplacement), jamais le créneau demandé. */
 async function bookSeyaAppointment(supabase, centerId, context, conversation, slot, seya, previousSlot) {
   const previous = previousSlot?.date && previousSlot?.time ? previousSlot : null;
@@ -1716,8 +1792,14 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     throw new Error("slot_taken");
   }
 
+  const alreadyThere =
+    Boolean(own?.id) &&
+    slotDate(own.appointment_date) === slotDate(slot.date) &&
+    slotTime(own.starts_at) === start;
+
   const { flagsFromSettings } = require("./egress-flags");
   const { guardBooking } = require("./slot-claim");
+  if (!alreadyThere) {
   await guardBooking(
     supabase,
     flagsFromSettings({ seya }).singleThread === true,
@@ -1789,18 +1871,32 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
   return true;
     },
   );
+  }
 
-  const leadStatus = await markLeadBookedBySeya(
-    supabase,
-    centerId,
-    bookingLead,
-    slot,
-    Boolean(own?.id),
-  ).catch((error) => {
-    console.error("[seya/whatsapp] lead RDV pris", error);
-    return null;
-  });
-  return { leadId: bookingLead?.id || null, leadStatus };
+  let leadStatus = null;
+  let crmPending = false;
+  if (bookingLead?.id && shouldMarkLeadAsBooked(bookingLead.status)) {
+    leadStatus = await markLeadBookedBySeya(
+      supabase,
+      centerId,
+      bookingLead,
+      slot,
+      Boolean(own?.id) && !alreadyThere,
+    ).catch((error) => {
+      console.error("[seya/whatsapp] lead RDV pris", error instanceof Error ? error.message : "crm");
+      return null;
+    });
+    crmPending = !leadStatus;
+  } else if (bookingLead?.id) {
+    leadStatus = String(bookingLead.status || "").trim() || null;
+  }
+  return {
+    saved: true,
+    already: alreadyThere,
+    leadId: bookingLead?.id || null,
+    leadStatus,
+    crmPending,
+  };
 }
 
 function asRecord(value) {
@@ -2331,9 +2427,11 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
   if (!template && askedTemplate) {
     return {
       sent: false,
+      permanent: true,
       reason: "template_required",
-      code: textError.code || null,
-      error: `Le modèle ${askedTemplate} n’est pas approuvé chez Meta. L’ancien modèle n’est pas envoyé à la place.`,
+      code: 131009,
+      cause: "template_missing",
+      error: `Le modèle ${askedTemplate} n’est pas approuvé chez Meta. Aucun autre modèle n’est envoyé à sa place.`,
       template: askedTemplate,
       to: intl,
     };
@@ -2359,27 +2457,23 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
 
   const blocked = unsupportedTemplateReason(template);
   if (blocked) {
-    const generic = (listed.templates || []).find(
-      (item) =>
-        isGenericWelcomeTemplate(item.name) &&
-        String(item.status || "").toUpperCase() === "APPROVED" &&
-        item.name !== template.name &&
-        !unsupportedTemplateReason(item),
-    );
-    if (generic) {
-      template = generic;
-    } else {
-      return {
-        sent: false,
-        permanent: true,
-        reason: "template_unsupported",
-        code: 131009,
-        cause: blocked,
-        template: template.name,
-        error: "Ce modèle demande une image ou un bouton variable. Il n'est pas envoyé à Meta.",
-        to: intl,
-      };
-    }
+    console.error("[seya/whatsapp] refus", {
+      centerId: extras.centerId || null,
+      purpose: extras.purpose || "template",
+      code: 131009,
+      cause: blocked,
+      template: template.name,
+    });
+    return {
+      sent: false,
+      permanent: true,
+      reason: "template_unsupported",
+      code: 131009,
+      cause: blocked,
+      template: template.name,
+      error: "Le modèle configuré par le centre est incomplet. Aucun autre modèle n'est envoyé à sa place.",
+      to: intl,
+    };
   }
 
   const templateResult = await sendTemplateMessage(
@@ -2413,6 +2507,80 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
   };
 }
 
+async function recoverPendingCrm(supabase, center, seya, conversations, now = new Date()) {
+  const { isSeyaOff } = require("./store");
+  const list = Array.isArray(conversations) ? conversations : [];
+  const allowSend = !isSeyaOff(seya, center?.name, center?.settings);
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index];
+    if (!item?.crmPending || !item.bookedSlot?.date || !item.bookedSlot?.time) {
+      continue;
+    }
+    try {
+      const booking = await bookSeyaAppointment(
+        supabase,
+        center.id,
+        {
+          clientId: item.clientId || null,
+          leadId: item.leadId || null,
+          treatment: item.qualification?.need || item.treatment || "",
+        },
+        item,
+        item.bookedSlot,
+        seya,
+        item.bookedSlot,
+      );
+      if (!booking || booking.crmPending || !allowSend) {
+        continue;
+      }
+      if (item.status === "RDV confirmé") {
+        list[index] = {
+          ...item,
+          crmPending: false,
+          leadId: item.leadId || booking.leadId || null,
+        };
+        continue;
+      }
+      const text = confirmedAppointmentReply({
+        slot: item.bookedSlot,
+        centerName: center.name,
+        centerAddress: readCenterAddress(center),
+        brief: seya?.brief,
+      });
+      const next = {
+        ...item,
+        bookedSlot: item.bookedSlot,
+        leadId: item.leadId || booking.leadId || null,
+      };
+      const confirmation = await deliverBookingConfirmation(supabase, center.id, next, text);
+      if (confirmation === "pending") {
+        continue;
+      }
+      const saved = {
+        ...next,
+        crmPending: false,
+        status: "RDV confirmé",
+      };
+      if (confirmation === "stopped") {
+        saved.sendError = "needs_correction";
+      }
+      if (confirmation === "sent") {
+        saved.messages = [
+          ...(item.messages || []),
+          { author: "seya", text, at: now.toISOString() },
+        ];
+      }
+      list[index] = saved;
+    } catch (error) {
+      console.error(
+        "[seya/whatsapp] reprise CRM",
+        error instanceof Error ? error.message : "crm",
+      );
+    }
+  }
+  return list;
+}
+
 handler.sendSharedWhatsApp = sendSharedWhatsApp;
 handler.teamConversation = teamConversation;
 handler.findThread = findThread;
@@ -2437,4 +2605,6 @@ handler.isRetryableSend = isRetryableSend;
 handler.drainQueuedInbound = drainQueuedInbound;
 handler.resolveBookingLead = resolveBookingLead;
 handler.markLeadBookedBySeya = markLeadBookedBySeya;
+handler.bookSeyaAppointment = bookSeyaAppointment;
+handler.recoverPendingCrm = recoverPendingCrm;
 module.exports = handler;

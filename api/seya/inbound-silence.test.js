@@ -101,6 +101,8 @@ test("une erreur d’envoi n’est pas relancée pour un jeton expiré", () => {
   assert.equal(isRetryableSend({ sent: false, reason: "send_failed", code: 190 }), false);
   assert.equal(isRetryableSend({ sent: false, reason: "send_failed", code: 131026 }), false);
   assert.equal(isRetryableSend({ sent: false, reason: "send_failed", code: 1 }), true);
+  assert.equal(isRetryableSend({ sent: false, permanent: true, code: 131009, reason: "template_unsupported" }), false);
+  assert.equal(isRetryableSend({ sent: false, reason: "template_unsupported", code: 131009 }), false);
 });
 
 test("deux messages rapides du même fil ne s’écrasent plus à la fusion", () => {
