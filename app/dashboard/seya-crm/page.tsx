@@ -421,6 +421,17 @@ function readSeyaView(): "inbox" | "settings" {
   return "inbox";
 }
 
+function readSettingsPane(): "general" | "negotiation" | "recovery" | "confirmation" {
+  if (typeof window === "undefined") {
+    return "general";
+  }
+  const pane = new URLSearchParams(window.location.search).get("panneau");
+  if (pane === "negotiation" || pane === "recovery" || pane === "confirmation") {
+    return pane;
+  }
+  return "general";
+}
+
 function writeSeyaView(next: "inbox" | "settings") {
   try {
     window.sessionStorage.setItem(SEYA_VIEW_KEY, next);
@@ -475,7 +486,7 @@ export default function SeyaCrmPage() {
   const [notifyTesting, setNotifyTesting] = useState(false);
   const [notifyFeedback, setNotifyFeedback] = useState("");
   const [view, setView] = useState<"inbox" | "settings">(readSeyaView);
-  const [settingsPane, setSettingsPane] = useState<"general" | "negotiation" | "recovery" | "confirmation">("general");
+  const [settingsPane, setSettingsPane] = useState<"general" | "negotiation" | "recovery" | "confirmation">(readSettingsPane);
   const [settingsReady, setSettingsReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminCenters, setAdminCenters] = useState<AccessibleCenter[]>([]);

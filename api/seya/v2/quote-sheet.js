@@ -53,7 +53,10 @@ function draftFromQuote(stored, lead, rights) {
       amount: lead?.dealAmount ? String(lead.dealAmount) : "",
       sessions: "",
       payment: String(rights?.paymentOptions || ""),
+      included: "",
       comment: "",
+      details: "",
+      firstFollowOn: "",
       seyaFollow: rights?.followEnabled === true,
     };
   }
@@ -62,7 +65,10 @@ function draftFromQuote(stored, lead, rights) {
     amount: source.amount == null || source.amount === "" ? "" : String(source.amount),
     sessions: source.sessions ? String(source.sessions) : "",
     payment: String(source.payment || ""),
-    comment: String(source.comment || ""),
+    included: String(source.included || ""),
+    comment: String(source.objections || source.comment || ""),
+    details: String(source.details || ""),
+    firstFollowOn: String(source.firstFollowOn || ""),
     seyaFollow: source.seyaFollow === true,
   };
 }
@@ -79,22 +85,66 @@ function buildQuoteSheet({ draft, rights, now, previous }) {
     ? followupsFor({ date }, { enabled: true, followups: rules.followups })
     : [];
   const next = followups[sentCount] || null;
+  const chosenDate = String(draft?.firstFollowOn || "").trim();
+  const firstFollowOn = /^\d{4}-\d{2}-\d{2}$/.test(chosenDate) ? chosenDate : "";
+  const nextDueOn = sentCount === 0 && firstFollowOn ? firstFollowOn : (next?.date || "");
   return {
     care: String(draft?.care || "").trim().slice(0, 120),
     amount: Number.isFinite(amountNumber) && amountNumber >= 0 ? Math.round(amountNumber * 100) / 100 : null,
     sessions: Number.isFinite(sessionsNumber) && sessionsNumber > 0 ? Math.min(100, sessionsNumber) : null,
     payment: String(draft?.payment || "").trim().slice(0, 300),
+    included: String(draft?.included || "").trim().slice(0, 500),
     comment: String(draft?.comment || "").trim().slice(0, 500),
+    details: String(draft?.details || "").trim().slice(0, 500),
+    firstFollowOn: seyaFollow ? firstFollowOn : "",
     date,
     seyaFollow,
     sentCount,
     followups,
-    nextDueOn: next?.date || "",
+    nextDueOn: seyaFollow ? nextDueOn : "",
     nextMessage: String(next?.message || ""),
     maxDiscountPercent: rules.maxDiscountPercent || 0,
     freeSessions: rules.freeSessions || 0,
     commercial: rules.commercial === true,
   };
+}
+
+function quoteFacts(sheet) {
+  if (!sheet || typeof sheet !== "object") {
+    return "";
+  }
+  const objections = sheet.objections || sheet.comment;
+  return [
+    sheet.care ? `Soin ou cure : ${sheet.care}` : "",
+    sheet.included ? `Prestations comprises : ${sheet.included}` : "",
+    sheet.amount == null || sheet.amount === "" ? "" : `Montant du devis : ${sheet.amount} €`,
+    sheet.payment ? `Modalités de paiement : ${sheet.payment}` : "",
+    objections ? `Objections : ${objections}` : "",
+    sheet.details ? `Informations complémentaires : ${sheet.details}` : "",
+    sheet.seyaFollow === true ? "La secrétaire autorise la relance." : "",
+    sheet.seyaFollow === false ? "Relance non demandée." : "",
+    sheet.firstFollowOn ? `Première relance : ${sheet.firstFollowOn}` : "",
+    sheet.maxDiscountPercent ? `Remise maximale du centre : ${sheet.maxDiscountPercent} %.` : "",
+    sheet.freeSessions ? `Séances offertes au plus : ${sheet.freeSessions}.` : "",
+  ].filter(Boolean).join("\n").slice(0, 900);
+}
+
+async function loadLatestQuoteSheet(supabase, leadId) {
+  if (!supabase || !leadId) {
+    return null;
+  }
+  const { data, error } = await supabase
+    .from("lead_events")
+    .select("note")
+    .eq("lead_id", leadId)
+    .eq("event_type", QUOTE_EVENT)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data?.note) {
+    return null;
+  }
+  return parseQuoteNote(data.note);
 }
 
 function serializeQuoteSheet(sheet) {
@@ -140,7 +190,9 @@ module.exports = {
   buildQuoteSheet,
   draftFromQuote,
   latestDueQuotes,
+  loadLatestQuoteSheet,
   parseQuoteNote,
+  quoteFacts,
   quoteRights,
   serializeQuoteSheet,
 };

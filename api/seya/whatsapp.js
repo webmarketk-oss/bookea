@@ -3,6 +3,8 @@ const { createClient } = require("@supabase/supabase-js");
 const { generateSeyaReply, hasAiKey } = require("./ai");
 const { assignUsageFormula, conversationsForStore, snapshotPending, usageFormula } = require("./openai-usage");
 const { keepV2Memory, selectLiveReply, tryLiveV2Reply } = require("./v2/live-reply");
+const { moduleAllowed } = require("./v2/modules");
+const { loadLatestQuoteSheet, quoteFacts } = require("./v2/quote-sheet");
 const { cancelOwnedAppointment, notePresence } = require("./v2/agenda-effect");
 const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
 const { matchCenterResource, pickBookingResources } = require("./axis-resources");
@@ -1113,6 +1115,14 @@ async function handleIncoming(
       undefined,
       seya,
     );
+    let quote = "";
+    if (seya?.engine === "v2" && moduleAllowed(seya, "quotes") && context.leadId) {
+      try {
+        quote = quoteFacts(await loadLatestQuoteSheet(supabase, context.leadId));
+      } catch (quoteError) {
+        console.error("[seya/whatsapp] quote", quoteError);
+      }
+    }
     const v2 = await tryLiveV2Reply({
       center,
       seya,
@@ -1121,6 +1131,7 @@ async function handleIncoming(
       appointments,
       slots: offeredSlots,
       now: new Date(),
+      quote,
     }).catch((v2Error) => {
       console.error("[seya/whatsapp] v2", v2Error);
       return null;

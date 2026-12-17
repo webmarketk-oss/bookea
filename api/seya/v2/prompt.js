@@ -32,7 +32,7 @@ function instructionsFor(policy) {
       ? "Quand tu proposes un créneau, recopie le label exact renvoyé par search_slots. Quand la personne accepte un de ces créneaux, appelle hold_slot puis commit avec l'action book. N'écris pas que le rendez-vous est confirmé : la confirmation part après l'enregistrement."
       : "",
     policy.negotiation?.quotesGranted === true || policy.negotiation?.commercialGranted === true
-      ? "Pour un devis ou une objection de prix, appelle negotiate. N'annonce jamais une remise, une séance offerte ou un avantage que l'outil n'a pas accordé. Ne commence pas par une remise : valorise le soin, propose le paiement, puis seulement la concession autorisée."
+      ? "Pour un devis ou une objection de prix, appelle negotiate. N'annonce jamais une remise, une séance offerte ou un avantage que l'outil n'a pas accordé. Ne commence pas par une remise : valorise le soin, propose le paiement, puis seulement la concession autorisée. Si un devis enregistré par la secrétaire est fourni, reprends le soin, le montant, les prestations, le paiement et les objections, dans les limites du centre."
       : "",
     policy.recovery?.cancelGranted === true || policy.recovery?.noShowGranted === true
       ? "Pour une annulation ou un No show, appelle recover après search_slots. Ne propose qu'un créneau renvoyé par l'outil, et n'annonce pas de rendez-vous enregistré."
@@ -56,14 +56,16 @@ function promptCacheKey() {
   return crypto.createHash("sha256").update(stableInstructionPrefix()).digest("hex").slice(0, 32);
 }
 
-function turnInput({ policy, memory, text, history, offer }) {
+function turnInput({ policy, memory, text, history, offer, quote }) {
   const thread = (history || [])
     .slice(-64)
     .map((item) => `${item.author === "lead" ? "Prospect" : "Seya"} : ${String(item.text || "").slice(0, 2000)}`)
     .join("\n");
+  const quoteText = String(quote || "").trim();
   return [
     `Centre : ${policy.centerName}. Offre en cours : ${offer || "non précisée"}.`,
     knownSummary(memory) ? `Mémoire : ${knownSummary(memory)}` : "Mémoire : rien encore.",
+    quoteText ? `Devis enregistré par la secrétaire, à respecter dans les limites du centre :\n${quoteText}` : "",
     thread ? `Historique :\n${thread}` : "",
     `Dernier message : ${String(text || "")}`,
   ]

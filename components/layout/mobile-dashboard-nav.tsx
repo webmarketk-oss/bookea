@@ -2,17 +2,22 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
+  BadgeEuro,
+  BarChart3,
+  Bot,
   Calendar,
   LayoutDashboard,
   LogOut,
   Menu,
   ReceiptText,
+  ShieldCheck,
   UserRound,
   Users,
 } from "lucide-react";
 import { BookeaLogo } from "@/components/bookea-logo";
-import { clearCenterAccessCache } from "@/lib/center-access";
+import { clearCenterAccessCache, loadIsBookeaAdmin } from "@/lib/center-access";
 import { createClient } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
@@ -24,9 +29,30 @@ const primaryItems = [
   { href: "/dashboard/facturation", label: "Caisse", icon: ReceiptText },
 ];
 
+const commercialItems = [
+  { href: "/dashboard/seya-crm", label: "Seya", icon: Bot },
+  { href: "/dashboard/tarifs/whatsapp", label: "Tarifs", icon: BadgeEuro },
+  { href: "/dashboard/statistiques", label: "Stats", icon: BarChart3 },
+];
+
 export function MobileDashboardNav() {
   const pathname = usePathname();
   const router = useRouter();
+  const [isBookeaAdmin, setIsBookeaAdmin] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void loadIsBookeaAdmin().then((admin) => {
+      if (alive) setIsBookeaAdmin(admin);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const items = isBookeaAdmin
+    ? [...primaryItems, ...commercialItems, { href: "/dashboard/admin-centres", label: "Admin", icon: ShieldCheck }]
+    : [...primaryItems, ...commercialItems];
 
   async function handleLogout() {
     const supabase = createClient();
@@ -59,7 +85,7 @@ export function MobileDashboardNav() {
       </div>
 
       <nav className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {primaryItems.map((item) => {
+        {items.map((item) => {
           const Icon = item.icon;
           const active =
             pathname === item.href ||

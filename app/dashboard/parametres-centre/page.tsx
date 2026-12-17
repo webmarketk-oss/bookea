@@ -1482,6 +1482,38 @@ export default function CenterSettingsPage() {
             Configurez la fiche publique, les prestations, les sources, les
             produits, les acomptes et la réservation en ligne.
           </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link
+              href="/dashboard/seya-crm?reglages=1&panneau=confirmation"
+              className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-medium text-violet-800"
+            >
+              Confirmation 24 h ou 48 h
+            </Link>
+            <Link
+              href="/dashboard/seya-crm?reglages=1&panneau=recovery"
+              className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-medium text-violet-800"
+            >
+              Annulations et No show
+            </Link>
+            <Link
+              href="/dashboard/seya-crm?reglages=1&panneau=negotiation"
+              className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-medium text-violet-800"
+            >
+              Devis et négociation
+            </Link>
+            <Link
+              href="/dashboard/tarifs/whatsapp"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700"
+            >
+              Tarifs Seya
+            </Link>
+            <Link
+              href="/dashboard/statistiques"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700"
+            >
+              Statistiques Seya
+            </Link>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link

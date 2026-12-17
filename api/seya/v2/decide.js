@@ -7,6 +7,7 @@ async function decideTurn({
   text,
   history,
   offer,
+  quote,
   agenda,
   now,
   complete,
@@ -22,7 +23,7 @@ async function decideTurn({
   const input = [
     {
       role: "user",
-      content: turnInput({ policy, memory, text, history, offer }),
+      content: turnInput({ policy, memory, text, history, offer, quote }),
     },
   ];
   const trace = [];

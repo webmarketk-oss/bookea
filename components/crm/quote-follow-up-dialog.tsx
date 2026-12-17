@@ -27,7 +27,10 @@ type QuoteDraft = {
   amount: string;
   sessions: string;
   payment: string;
+  included: string;
   comment: string;
+  details: string;
+  firstFollowOn: string;
   seyaFollow: boolean;
 };
 
@@ -155,7 +158,7 @@ export function QuoteFollowUpDialog({
         {draft ? (
           <div className="space-y-3 px-5 py-4">
             <label className="grid gap-1 text-xs font-semibold text-slate-500">
-              Soin proposé
+              Soin ou cure proposée
               <input
                 value={draft.care}
                 onChange={(event) => setDraft({ ...draft, care: event.target.value })}
@@ -183,7 +186,16 @@ export function QuoteFollowUpDialog({
               </label>
             </div>
             <label className="grid gap-1 text-xs font-semibold text-slate-500">
-              Facilités de paiement
+              Prestations comprises
+              <textarea
+                value={draft.included}
+                rows={2}
+                onChange={(event) => setDraft({ ...draft, included: event.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-blue-400"
+              />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold text-slate-500">
+              Modalités de paiement
               <input
                 value={draft.payment}
                 onChange={(event) => setDraft({ ...draft, payment: event.target.value })}
@@ -191,11 +203,20 @@ export function QuoteFollowUpDialog({
               />
             </label>
             <label className="grid gap-1 text-xs font-semibold text-slate-500">
-              Hésitations du prospect
+              Objections éventuelles du prospect
               <textarea
                 value={draft.comment}
                 rows={2}
                 onChange={(event) => setDraft({ ...draft, comment: event.target.value })}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-blue-400"
+              />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold text-slate-500">
+              Informations complémentaires
+              <textarea
+                value={draft.details}
+                rows={2}
+                onChange={(event) => setDraft({ ...draft, details: event.target.value })}
                 className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-blue-400"
               />
             </label>
@@ -208,13 +229,22 @@ export function QuoteFollowUpDialog({
                 onChange={(event) => setDraft({ ...draft, seyaFollow: event.target.checked })}
               />
               <span>
-                Suivi intelligent par Seya
+                Autoriser la relance par Seya
                 <span className="mt-1 block text-xs font-medium text-slate-500">
                   {followLocked
                     ? "Le suivi automatique est fermé dans les réglages Seya de ce centre."
-                    : "La relance part au délai enregistré, avec le message du centre."}
+                    : "Seya reprend ces informations dans les limites déjà enregistrées par le centre."}
                 </span>
               </span>
+            </label>
+            <label className="grid gap-1 text-xs font-semibold text-slate-500">
+              Date de la première relance
+              <input
+                type="date"
+                value={draft.firstFollowOn}
+                onChange={(event) => setDraft({ ...draft, firstFollowOn: event.target.value })}
+                className="h-10 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-800 outline-none focus:border-blue-400"
+              />
             </label>
             <p className="text-xs font-medium leading-5 text-slate-500">{delayLine(rights)}</p>
             <p className="text-xs font-medium leading-5 text-slate-500">{negotiationLine(rights)}</p>

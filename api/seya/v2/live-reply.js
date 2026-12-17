@@ -48,6 +48,7 @@ async function tryLiveV2Reply({
   now,
   complete,
   env,
+  quote,
 }) {
   const source = seya || (center && center.settings && center.settings.seya);
   if (conversationEngine(source) !== "v2") {
@@ -71,6 +72,7 @@ async function tryLiveV2Reply({
         text: item.text,
       })),
       offer: conversation?.qualification?.need || conversation?.treatment || "",
+      quote: String(quote || ""),
       agenda: { appointments: Array.isArray(appointments) ? appointments : [] },
       now: now instanceof Date ? now : new Date(),
       model: runner.model,

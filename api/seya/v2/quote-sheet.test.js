@@ -6,6 +6,7 @@ const {
   buildQuoteSheet,
   draftFromQuote,
   latestDueQuotes,
+  quoteFacts,
   quoteRights,
   serializeQuoteSheet,
 } = require("./quote-sheet");
@@ -82,6 +83,39 @@ test("la négociation reste fermée si le centre ne l'a pas autorisée", () => {
   });
   assert.equal(sheet.nextDueOn, "");
   assert.equal(sheet.commercial, false);
+});
+
+test("la date choisie fixe la première relance et le devis reste lisible", () => {
+  const rights = quoteRights(grantedSeya({ negotiation: true, commercial: true }));
+  const sheet = buildQuoteSheet({
+    draft: {
+      care: "Cure laser",
+      amount: "890",
+      included: "6 séances et le bilan",
+      payment: "4 fois",
+      comment: "Prix jugé élevé",
+      details: "Disponible le mardi",
+      firstFollowOn: "2026-12-18",
+      seyaFollow: true,
+    },
+    rights,
+    now: NOW,
+  });
+  assert.equal(sheet.nextDueOn, "2026-12-18");
+  assert.equal(sheet.firstFollowOn, "2026-12-18");
+  assert.equal(sheet.included, "6 séances et le bilan");
+  assert.equal(sheet.details, "Disponible le mardi");
+  const facts = quoteFacts(sheet);
+  assert.match(facts, /Cure laser/);
+  assert.match(facts, /890/);
+  assert.match(facts, /Prix jugé élevé/);
+  const closed = buildQuoteSheet({
+    draft: { care: "Cure laser", firstFollowOn: "2026-12-18", seyaFollow: false },
+    rights,
+    now: NOW,
+  });
+  assert.equal(closed.nextDueOn, "");
+  assert.equal(closed.firstFollowOn, "");
 });
 
 test("un devis déjà enregistré préremplit la fenêtre", () => {
