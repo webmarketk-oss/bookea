@@ -20,6 +20,7 @@ const {
   toIsoBirthDate,
   withConfirmationLink,
 } = require("./brevo");
+const { seyaOwnsConfirmation } = require("./seya-confirmation-guard");
 
 function parsePayload(body) {
   if (!body) {
@@ -50,6 +51,7 @@ async function loadAppointment(supabase, appointmentId) {
         appointment_date,
         starts_at,
         status,
+        service_id,
         clients(first_name,last_name,phone),
         services(name)
       `,
@@ -559,6 +561,39 @@ module.exports = async function handler(req, res) {
         return res.status(200).json({ ok: true, cancelled: true });
       }
 
+      if (seyaOwnsConfirmation(center?.settings, appointment.service_id)) {
+        let cancelled = 0;
+        const ownedJobs = sms.jobs.map((job) => {
+          if (
+            job?.appointmentId !== appointmentId ||
+            job?.status !== "pending" ||
+            !isAppointmentReminderKind(job.kind)
+          ) {
+            return job;
+          }
+          cancelled += 1;
+          return {
+            ...job,
+            status: "cancelled",
+            cancelledAt: new Date().toISOString(),
+            reason: "seya_confirmation",
+          };
+        });
+        if (cancelled > 0) {
+          await supabase
+            .from("centers")
+            .update({ settings: mergeCenterSmsSettings(center?.settings, { jobs: ownedJobs }) })
+            .eq("id", appointment.center_id);
+        }
+        return res.status(200).json({
+          ok: true,
+          updated: 0,
+          cancelled,
+          skipped: true,
+          reason: "seya_confirmation",
+        });
+      }
+
       let updated = 0;
       const jobs = sms.jobs.map((job) => {
         if (job?.appointmentId !== appointmentId || job?.status !== "pending") {
@@ -612,6 +647,16 @@ module.exports = async function handler(req, res) {
 
     if (centerError) {
       throw new Error(centerError.message);
+    }
+
+    if (seyaOwnsConfirmation(centerRow?.settings, appointment.service_id)) {
+      return res.status(200).json({
+        ok: true,
+        skipped: true,
+        scheduled: false,
+        sent: 0,
+        reason: "seya_confirmation",
+      });
     }
 
     const vars = {

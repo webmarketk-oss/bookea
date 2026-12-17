@@ -9,14 +9,26 @@ import { formatEuro } from "@/lib/bookea-tarifs";
 type Access = {
   grants: Record<string, boolean>;
   origins?: Record<string, string>;
+  manual?: Record<string, boolean>;
   formula: string | null;
   gifted: Record<string, boolean>;
+  suspended?: Record<string, boolean>;
   prices: Record<string, number>;
   subscription?: {
     formula: string | null;
     status: string | null;
     lastEvent?: { type?: string } | null;
   };
+};
+
+type OptionAction = {
+  authorize?: Record<string, boolean>;
+  gifted?: Record<string, boolean>;
+  suspend?: Record<string, boolean>;
+  reactivate?: Record<string, boolean>;
+  revoke?: Record<string, boolean>;
+  prices?: Record<string, number | null>;
+  formula?: string | null;
 };
 
 type BillingPolicy = {
@@ -79,12 +91,43 @@ function accessNote(access: Access) {
 
 function originText(access: Access, id: string) {
   const origin = access.origins?.[id];
-  if (origin === "gift") return "Offerte";
-  if (origin === "manual") return "Droit personnalisé";
-  if (origin === "suspended") return "Suspendue";
-  if (origin === "formula") return "Incluse dans l'abonnement";
+  if (origin === "gift") return "Offerte · le centre l'active dans ses paramètres";
+  if (origin === "manual") return "Autorisée · le centre l'active dans ses paramètres";
+  if (origin === "suspended") return "Suspendue · le droit précédent est conservé";
+  if (origin === "formula") return "Incluse dans l'abonnement · le centre l'active dans ses paramètres";
   if (origin === "included") return "Incluse";
-  return "Fermée";
+  return "Non autorisée";
+}
+
+const COMMERCIAL_IDS = ["confirmation", ...OPTIONS.map((item) => item.id)];
+
+function ActionButton({
+  label,
+  disabled,
+  tone,
+  onClick,
+}: {
+  label: string;
+  disabled: boolean;
+  tone: "primary" | "plain" | "danger";
+  onClick: () => void;
+}) {
+  const toneClass =
+    tone === "primary"
+      ? "bg-violet-600 text-white"
+      : tone === "danger"
+        ? "bg-white text-rose-700 ring-1 ring-rose-200"
+        : "bg-white text-slate-700 ring-1 ring-slate-200";
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`rounded-full px-3 py-1 text-xs font-semibold disabled:opacity-60 ${toneClass}`}
+    >
+      {label}
+    </button>
+  );
 }
 
 export function SeyaV2Access({
@@ -100,11 +143,7 @@ export function SeyaV2Access({
   engine?: Engine | null;
   openaiUsage?: OpenAiUsage | null;
   saving: boolean;
-  onSave: (payload: {
-    grants?: Record<string, boolean>;
-    formula?: string | null;
-    gifted?: Record<string, boolean>;
-    prices?: Record<string, number>;
+  onSave: (payload: OptionAction & {
     billingPolicy?: BillingPolicy;
     engine?: Engine;
   }) => void;
@@ -130,6 +169,21 @@ export function SeyaV2Access({
   useEffect(() => {
     setChosenEngine(engine === "v2" ? "v2" : "v1");
   }, [engine]);
+
+  useEffect(() => {
+    setFormula(access.formula || "essential");
+  }, [access.formula]);
+
+  useEffect(() => {
+    setPrices((current) => {
+      const next = { ...current };
+      for (const key of ["performance", "business", ...OPTIONS.map((item) => item.id)]) {
+        const value = access.prices[key];
+        next[key] = value == null ? "" : String(value);
+      }
+      return next;
+    });
+  }, [access.prices]);
 
   function priceNumber(key: string) {
     const text = prices[key]?.trim();
@@ -210,48 +264,122 @@ export function SeyaV2Access({
           <option value="custom">Formule personnalisée</option>
         </select>
       </label>
+      <p className="mt-3 text-xs font-semibold leading-5 text-slate-500">
+        Autoriser, offrir, suspendre ou retirer un droit ne change ni le quota, ni la mission, ni les réglages du centre. Le centre allume ensuite l&apos;option dans ses paramètres Seya.
+      </p>
+      <button
+        type="button"
+        disabled={saving}
+        onClick={() => onSave({ formula })}
+        className="mt-3 inline-flex h-11 items-center rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
+      >
+        {saving ? "Enregistrement..." : "Enregistrer la formule"}
+      </button>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-slate-800">Options de ce centre</p>
+        <ActionButton
+          label="Offrir toutes les options"
+          disabled={saving}
+          tone="primary"
+          onClick={() => {
+            const gifted: Record<string, boolean> = {};
+            for (const id of COMMERCIAL_IDS) gifted[id] = true;
+            onSave({ gifted });
+          }}
+        />
+      </div>
       <div className="mt-3 grid gap-2">
         {MODULES.filter((item) => !item.comingSoon).map((item) => {
           const option = OPTIONS.find((entry) => entry.id === item.id);
+          const commercial = COMMERCIAL_IDS.includes(item.id);
+          const origin = access.origins?.[item.id] || "closed";
+          const suspended = origin === "suspended";
+          const gifted = access.gifted[item.id] === true;
+          const authorized = access.manual?.[item.id] === true;
           const official = option ? optionPrice(option.id, {}) : 0;
+          const shownPrice = option ? optionPrice(option.id, access.prices) : 0;
           return (
-            <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
-              <div>
-                <p className="text-sm font-semibold text-slate-800">{item.label}</p>
-                {option ? (
-                  <p className="text-xs font-medium text-slate-500">
-                    {originText(access, option.id)}
-                    {access.origins?.[option.id] === "closed"
-                      ? ` · ${formatEuro(optionPrice(option.id, access.prices) || official)}`
-                      : ""}
-                    {option.requires && access.grants[option.id] && access.grants[option.requires] !== true
-                      ? " · en attente du suivi des devis"
-                      : ""}
-                  </p>
-                ) : (
-                  <p className="text-xs font-medium text-slate-500">{originText(access, item.id)}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {option || item.id === "confirmation" ? (
-                  <button
-                    type="button"
+            <div key={item.id} className="rounded-xl bg-slate-50 px-3 py-3">
+              <p className="text-sm font-semibold text-slate-800">{item.label}</p>
+              <p className="mt-1 text-xs font-medium text-slate-500">
+                {originText(access, item.id)}
+                {option ? ` · ${formatEuro(shownPrice || official)}` : ""}
+                {access.prices[item.id] != null ? " · tarif personnalisé" : ""}
+                {option?.requires && access.grants[item.id] && access.grants[option.requires] !== true
+                  ? " · le suivi des devis doit aussi être autorisé"
+                  : ""}
+              </p>
+              {commercial ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {suspended ? (
+                    <ActionButton
+                      label="Réactiver"
+                      disabled={saving}
+                      tone="primary"
+                      onClick={() => onSave({ reactivate: { [item.id]: true } })}
+                    />
+                  ) : origin !== "closed" ? (
+                    <ActionButton
+                      label="Suspendre"
+                      disabled={saving}
+                      tone="plain"
+                      onClick={() => onSave({ suspend: { [item.id]: true } })}
+                    />
+                  ) : null}
+                  {!authorized ? (
+                    <ActionButton
+                      label="Autoriser"
+                      disabled={saving}
+                      tone="plain"
+                      onClick={() => onSave({ authorize: { [item.id]: true } })}
+                    />
+                  ) : null}
+                  {!gifted ? (
+                    <ActionButton
+                      label="Offrir gratuitement"
+                      disabled={saving}
+                      tone="plain"
+                      onClick={() => onSave({ gifted: { [item.id]: true } })}
+                    />
+                  ) : null}
+                  {gifted || authorized ? (
+                    <ActionButton
+                      label="Retirer l'autorisation"
+                      disabled={saving}
+                      tone="danger"
+                      onClick={() => onSave({ revoke: { [item.id]: true } })}
+                    />
+                  ) : null}
+                </div>
+              ) : suspended ? (
+                <div className="mt-2">
+                  <ActionButton
+                    label="Réactiver"
                     disabled={saving}
-                    onClick={() => onSave({ gifted: { [item.id]: !access.gifted[item.id] } })}
-                    className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600"
-                  >
-                    {access.gifted[item.id] ? "Retirer l'offre" : "Offrir"}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => onSave({ grants: { [item.id]: !access.grants[item.id] } })}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${access.grants[item.id] ? "bg-violet-600 text-white" : "bg-white text-slate-600"}`}
-                >
-                  {access.grants[item.id] ? "Autorisée" : "Fermée"}
-                </button>
-              </div>
+                    tone="primary"
+                    onClick={() => onSave({ reactivate: { [item.id]: true } })}
+                  />
+                </div>
+              ) : null}
+              {option ? (
+                <div className="mt-2 flex flex-wrap items-end gap-2">
+                  <label className="text-xs font-semibold text-slate-500">
+                    Tarif personnalisé
+                    <input
+                      value={prices[option.id] || ""}
+                      onChange={(event) => setPrices((current) => ({ ...current, [option.id]: event.target.value }))}
+                      placeholder={formatEuro(official)}
+                      className="mt-1 h-10 w-36 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800"
+                    />
+                  </label>
+                  <ActionButton
+                    label="Enregistrer ce tarif"
+                    disabled={saving}
+                    tone="plain"
+                    onClick={() => onSave({ prices: { [option.id]: priceNumber(option.id) ?? null } })}
+                  />
+                </div>
+              ) : null}
             </div>
           );
         })}
@@ -259,34 +387,6 @@ export function SeyaV2Access({
           Fidélisation intelligente · Prochainement. Aucun tarif, aucune souscription, aucun pack.
         </p>
       </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {["performance", "business", ...OPTIONS.map((item) => item.id)].map((key) => (
-          <label key={key} className="text-xs font-semibold text-slate-500">
-            Tarif {key === "performance" || key === "business" ? key : OPTIONS.find((item) => item.id === key)?.label}
-            <input
-              value={prices[key] || ""}
-              onChange={(event) => setPrices((current) => ({ ...current, [key]: event.target.value }))}
-              placeholder="Tarif officiel"
-              className="mt-1 h-10 w-full rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-800"
-            />
-          </label>
-        ))}
-      </div>
-      <button
-        type="button"
-        disabled={saving}
-        onClick={() => {
-          const nextPrices: Record<string, number> = {};
-          for (const key of Object.keys(prices)) {
-            const number = priceNumber(key);
-            if (number != null) nextPrices[key] = number;
-          }
-          onSave({ formula, prices: nextPrices });
-        }}
-        className="mt-3 inline-flex h-11 items-center rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
-      >
-        {saving ? "Enregistrement..." : "Enregistrer la formule et les tarifs"}
-      </button>
       <div className="mt-4 grid gap-2 border-t border-slate-200 pt-4">
         <p className="text-xs font-medium text-slate-400">Échéance et impayé</p>
         <p className="text-xs font-semibold leading-5 text-slate-500">

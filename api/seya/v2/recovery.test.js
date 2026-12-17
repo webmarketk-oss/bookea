@@ -3,6 +3,20 @@ const fs = require("node:fs");
 const test = require("node:test");
 const { decideRecovery, normalizeRecovery, selectRecoveryDue } = require("./recovery");
 
+const SERVICE = "11111111-1111-4111-8111-111111111111";
+const ALLOWED = {
+  recoveryCancel: [SERVICE],
+  recoveryNoShow: [SERVICE],
+};
+
+function decide(input) {
+  return decideRecovery({
+    serviceId: SERVICE,
+    automationServices: ALLOWED,
+    ...input,
+  });
+}
+
 const rules = normalizeRecovery({
   cancelEnabled: true,
   noShowEnabled: true,
@@ -17,7 +31,7 @@ const rules = normalizeRecovery({
 });
 
 test("une annulation pour un imprévu propose un créneau réel et une échéance, sans remise", () => {
-  const plan = decideRecovery({
+  const plan = decide({
     recovery: rules,
     text: "J'ai eu un imprévu, je dois annuler.",
     history: [{ author: "lead", text: "Bonjour", at: "2026-12-16T09:00:00.000Z" }],
@@ -39,7 +53,7 @@ test("une annulation pour un imprévu propose un créneau réel et une échéanc
 });
 
 test("un No show hors fenêtre exige le modèle du centre, et un rendez-vous repris arrête la relance", () => {
-  const closed = decideRecovery({
+  const closed = decide({
     recovery: rules,
     text: "Je n'ai pas pu venir.",
     history: [{ author: "lead", text: "Oui", at: "2026-12-10T09:00:00.000Z" }],
@@ -49,7 +63,7 @@ test("un No show hors fenêtre exige le modèle du centre, et un rendez-vous rep
   });
   assert.equal(closed.channel, "template");
   assert.equal(closed.template, "seya_reprise_absence");
-  const booked = decideRecovery({
+  const booked = decide({
     recovery: rules,
     text: "Je reprends jeudi.",
     kind: "no_show",
@@ -61,11 +75,11 @@ test("un No show hors fenêtre exige le modèle du centre, et un rendez-vous rep
 });
 
 test("un refus, un plafond, un doublon ou un centre éteint n'envoient rien", () => {
-  assert.equal(decideRecovery({ recovery: rules, text: "Non merci, laissez tomber.", kind: "cancel" }).reason, "stop");
-  assert.equal(decideRecovery({ recovery: rules, text: "On verra.", kind: "cancel", sentCount: 2 }).reason, "plafond");
-  assert.equal(decideRecovery({ recovery: rules, text: "On verra.", kind: "cancel", duplicate: true }).reason, "doublon");
-  assert.equal(decideRecovery({ recovery: { cancelEnabled: false }, text: "J'annule.", kind: "cancel" }).reason, "disabled");
-  const withoutTemplate = decideRecovery({
+  assert.equal(decide({ recovery: rules, text: "Non merci, laissez tomber.", kind: "cancel" }).reason, "stop");
+  assert.equal(decide({ recovery: rules, text: "On verra.", kind: "cancel", sentCount: 2 }).reason, "plafond");
+  assert.equal(decide({ recovery: rules, text: "On verra.", kind: "cancel", duplicate: true }).reason, "doublon");
+  assert.equal(decide({ recovery: { cancelEnabled: false }, text: "J'annule.", kind: "cancel" }).reason, "disabled");
+  const withoutTemplate = decide({
     recovery: { ...rules, noShowTemplate: "" },
     text: "Absente.",
     kind: "no_show",
@@ -77,7 +91,7 @@ test("un refus, un plafond, un doublon ou un centre éteint n'envoient rien", ()
 });
 
 test("une objection de prix reste sous le plafond, et la file ignore une ligne déjà prise", () => {
-  const plan = decideRecovery({
+  const plan = decide({
     recovery: rules,
     text: "J'annule, c'est trop cher.",
     kind: "cancel",
@@ -100,4 +114,24 @@ test("une objection de prix reste sous le plafond, et la file ignore une ligne d
   assert.equal(queue.includes("recovery_due_at"), false);
   const recoverySource = fs.readFileSync(require.resolve("./recovery.js"), "utf8");
   assert.equal(recoverySource.includes("due-schedule"), false);
+});
+
+test("une séance non cochée, ou seulement reconnue par son nom, ne déclenche aucune relance", () => {
+  const care = decide({
+    recovery: rules,
+    text: "J'annule.",
+    kind: "cancel",
+    serviceId: "22222222-2222-4222-8222-222222222222",
+  });
+  assert.equal(care.reason, "prestation_non_eligible");
+  assert.equal(care.dueAt, null);
+  const named = decide({
+    recovery: rules,
+    text: "Je n'ai pas pu venir.",
+    kind: "no_show",
+    serviceId: "bilan découverte",
+    automationServices: { recoveryNoShow: ["bilan découverte"] },
+  });
+  assert.equal(named.reason, "prestation_non_eligible");
+  assert.equal(named.sent, false);
 });

@@ -691,9 +691,13 @@ export default function AdminCentresPage() {
     centerId: string,
     payload: {
       grants?: Record<string, boolean>;
+      authorize?: Record<string, boolean>;
+      suspend?: Record<string, boolean>;
+      reactivate?: Record<string, boolean>;
+      revoke?: Record<string, boolean>;
       formula?: string | null;
       gifted?: Record<string, boolean>;
-      prices?: Record<string, number>;
+      prices?: Record<string, number | null>;
       billingPolicy?: { expired?: string; unpaid?: string };
       engine?: "v1" | "v2";
     },
@@ -740,7 +744,7 @@ export default function AdminCentresPage() {
           ? payload.engine === "v2"
             ? "Ce centre utilisera Seya V2 au prochain message, une fois cette version publiée."
             : "Ce centre reste sur le moteur V1."
-          : "Options Seya enregistrées, sans changer la facturation.",
+          : "Droit commercial enregistré. Le centre l'active dans ses paramètres. Le quota, la mission et les autres réglages n'ont pas changé.",
       });
     } catch (error) {
       setNotice({
@@ -1246,10 +1250,15 @@ function CenterCard({
   savingAccess: boolean;
   onSaveAccess: (payload: {
     grants?: Record<string, boolean>;
+    authorize?: Record<string, boolean>;
+    suspend?: Record<string, boolean>;
+    reactivate?: Record<string, boolean>;
+    revoke?: Record<string, boolean>;
     formula?: string | null;
     gifted?: Record<string, boolean>;
-    prices?: Record<string, number>;
+    prices?: Record<string, number | null>;
     billingPolicy?: { expired?: string; unpaid?: string };
+    engine?: "v1" | "v2";
   }) => void;
 }) {
   const [ownerEmail, setOwnerEmail] = useState("");

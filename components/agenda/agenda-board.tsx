@@ -5814,11 +5814,14 @@ async function notifyCreatedAppointment(
     const confirmation = await sendSavedTemplateSms(
       plan.smsSettings?.confirmationTemplateId,
       smsVars,
+      "appointment_confirmation",
     );
     notices.push(
-      confirmation.ok
-        ? "SMS de confirmation envoyé."
-        : "Le SMS de confirmation n'a pas pu partir.",
+      confirmation.skipped
+        ? "Cette prestation est suivie par Seya : le SMS automatique ne part pas."
+        : confirmation.ok
+          ? "SMS de confirmation envoyé."
+          : "Le SMS de confirmation n'a pas pu partir.",
     );
   }
 
@@ -5848,11 +5851,13 @@ async function notifyCreatedAppointment(
       vars: smsVars,
     });
     notices.push(
-      reminder.ok
-        ? reminder.scheduled
-          ? `SMS ${job.label} programmé.`
-          : `SMS ${job.label} envoyé.`
-        : `Le SMS ${job.label} n'a pas pu être programmé.`,
+      reminder.skipped
+        ? `SMS ${job.label} non programmé : Seya suit cette prestation.`
+        : reminder.ok
+          ? reminder.scheduled
+            ? `SMS ${job.label} programmé.`
+            : `SMS ${job.label} envoyé.`
+          : `Le SMS ${job.label} n'a pas pu être programmé.`,
     );
   }
 
@@ -5920,11 +5925,14 @@ async function sendAppointmentConfirmations(
     const confirmation = await sendSavedTemplateSms(
       options.settings?.confirmationTemplateId,
       vars,
+      "appointment_confirmation",
     );
     notices.push(
-      confirmation.ok
-        ? "SMS de confirmation envoyé."
-        : "Le SMS de confirmation n'a pas pu partir.",
+      confirmation.skipped
+        ? "Cette prestation est suivie par Seya : le SMS automatique ne part pas."
+        : confirmation.ok
+          ? "SMS de confirmation envoyé."
+          : "Le SMS de confirmation n'a pas pu partir.",
     );
   }
 

@@ -75,10 +75,21 @@ function subscriptionFrom(raw) {
   };
 }
 
+function cleanSuspended(raw) {
+  const source = asRecord(raw);
+  const suspended = {};
+  for (const item of MODULES) {
+    if (item.comingSoon) continue;
+    if (source[item.id] === true) suspended[item.id] = true;
+  }
+  return suspended;
+}
+
 function resolveAccess(source) {
   const input = asRecord(source);
   const manual = manualMap(input);
   const gifted = cleanGifted(input.gifted);
+  const suspended = cleanSuspended(input.suspended);
   const subscription = subscriptionFrom(input.subscription);
   const included =
     subscription.status === "active" && subscription.formula
@@ -92,7 +103,7 @@ function resolveAccess(source) {
       origins[item.id] = "unavailable";
       continue;
     }
-    if (manual[item.id] === false) {
+    if (suspended[item.id] === true || manual[item.id] === false) {
       grants[item.id] = false;
       origins[item.id] = "suspended";
       continue;
@@ -120,7 +131,7 @@ function resolveAccess(source) {
     grants[item.id] = false;
     origins[item.id] = "closed";
   }
-  return { grants, origins, manual, gifted, subscription };
+  return { grants, origins, manual, gifted, suspended, subscription };
 }
 
 function grantsFrom(seya) {
@@ -176,6 +187,7 @@ function normalizeModules(raw) {
     planId: String(source.planId || "").trim().slice(0, 40) || null,
     formula,
     gifted: access.gifted,
+    suspended: access.suspended,
     prices: cleanPrices(source.prices),
     addons: (Array.isArray(source.addons) ? source.addons : [])
       .map((item) => String(item || "").trim())
@@ -244,14 +256,45 @@ function lockCenterSettings(current, incoming) {
   return next;
 }
 
+function listedIds(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function clearHold(manual, suspended, id) {
+  delete suspended[id];
+  if (manual[id] === false) delete manual[id];
+}
+
 function applyGrantPatch(seya, patch) {
   const current = normalizeModules(asRecord(seya).modules);
   const manual = { ...current.manual };
+  const suspended = { ...asRecord(current.suspended) };
   const incoming = asRecord(patch && patch.grants);
   for (const item of MODULES) {
     if (item.comingSoon) continue;
-    if (typeof incoming[item.id] === "boolean") {
-      manual[item.id] = incoming[item.id];
+    if (incoming[item.id] === true) {
+      manual[item.id] = true;
+      delete suspended[item.id];
+    } else if (incoming[item.id] === false) {
+      manual[item.id] = false;
+    }
+  }
+  for (const item of MODULES) {
+    if (item.comingSoon) continue;
+    if (listedIds(patch && patch.authorize)[item.id] === true) {
+      manual[item.id] = true;
+      clearHold(manual, suspended, item.id);
+      manual[item.id] = true;
+    }
+    if (listedIds(patch && patch.suspend)[item.id] === true) {
+      suspended[item.id] = true;
+    }
+    if (listedIds(patch && patch.reactivate)[item.id] === true) {
+      clearHold(manual, suspended, item.id);
+    }
+    if (listedIds(patch && patch.revoke)[item.id] === true) {
+      if (manual[item.id] === true) delete manual[item.id];
+      clearHold(manual, suspended, item.id);
     }
   }
   const requestedPlan = patch && Object.prototype.hasOwnProperty.call(patch, "planId")
@@ -261,20 +304,34 @@ function applyGrantPatch(seya, patch) {
   const formula = patch && Object.prototype.hasOwnProperty.call(patch, "formula")
     ? (FORMULA_IDS.includes(patch.formula) ? patch.formula : null)
     : current.formula;
-  const gifted = patch && patch.gifted ? { ...current.gifted, ...cleanGifted(patch.gifted) } : current.gifted;
+  const gifted = patch && patch.gifted ? { ...current.gifted, ...cleanGifted(patch.gifted) } : { ...current.gifted };
   if (patch && patch.gifted) {
     for (const option of OPTIONS) {
-      if (patch.gifted[option.id] === false) {
-        delete gifted[option.id];
-      }
+      if (patch.gifted[option.id] === false) delete gifted[option.id];
+      if (patch.gifted[option.id] === true) clearHold(manual, suspended, option.id);
     }
-    if (patch.gifted.confirmation === false) {
-      delete gifted.confirmation;
-    }
+    if (patch.gifted.confirmation === false) delete gifted.confirmation;
+    if (patch.gifted.confirmation === true) clearHold(manual, suspended, "confirmation");
   }
-  const prices = patch && patch.prices ? cleanPrices({ ...current.prices, ...asRecord(patch.prices) }) : current.prices;
+  if (patch && patch.revoke) {
+    for (const option of OPTIONS) {
+      if (patch.revoke[option.id] === true) delete gifted[option.id];
+    }
+    if (patch.revoke.confirmation === true) delete gifted.confirmation;
+  }
+  let prices = current.prices;
+  if (patch && patch.prices) {
+    const merged = { ...current.prices };
+    for (const [key, value] of Object.entries(asRecord(patch.prices))) {
+      if (!PRICE_KEYS.includes(key)) continue;
+      if (value == null || value === "") delete merged[key];
+      else merged[key] = value;
+    }
+    prices = cleanPrices(merged);
+  }
   return normalizeModules({
     manual,
+    suspended,
     planId: requestedPlan,
     formula,
     gifted,

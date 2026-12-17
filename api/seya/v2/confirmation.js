@@ -3,9 +3,11 @@
  * Le calcul d'échéance filtre une liste déjà chargée par la file existante.
  * Il ne lit pas l'agenda, n'ajoute pas de cron et n'est pas appelé par le cron de production.
  * Un rendez-vous sans réponse reste en place, sauf autorisation explicite du centre.
+ * Seule une prestation cochée par son identifiant peut recevoir cette confirmation.
  * Un envoi déjà parti en SMS ou WhatsApp pour le même rendez-vous et la même étape est ignoré.
  */
 const { wallTimeToUtcIso } = require("../../../lib/center-timezone");
+const { cleanServiceId, serviceAllowed } = require("./automation-services");
 
 const PRESETS = { "72h": 72, "48h": 48, "24h": 24 };
 const QUIET_START = 7 * 60;
@@ -203,6 +205,7 @@ function normalizeAppointment(raw, timeZone) {
     time: time || (local ? `${String(local.hour).padStart(2, "0")}:${String(local.minute).padStart(2, "0")}` : ""),
     origin: String(source.origin || "crm").trim() || "crm",
     status: String(source.status || "scheduled").trim() || "scheduled",
+    serviceId: cleanServiceId(source.serviceId || source.service_id),
     recorded: false,
   };
 }
@@ -265,20 +268,6 @@ function approvedTemplate(name) {
 
 function dedupeKey(appointmentId, step) {
   return `confirmation:${appointmentId}:${step}`;
-}
-
-function smsCovers(sms, hours, step) {
-  const settings = sms && typeof sms === "object" ? sms : {};
-  if (step === "second") {
-    return settings.reminder24hEnabled === true;
-  }
-  if (hours <= 24) {
-    return settings.reminder24hEnabled === true;
-  }
-  if (hours <= 48) {
-    return settings.reminder48hEnabled === true;
-  }
-  return false;
 }
 
 function noticeCovers(notices, receipts, appointmentId, step, hours) {
@@ -351,7 +340,14 @@ function decideConfirmation(input = {}) {
     return { ...base, reason: "stop", replyHint: "C'est noté. Je n'enverrai plus de message." };
   }
   if (input.unanswered === true) {
-    if (active && rules.cancelIfUnanswered === true && appointment && !alreadyClosed(appointment) && !alreadyConfirmed(appointment)) {
+    if (
+      active &&
+      rules.cancelIfUnanswered === true &&
+      appointment &&
+      !alreadyClosed(appointment) &&
+      !alreadyConfirmed(appointment) &&
+      serviceAllowed(input.automationServices, "confirmation", appointment.serviceId)
+    ) {
       return {
         ...base,
         reason: "annulation_autorisee",
@@ -368,6 +364,13 @@ function decideConfirmation(input = {}) {
   }
   if (!appointment) {
     return { ...base, reason: "sans_rendez_vous", replyHint: "Je ne vois pas de rendez-vous à confirmer dans cette conversation." };
+  }
+  if (!serviceAllowed(input.automationServices, "confirmation", appointment.serviceId)) {
+    return {
+      ...base,
+      reason: "prestation_non_eligible",
+      replyHint: "Cette prestation n'est pas autorisée pour la confirmation WhatsApp. Aucun message ne part.",
+    };
   }
   if (alreadyClosed(appointment)) {
     return { ...base, reason: "ferme", replyHint: "Ce rendez-vous est déjà clos." };
@@ -440,7 +443,7 @@ function decideConfirmation(input = {}) {
     return { ...base, reason: "second_refus", step };
   }
   const hours = step === "second" ? 24 : rules.delayHours;
-  if (input.duplicate === true || smsCovers(input.sms, hours, step) || noticeCovers(input.notices, input.receipts, appointment.id, step, hours)) {
+  if (input.duplicate === true || noticeCovers(input.notices, input.receipts, appointment.id, step, hours)) {
     return { ...base, reason: "doublon", step, dedupeKey: dedupeKey(appointment.id, step) };
   }
   const start = appointmentInstant(appointment, zone);

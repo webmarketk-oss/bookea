@@ -7,6 +7,7 @@ export type SeyaModuleAccess = {
   planId: string | null;
   formula: SeyaFormulaId | null;
   gifted: Record<string, boolean>;
+  suspended?: Record<string, boolean>;
   prices: Record<string, number>;
   addons: string[];
   subscription: {
@@ -23,6 +24,11 @@ export type SeyaModuleAccess = {
 };
 
 export function normalizeModules(raw?: unknown): SeyaModuleAccess;
+
+export function moduleAllowed(
+  seya: { modules?: unknown } | null | undefined,
+  id: string,
+): boolean;
 
 export const MODULES: Array<{
   id: string;

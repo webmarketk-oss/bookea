@@ -1,5 +1,7 @@
 "use client";
 
+import { moduleAllowed } from "@/api/seya/v2/modules";
+import { EligibleServices } from "@/components/seya/eligible-services";
 import { Bot, ChevronsUpDown } from "lucide-react";
 import { NotificationsBell } from "@/components/layout/notifications-bell";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1638,6 +1640,18 @@ export default function SeyaCrmPage() {
             Confirmation
           </button>
         </div>
+        {settingsPane === "general" || settingsPane === "confirmation" || settingsPane === "recovery" ? (
+          <EligibleServices
+            centerId={centerId}
+            value={agentSettings.automationServices}
+            onChange={(automationServices) => {
+              const next = { ...agentSettingsRef.current, automationServices };
+              setAgentSettings(next);
+              agentSettingsRef.current = next;
+            }}
+            onSave={persistCurrentAgentSettings}
+          />
+        ) : null}
         {settingsPane === "confirmation" ? (
           <ConfirmationSettings
             settings={agentSettings}
@@ -2549,9 +2563,9 @@ function NegotiationSettings({
       </p>
       <ToggleRow
         title="Suivi automatique des devis"
-        hint={settings.modules.grants.quotes ? "Seya relance un devis ouvert selon les délais ci-dessous. Rien n'est envoyé tant que Seya V2 n'est pas en service." : "Non inclus dans l'abonnement de ce centre. Les textes restent enregistrés."}
+        hint={rightHint(settings, "quotes", "Seya relance un devis ouvert selon les délais ci-dessous. Rien n'est envoyé tant que Seya V2 n'est pas en service.")}
         enabled={negotiation.enabled}
-        locked={!settings.modules.grants.quotes}
+        locked={!optionAllowed(settings, "quotes")}
         onToggle={() => {
           patch({ enabled: !negotiation.enabled });
           window.setTimeout(onSave, 0);
@@ -2559,9 +2573,9 @@ function NegotiationSettings({
         />
       <ToggleRow
         title="Négociation commerciale"
-        hint={settings.modules.grants.negotiation && settings.modules.grants.quotes ? "Remises et séances offertes, seulement dans les plafonds du centre. Le suivi des devis doit rester actif." : "Réservée à l'abonnement qui inclut le suivi des devis."}
+        hint={settings.modules.grants.negotiation && settings.modules.grants.quotes ? "Remises et séances offertes, seulement dans les plafonds du centre. Le suivi des devis doit rester actif." : rightHint(settings, "negotiation", "Le suivi des devis doit aussi être autorisé.")}
         enabled={negotiation.commercialEnabled}
-        locked={!settings.modules.grants.negotiation || !settings.modules.grants.quotes || !negotiation.enabled}
+        locked={!optionAllowed(settings, "negotiation") || !negotiation.enabled}
         onToggle={() => {
           patch({ commercialEnabled: !negotiation.commercialEnabled });
           window.setTimeout(onSave, 0);
@@ -2698,6 +2712,24 @@ function NegotiationSettings({
   );
 }
 
+function optionAllowed(settings: SeyaAgentSettings, id: string) {
+  return moduleAllowed({ modules: settings.modules }, id) === true;
+}
+
+function rightHint(settings: SeyaAgentSettings, id: string, whenOpen: string) {
+  const origin = settings.modules?.origins?.[id];
+  if (origin === "suspended") {
+    return "Suspendue par Bookéa. Les textes restent enregistrés. Le centre pourra l'activer après réactivation.";
+  }
+  if (!optionAllowed(settings, id)) {
+    return "Bookéa ne l'a pas encore autorisée. Les textes restent enregistrés.";
+  }
+  if (origin === "gift") return `Offerte par Bookéa. ${whenOpen}`;
+  if (origin === "manual") return `Autorisée par Bookéa. ${whenOpen}`;
+  if (origin === "formula") return `Incluse dans l'abonnement. ${whenOpen}`;
+  return whenOpen;
+}
+
 function ConfirmationSettings({
   settings,
   onChange,
@@ -2708,18 +2740,18 @@ function ConfirmationSettings({
   onSave: () => void;
 }) {
   const confirmation = settings.confirmation;
-  const granted = settings.modules?.grants?.confirmation === true;
+  const granted = optionAllowed(settings, "confirmation");
   function patch(partial: Partial<SeyaAgentSettings["confirmation"]>) {
     onChange({ ...confirmation, ...partial });
   }
   return (
     <div className="mt-5 grid gap-3">
       <p className="text-sm font-medium text-slate-500">
-        Incluse dans Performance et Business. Chaque centre l&apos;active seul. Rien n&apos;est envoyé tant que Seya V2 n&apos;est pas en service. Un silence laisse le rendez-vous en place.
+        Bookéa autorise ou offre cette option. Ce centre l&apos;active ici, avec ses horaires et son modèle. Rien n&apos;est envoyé tant que Seya V2 n&apos;est pas en service. Un silence laisse le rendez-vous en place.
       </p>
       <ToggleRow
         title="Confirmation des rendez-vous"
-        hint={granted ? "Seya demande la confirmation dans les horaires et avec le modèle choisis ici." : "Disponible avec Performance et Business. Les réglages restent enregistrés."}
+        hint={rightHint(settings, "confirmation", "Seya demande la confirmation dans les horaires et avec le modèle choisis ici.")}
         enabled={confirmation.enabled}
         locked={!granted}
         onToggle={() => {
@@ -2857,9 +2889,9 @@ function RecoverySettings({
       </p>
       <ToggleRow
         title="Relances après une annulation"
-        hint={settings.modules.grants.recovery_cancel ? "Seya reprend contact seulement si ce centre l'autorise." : "Non incluse dans l'abonnement. Les textes restent enregistrés."}
+        hint={rightHint(settings, "recovery_cancel", "Seya reprend contact seulement si ce centre active cette relance.")}
         enabled={recovery.cancelEnabled}
-        locked={!settings.modules.grants.recovery_cancel}
+        locked={!optionAllowed(settings, "recovery_cancel")}
         onToggle={() => {
           patch({ cancelEnabled: !recovery.cancelEnabled });
           window.setTimeout(onSave, 0);
@@ -2867,9 +2899,9 @@ function RecoverySettings({
       />
       <ToggleRow
         title="Relances après un No show"
-        hint={settings.modules.grants.recovery_noshow ? "Indépendant des relances d'annulation." : "Non incluse dans l'abonnement. Les textes restent enregistrés."}
+        hint={rightHint(settings, "recovery_noshow", "Indépendant des relances d'annulation.")}
         enabled={recovery.noShowEnabled}
-        locked={!settings.modules.grants.recovery_noshow}
+        locked={!optionAllowed(settings, "recovery_noshow")}
         onToggle={() => {
           patch({ noShowEnabled: !recovery.noShowEnabled });
           window.setTimeout(onSave, 0);

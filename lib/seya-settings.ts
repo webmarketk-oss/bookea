@@ -24,6 +24,7 @@ import {
   displayedSeyaSettings,
   mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch,
 } from "@/api/seya/settings-patch";
+import { normalizeAutomationServices } from "@/api/seya/v2/automation-services";
 import { normalizeConfirmation } from "@/api/seya/v2/confirmation";
 import { normalizeNegotiation } from "@/api/seya/v2/negotiation";
 import { normalizePriceDisclosure } from "@/api/seya/v2/price-talk";
@@ -226,6 +227,12 @@ export type SeyaConfirmation = {
   cancelIfUnanswered: boolean;
 };
 
+export type SeyaAutomationServices = {
+  confirmation: string[];
+  recoveryCancel: string[];
+  recoveryNoShow: string[];
+};
+
 export type SeyaAgentSettings = {
   whatsappAgentEnabled: boolean;
   autoMessageOnNewLead: boolean;
@@ -245,6 +252,7 @@ export type SeyaAgentSettings = {
   negotiation: SeyaNegotiation;
   recovery: SeyaRecovery;
   confirmation: SeyaConfirmation;
+  automationServices: SeyaAutomationServices;
   modules: SeyaModules;
 };
 
@@ -484,6 +492,7 @@ export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   negotiation: normalizeNegotiation({}) as SeyaNegotiation,
   recovery: normalizeRecovery({}) as SeyaRecovery,
   confirmation: normalizeConfirmation({}) as SeyaConfirmation,
+  automationServices: normalizeAutomationServices({}) as SeyaAutomationServices,
   modules: normalizeModules({}) as SeyaModules,
 };
 
@@ -891,6 +900,7 @@ export function normalizeSeyaAgentSettings(
     negotiation: normalizeNegotiation(value?.negotiation) as SeyaNegotiation,
     recovery: normalizeRecovery(value?.recovery) as SeyaRecovery,
     confirmation: normalizeConfirmation(value?.confirmation) as SeyaConfirmation,
+    automationServices: normalizeAutomationServices(value?.automationServices) as SeyaAutomationServices,
     modules: normalizeModules(value?.modules) as SeyaModules,
   };
 }

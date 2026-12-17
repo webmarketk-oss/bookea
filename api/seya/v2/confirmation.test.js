@@ -18,6 +18,8 @@ const { policyFromCenter } = require("./policy");
 const { scriptedComplete } = require("./scripted-model");
 
 const NOW = new Date("2026-12-16T09:00:00.000Z");
+const SERVICE = "11111111-1111-4111-8111-111111111111";
+const CARE = "22222222-2222-4222-8222-222222222222";
 const APPOINTMENT = {
   id: "rdv-manuel",
   at: "2026-12-18T09:00:00.000Z",
@@ -25,6 +27,7 @@ const APPOINTMENT = {
   time: "10:00",
   origin: "secretariat",
   status: "scheduled",
+  serviceId: SERVICE,
 };
 
 function rules(extra = {}) {
@@ -57,6 +60,9 @@ function plan(extra = {}) {
     step: extra.step,
     unanswered: extra.unanswered,
     duplicate: extra.duplicate,
+    automationServices: extra.automationServices === undefined
+      ? { confirmation: [SERVICE] }
+      : extra.automationServices,
   });
 }
 
@@ -88,6 +94,7 @@ function center() {
           allowedStart: "08:00",
           allowedEnd: "20:00",
         },
+        automationServices: { confirmation: [SERVICE] },
       },
     },
   };
@@ -121,6 +128,14 @@ test("la confirmation est coupée par défaut et n'ajoute aucun tarif", () => {
   assert.equal(label.grants.confirmation, false);
   assert.equal(gift.grants.confirmation, true);
   assert.equal(gift.origins.confirmation, "gift");
+});
+
+test("la même prestation cochée est confirmée quelle que soit l'origine du rendez-vous", () => {
+  for (const origin of ["ia", "secretariat", "planning", "crm", "reservation"]) {
+    const planned = plan({ appointment: { ...APPOINTMENT, origin } });
+    assert.equal(planned.reason, "demande", origin);
+    assert.equal(planned.planned, true);
+  }
 });
 
 test("un silence laisse le rendez-vous en place", () => {
@@ -227,7 +242,18 @@ test("Meta, l'arrêt et les doublons SMS ou WhatsApp bloquent l'envoi", () => {
   assert.equal(stopped.sent, false);
   assert.equal(stopped.confirmed, false);
   const sms = plan({ sms: { reminder48hEnabled: true, confirmationEnabled: true } });
-  assert.equal(sms.reason, "doublon");
+  assert.equal(sms.reason, "demande");
+  const care = plan({
+    appointment: { ...APPOINTMENT, serviceId: CARE, origin: "reservation" },
+  });
+  assert.equal(care.reason, "prestation_non_eligible");
+  assert.equal(care.planned, false);
+  assert.equal(care.sent, false);
+  const named = plan({
+    appointment: { ...APPOINTMENT, serviceId: "Bilan découverte", origin: "ia" },
+    automationServices: { confirmation: [] },
+  });
+  assert.equal(named.reason, "prestation_non_eligible");
   const bookingSms = plan({
     sms: { confirmationEnabled: true, reminder48hEnabled: false },
     notices: [{ appointmentId: "rdv-manuel", channel: "sms", kind: "confirmation-rdv", step: "booking" }],
@@ -261,7 +287,7 @@ test("le second rappel part seulement sans confirmation", () => {
     step: "second",
     sentCount: 1,
     confirmation: { secondReminder: true },
-    sms: { reminder24hEnabled: true },
+    notices: [{ appointmentId: "rdv-manuel", channel: "sms", kind: "reminder_24h", step: "second" }],
   });
   assert.equal(smsSecond.reason, "doublon");
 });

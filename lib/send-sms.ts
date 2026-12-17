@@ -14,6 +14,7 @@ export type SendSmsInput = SmsTemplateVars & {
   type?: "transactional" | "marketing";
   centerId?: string;
   appointmentId?: string;
+  purpose?: string;
 };
 
 export type SendSmsResult = {
@@ -61,6 +62,7 @@ export async function sendBookeaSms(input: SendSmsInput): Promise<SendSmsResult>
       centerId,
       centerName: input.centerName || "",
       appointmentId: input.appointmentId || "",
+      purpose: input.purpose || "",
       recipients: [
         {
           phone,
@@ -80,6 +82,7 @@ export async function sendBookeaSms(input: SendSmsInput): Promise<SendSmsResult>
     ok?: boolean;
     sent?: number;
     failed?: number;
+    skipped?: boolean;
     remainingCredits?: number | null;
     error?: string;
     results?: Array<{ error?: string }>;
@@ -98,8 +101,9 @@ export async function sendBookeaSms(input: SendSmsInput): Promise<SendSmsResult>
 
   return {
     ok: true,
-    sent: result.sent ?? 1,
+    sent: result.skipped ? 0 : result.sent ?? 1,
     failed: result.failed ?? 0,
+    skipped: result.skipped === true,
     remainingCredits:
       typeof result.remainingCredits === "number" ? result.remainingCredits : null,
   };
@@ -108,6 +112,7 @@ export async function sendBookeaSms(input: SendSmsInput): Promise<SendSmsResult>
 export async function sendSavedTemplateSms(
   templateId: string | undefined,
   recipient: Omit<SendSmsInput, "message">,
+  purpose?: string,
 ) {
   const { settings, centerName } = await loadCenterSmsSettings();
   const template = getSmsTemplate(settings, templateId);
@@ -119,6 +124,7 @@ export async function sendSavedTemplateSms(
   return sendBookeaSms({
     ...vars,
     message: template.body,
+    purpose,
   });
 }
 
@@ -274,6 +280,7 @@ export async function scheduleAppointmentReminderSms(input: {
 
   const result = (await response.json().catch(() => ({}))) as SendSmsResult & {
     sendAt?: string;
+    reason?: string;
   };
   const label = REMINDER_LABELS[kind];
 
@@ -294,6 +301,7 @@ export async function scheduleAppointmentReminderSms(input: {
     remainingCredits: result.remainingCredits ?? null,
     scheduled: result.scheduled,
     sendAt: result.sendAt ?? null,
+    skipped: result.skipped === true || result.reason === "seya_confirmation",
   } satisfies SendSmsResult;
 }
 

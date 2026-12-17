@@ -15,6 +15,11 @@ const SEYA_FICHE_KEYS = [
   "centerProfile",
   "treatmentBriefs",
   "offerMaps",
+  "automationServices",
+  "modules",
+  "confirmation",
+  "recovery",
+  "negotiation",
 ];
 
 const SEYA_FICHE_SELECT = SEYA_FICHE_KEYS.map(

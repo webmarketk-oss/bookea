@@ -1,4 +1,5 @@
 const { quietEndIso } = require("../quiet-hours");
+const { serviceAllowed } = require("./automation-services");
 const { decideCommercial } = require("./negotiation");
 
 function plain(text) {
@@ -112,6 +113,8 @@ function decideRecovery({
   now,
   duplicate,
   timeZone,
+  serviceId,
+  automationServices,
 }) {
   const raw = recovery && typeof recovery === "object" ? recovery : {};
   const rules = normalizeRecovery(recovery);
@@ -135,6 +138,14 @@ function decideRecovery({
   };
   if (!enabled) {
     return { ...base, reason: "disabled", replyHint: "La récupération n'est pas activée pour ce cas." };
+  }
+  const eligibleChannel = channelKind === "no_show" ? "recovery_noshow" : "recovery_cancel";
+  if (!serviceAllowed(automationServices, eligibleChannel, serviceId)) {
+    return {
+      ...base,
+      reason: "prestation_non_eligible",
+      replyHint: "Cette prestation n'est pas autorisée pour cette récupération. Aucune relance ne part.",
+    };
   }
   if (newAppointmentRecorded) {
     return { ...base, reason: "rdv_pris", replyHint: "Un nouveau rendez-vous est enregistré. Les relances s'arrêtent." };

@@ -229,13 +229,28 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     return { ok: true, dryRun: true, recorded: false, slot: hold };
   }
 
-  function confirmAppointment() {
-    const appointment = state.memory.appointment && typeof state.memory.appointment === "object"
+  function rememberedAppointment() {
+    const remembered = state.memory.appointment && typeof state.memory.appointment === "object"
       ? state.memory.appointment
       : null;
+    if (!remembered) {
+      return null;
+    }
+    const id = String(remembered.id || remembered.appointmentId || "");
+    const listed = Array.isArray(agenda?.appointments) ? agenda.appointments : [];
+    const match = listed.find((item) => id && String(item?.id || "") === id);
+    const serviceId = String(
+      remembered.serviceId || remembered.service_id || match?.serviceId || match?.service_id || "",
+    ).trim();
+    return serviceId ? { ...remembered, serviceId } : remembered;
+  }
+
+  function confirmAppointment() {
+    const appointment = rememberedAppointment();
     const shared = {
       confirmation: policy?.confirmation,
       granted: policy?.confirmation?.granted === true,
+      automationServices: policy?.automationServices,
       text: turnText,
       history: thread,
       appointment,
@@ -288,8 +303,11 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
 
   function recover(args = {}) {
     const kind = args.kind === "no_show" || /no show|no-show|pas venue|absente|absent/.test(turnText) ? "no_show" : "cancel";
+    const appointment = rememberedAppointment();
     const plan = decideRecovery({
       recovery: policy?.recovery,
+      automationServices: policy?.automationServices,
+      serviceId: appointment?.serviceId || "",
       text: turnText,
       history: [
         ...thread,

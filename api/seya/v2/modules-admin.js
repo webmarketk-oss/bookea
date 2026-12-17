@@ -13,7 +13,7 @@ function settingsAfterAdminAccess(settings, payload) {
   const request = asRecord(payload);
   const seya = { ...asRecord(current.seya) };
   delete seya.conversations;
-  const touchesGrants = ["grants", "formula", "gifted", "prices", "planId", "addons"].some((key) =>
+  const touchesGrants = ["grants", "formula", "gifted", "prices", "planId", "addons", "authorize", "suspend", "reactivate", "revoke"].some((key) =>
     Object.prototype.hasOwnProperty.call(request, key),
   );
   const modules = touchesGrants ? applyGrantPatch(seya, request) : normalizeModules(seya.modules);

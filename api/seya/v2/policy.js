@@ -6,6 +6,7 @@ const { normalizeNegotiation } = require("./negotiation");
 const { normalizePriceDisclosure, selectPriceLines } = require("./price-talk");
 const { normalizeConfirmation } = require("./confirmation");
 const { normalizeRecovery } = require("./recovery");
+const { normalizeAutomationServices } = require("./automation-services");
 const { moduleAllowed } = require("./modules");
 
 const MISSIONS = ["book", "welcome_relance", "welcome_relance_book", "qualify_callback"];
@@ -101,6 +102,7 @@ function policyFromCenter(center) {
       ...normalizeConfirmation(seya.confirmation),
       granted: moduleAllowed(seya, "confirmation"),
     },
+    automationServices: normalizeAutomationServices(seya.automationServices),
     sms: {
       reminder48hEnabled: asRecord(settings.sms).reminder48hEnabled === true,
       reminder24hEnabled: asRecord(settings.sms).reminder24hEnabled === true,
