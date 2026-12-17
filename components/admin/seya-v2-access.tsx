@@ -27,16 +27,16 @@ type BillingPolicy = {
 type Engine = "v1" | "v2";
 
 type UsageTotals = {
-  calls: number;
-  input: number;
-  output: number;
-  cached: number;
-  reasoning: number;
+  calls?: number;
+  input?: number;
+  output?: number;
+  cached?: number;
+  reasoning?: number;
 };
 
 type OpenAiUsage = UsageTotals & {
-  byFormula: Record<string, UsageTotals>;
-  threads: Array<UsageTotals & { id: string; at: string; formula: string }>;
+  byFormula?: object;
+  threads?: Array<UsageTotals & { id?: string; at?: string; formula?: string }>;
 };
 
 function tokenText(value: number) {
@@ -157,22 +157,22 @@ export function SeyaV2Access({
       </p>
       <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2">
         <p className="text-xs font-medium text-slate-400">Consommation OpenAI mesurée</p>
-        {openaiUsage && openaiUsage.calls > 0 ? (
+        {openaiUsage && (openaiUsage.calls || 0) > 0 ? (
           <>
             <p className="mt-1 text-xs font-semibold leading-5 text-slate-600">
-              {tokenText(openaiUsage.calls)} appel{openaiUsage.calls > 1 ? "s" : ""} · {tokenText(openaiUsage.input)} jetons entrants · {tokenText(openaiUsage.output)} sortants
-              {openaiUsage.cached > 0 ? ` · ${tokenText(openaiUsage.cached)} déjà en cache` : ""}
-              {openaiUsage.reasoning > 0 ? ` · ${tokenText(openaiUsage.reasoning)} de raisonnement` : ""}
+              {tokenText(openaiUsage.calls || 0)} appel{(openaiUsage.calls || 0) > 1 ? "s" : ""} · {tokenText(openaiUsage.input || 0)} jetons entrants · {tokenText(openaiUsage.output || 0)} sortants
+              {(openaiUsage.cached || 0) > 0 ? ` · ${tokenText(openaiUsage.cached || 0)} déjà en cache` : ""}
+              {(openaiUsage.reasoning || 0) > 0 ? ` · ${tokenText(openaiUsage.reasoning || 0)} de raisonnement` : ""}
             </p>
             <div className="mt-1 grid gap-1">
-              {Object.entries(openaiUsage.byFormula).map(([formula, totals]) => (
+              {Object.entries((openaiUsage.byFormula || {}) as Record<string, UsageTotals>).map(([formula, totals]) => (
                 <p key={formula} className="text-xs font-medium text-slate-500">
-                  {formulaUsageName(formula)} · {tokenText(totals.calls)} appel{totals.calls > 1 ? "s" : ""} · {tokenText(totals.input)} entrants · {tokenText(totals.output)} sortants
+                  {formulaUsageName(formula)} · {tokenText(totals?.calls || 0)} appel{(totals?.calls || 0) > 1 ? "s" : ""} · {tokenText(totals?.input || 0)} entrants · {tokenText(totals?.output || 0)} sortants
                 </p>
               ))}
-              {openaiUsage.threads.slice(0, 8).map((thread) => (
+              {(openaiUsage.threads || []).slice(0, 8).map((thread) => (
                 <p key={`${thread.id}-${thread.at}`} className="text-xs font-medium text-slate-500">
-                  Conversation {thread.id} · {formulaUsageName(thread.formula)} · {tokenText(thread.calls)} appel{thread.calls > 1 ? "s" : ""} · {tokenText(thread.input)} entrants
+                  Conversation {thread.id} · {formulaUsageName(thread.formula || "")} · {tokenText(thread.calls || 0)} appel{(thread.calls || 0) > 1 ? "s" : ""} · {tokenText(thread.input || 0)} entrants
                 </p>
               ))}
             </div>
