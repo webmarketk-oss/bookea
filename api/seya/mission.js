@@ -45,6 +45,35 @@ function missionStepInstruction(value) {
   return `${shared}tu transmets à l’équipe. Interdit de proposer un créneau ou un rappel.${tail}`;
 }
 
+function promisesOperatorCallback(text) {
+  return /op[eé]ratrice|expert(?:e|s)? du centre|vous rappeler|vous rappell/i.test(String(text || ""));
+}
+
+function asksForAppointmentSlot(text) {
+  return /cr[eé]neau|rendez-vous|quel jour|quelle heure/i.test(String(text || ""));
+}
+
+/** Le texte saisi par le centre n'est envoyé que s'il respecte la mission enregistrée. */
+function relanceTextFitsMission(value, text) {
+  const mission = resolveSeyaMission(value);
+  const body = String(text || "").trim();
+  if (!body) {
+    return false;
+  }
+  const callback = promisesOperatorCallback(body);
+  const slot = asksForAppointmentSlot(body);
+  if (mission === "qualify_callback") {
+    return !slot;
+  }
+  if (mission === "welcome_relance") {
+    return !callback && !slot;
+  }
+  if (mission === "book" || mission === "welcome_relance_book") {
+    return !callback;
+  }
+  return true;
+}
+
 function canBookSeya(value) {
   const mission = resolveSeyaMission(value);
   if (mission !== "book" && mission !== "welcome_relance_book") {
@@ -211,9 +240,9 @@ function seyaMissionPrompt(value) {
     ].join(" ");
   }
   if (mission === "welcome_relance_book") {
-    return "Mission de CE centre : accueil, relances, et prise de rendez-vous. Tu peux proposer et confirmer un créneau autorisé.";
+    return "Mission de CE centre : accueil, relances, et prise de rendez-vous. Tu peux proposer et confirmer un créneau autorisé. Tu ne promets jamais qu'une opératrice rappellera, et tu ne recopies pas un texte de relance qui le promet.";
   }
-  return "Mission de CE centre : prise de rendez-vous. Tu peux proposer et confirmer un créneau autorisé.";
+  return "Mission de CE centre : prise de rendez-vous. Tu peux proposer et confirmer un créneau autorisé. Tu ne promets jamais qu'une opératrice rappellera.";
 }
 
 module.exports = {
@@ -230,6 +259,7 @@ module.exports = {
   missionStepInstruction,
   normalizeSeyaRelances,
   operatorCallbackReply,
+  relanceTextFitsMission,
   resolveSeyaMission,
   seyaMissionPrompt,
   welcomeRelanceHandoffReply,

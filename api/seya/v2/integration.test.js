@@ -148,6 +148,37 @@ test("les droits du centre gouvernent les créneaux, le CRM, la relance et la n�
   assert.equal(followUp.send, true);
   assert.equal(followUp.source, "center_text");
   assert.match(followUp.text, /Institut Aurore/);
+  const booking = policyFromCenter({
+    name: "Institut Aurore",
+    settings: {
+      seya: {
+        seyaMission: "welcome_relance_book",
+        relanceEnabled: true,
+        relances: [
+          {
+            afterDays: 1,
+            message: "Bonjour, une opératrice vous rappellera.",
+          },
+        ],
+      },
+    },
+  });
+  const contradicted = planRelance({
+    policy: booking,
+    now: NOW,
+    round: 1,
+    conversation: { firstName: "Sam", crmStatus: "Nouveau" },
+  });
+  assert.equal(contradicted.source, "context");
+  assert.equal(contradicted.text, undefined);
+  const quoted = planRelance({
+    policy: booking,
+    now: NOW,
+    round: 1,
+    conversation: { firstName: "Sam", crmStatus: "Devis" },
+  });
+  assert.equal(quoted.send, false);
+  assert.equal(quoted.reason, "crm_hold");
 
   const commercial = decideCommercial({
     negotiation: { commercialGranted: false, enabled: true, maxDiscountPercent: 15 },

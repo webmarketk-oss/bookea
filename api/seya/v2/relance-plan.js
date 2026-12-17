@@ -1,4 +1,5 @@
-const { fillRelanceTemplate } = require("../mission");
+const { conversationOnRelanceHold } = require("../crm-sync");
+const { fillRelanceTemplate, relanceTextFitsMission } = require("../mission");
 const { isRelanceQuietHours } = require("../relance");
 const { knownSummary } = require("./memory");
 
@@ -10,6 +11,9 @@ function planRelance({ policy, memory, conversation, now, round }) {
   if (!policy?.relanceEnabled) {
     return { send: false, reason: "disabled" };
   }
+  if (conversationOnRelanceHold(conversation, null)) {
+    return { send: false, reason: "crm_hold" };
+  }
   const index = Math.max(1, Math.min(3, Number(round) || Number(conversation?.relanceCount || 0) + 1));
   if (index > 3 || Number(conversation?.relanceCount || 0) >= 3) {
     return { send: false, reason: "max_rounds" };
@@ -20,7 +24,7 @@ function planRelance({ policy, memory, conversation, now, round }) {
   }
   const row = policy.relances[index - 1] || { afterDays: [1, 5, 14][index - 1], message: "" };
   const imposed = String(row.message || "").trim();
-  if (imposed) {
+  if (imposed && relanceTextFitsMission(policy?.mission, imposed)) {
     return {
       send: true,
       round: index,

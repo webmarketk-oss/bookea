@@ -14,6 +14,14 @@ test("le préfixe commun reste identique d'un centre à l'autre", () => {
   assert.equal(prefix.includes("Vichy"), false);
   assert.match(left, /Centre : Vichy/);
   assert.match(left, /search_slots/);
+  const withText = instructionsFor({
+    centerName: "Centre",
+    mission: "welcome_relance_book",
+    canBook: true,
+    relances: [{ afterDays: 1, message: "Une opératrice vous rappellera demain." }],
+  });
+  assert.equal(withText.includes("Une opératrice vous rappellera demain."), false);
+  assert.match(withText, /ne promets jamais qu'une opératrice/);
   assert.equal(right.includes("search_slots"), false);
   assert.equal(prefix.includes("slice"), false);
 });

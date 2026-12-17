@@ -509,6 +509,13 @@ function rememberCrmLead(crmHold, row) {
 }
 
 function conversationOnRelanceHold(conversation, hold) {
+  const recorded = String(conversation?.crmStatus || "");
+  if (
+    recorded &&
+    (CRM_HOLD_STATUS.test(recorded) || CRM_RELANCE_HOLD_STATUS.test(recorded))
+  ) {
+    return true;
+  }
   if (
     /reviendra vers nous|pas int[eé]ress|hors[- ]?zone|intraitable|contre[- ]?indication|revue sant[eé]/i.test(
       String(conversation?.status || ""),

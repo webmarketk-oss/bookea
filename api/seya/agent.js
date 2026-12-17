@@ -141,6 +141,7 @@ const {
   isQualifyCallback,
   isWelcomeRelanceOnly,
   operatorCallbackReply,
+  relanceTextFitsMission,
   resolveSeyaMission,
   welcomeRelanceHandoffReply,
 } = require("./mission");
@@ -4423,7 +4424,7 @@ function relanceCopy(conversation, round = 1, centerName = "", seya) {
       conversation,
     );
   }
-  if (custom) {
+  if (custom && relanceTextFitsMission(seya, custom)) {
     return fillRelanceTemplate(custom, {
       prenom: firstName,
       centre,

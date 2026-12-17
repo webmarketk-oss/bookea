@@ -42,9 +42,11 @@ function instructionsFor(policy) {
       : "",
     `Centre : ${policy.centerName || "ce centre"}.`,
     `Mission enregistrée : ${mission}`,
-    (policy.relances || []).some((item) => item.message)
-      ? `Relances enregistrées par ce centre, à reprendre telles quelles :\n${policy.relances.filter((item) => item.message).map((item) => `J+${item.afterDays} : ${item.message}`).join("\n")}`
-      : "",
+    policy.mission === "qualify_callback"
+      ? "Tu ne recopies pas un texte de relance. Tu proposes un rappel par une experte du centre, sans créneau d'agenda."
+      : policy.mission === "welcome_relance"
+        ? "Tu ne recopies pas un texte de relance. Tu ne proposes aucun créneau et tu ne promets pas qu'une opératrice rappellera."
+        : "Tu ne recopies pas un texte de relance et tu ne promets jamais qu'une opératrice rappellera. Tu accompagnes jusqu'à un créneau réel.",
     policy.centerInstructions ? `Consignes propres à ce centre :\n${policy.centerInstructions}` : "",
   ]
     .filter(Boolean)
@@ -65,7 +67,9 @@ function turnInput({ policy, memory, text, history, offer, quote }) {
   return [
     `Centre : ${policy.centerName}. Offre en cours : ${offer || "non précisée"}.`,
     knownSummary(memory) ? `Mémoire : ${knownSummary(memory)}` : "Mémoire : rien encore.",
-    quoteText ? `Devis enregistré par la secrétaire, à respecter dans les limites du centre :\n${quoteText}` : "",
+    quoteText
+      ? `Devis enregistré par la secrétaire, à respecter dans les limites du centre :\n${quoteText}\nUn devis est en cours : tu poursuis ce devis. Tu n'envoies pas une relance d'acquisition.`
+      : "",
     thread ? `Historique :\n${thread}` : "",
     `Dernier message : ${String(text || "")}`,
   ]

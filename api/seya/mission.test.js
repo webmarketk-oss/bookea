@@ -4,8 +4,11 @@ const {
   applySeyaMissionFlags,
   canBookSeya,
   operatorCallbackReply,
+  relanceTextFitsMission,
   resolveSeyaMission,
 } = require("./mission");
+const { relanceCopy } = require("./agent");
+const { shouldSkipRelance } = require("./relance");
 
 test("mission : book explicite ou bookAppointment historique", () => {
   assert.equal(resolveSeyaMission({ seyaMission: "book" }), "book");
@@ -55,6 +58,52 @@ test("relances : trois J+ saisissables, héritage de relanceDays", () => {
 
   const legacy = applySeyaMissionFlags({ relanceDays: [2, 8, 20] });
   assert.deepEqual(legacy.relanceDays, [2, 8, 20]);
+});
+
+test("relance : le texte saisi ne peut pas contredire la mission", () => {
+  const callback =
+    "Bonjour {prenom}, quel jour êtes-vous disponible ? Une opératrice vous rappellera.";
+  assert.equal(relanceTextFitsMission("welcome_relance_book", callback), false);
+  assert.equal(relanceTextFitsMission("book", callback), false);
+  assert.equal(relanceTextFitsMission("welcome_relance", callback), false);
+  assert.equal(relanceTextFitsMission("qualify_callback", callback), false);
+  assert.equal(
+    relanceTextFitsMission("qualify_callback", "Une opératrice vous rappellera."),
+    true,
+  );
+  assert.equal(
+    relanceTextFitsMission("welcome_relance", "Bonjour, le centre reste disponible."),
+    true,
+  );
+  assert.equal(
+    relanceTextFitsMission("welcome_relance_book", "Bonjour {prenom}, le créneau vu ensemble vous convient-il ?"),
+    true,
+  );
+
+  const conversation = {
+    firstName: "Sam",
+    treatment: "Soin visage",
+    messages: [{ author: "seya", text: "Je vous propose jeudi 10 h.", at: "2026-12-16T10:00:00.000Z" }],
+    proposedSlots: [{ date: "2026-12-18", time: "10:00" }],
+  };
+  const seya = {
+    seyaMission: "welcome_relance_book",
+    relances: [{ afterDays: 1, message: callback }],
+  };
+  const sent = relanceCopy(conversation, 1, "Centre", seya);
+  assert.doesNotMatch(sent, /opératrice/i);
+  assert.match(sent, /horaire|rendez-vous|disponibilit/i);
+
+  const quoted = { ...conversation, crmStatus: "Devis" };
+  assert.equal(shouldSkipRelance(quoted, {}), true);
+  assert.equal(shouldSkipRelance({ ...conversation, crmStatus: "Nouveau" }, {}), false);
+  assert.equal(
+    shouldSkipRelance(
+      conversation,
+      { crmHold: null },
+    ),
+    false,
+  );
 });
 
 test("rappel opératrice : date et heure convenues", () => {

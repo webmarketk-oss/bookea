@@ -393,7 +393,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
       nextConversations.push(sealed);
       continue;
     }
-    const roundPreview = pickRelanceRound(conversation, now, {
+    const roundPreview = pickRelanceRound(updated, now, {
       crmHold,
       relances: agent.relances,
       timeZone: timezoneForCenter(center),
