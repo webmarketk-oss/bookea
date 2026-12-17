@@ -28,7 +28,7 @@ async function decideTurn({
   const trace = [];
   const started = Date.now();
   let calls = 0;
-  const usage = { input: 0, output: 0, cached: 0, reasoning: 0 };
+  const usage = { calls: 0, input: 0, output: 0, cached: 0, reasoning: 0 };
   let measured = false;
   for (let round = 0; round < 6; round += 1) {
     const result = await complete({
@@ -40,6 +40,7 @@ async function decideTurn({
     });
     if (result?.usage) {
       measured = true;
+      usage.calls += 1;
       usage.input += Number(result.usage.input) || 0;
       usage.output += Number(result.usage.output) || 0;
       usage.cached += Number(result.usage.cached) || 0;

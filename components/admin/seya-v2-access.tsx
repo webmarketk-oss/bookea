@@ -26,6 +26,35 @@ type BillingPolicy = {
 
 type Engine = "v1" | "v2";
 
+type UsageTotals = {
+  calls: number;
+  input: number;
+  output: number;
+  cached: number;
+  reasoning: number;
+};
+
+type OpenAiUsage = UsageTotals & {
+  byFormula: Record<string, UsageTotals>;
+  threads: Array<UsageTotals & { id: string; at: string; formula: string }>;
+};
+
+function tokenText(value: number) {
+  return new Intl.NumberFormat("fr-FR").format(value || 0);
+}
+
+function formulaUsageName(id: string) {
+  if (id === "essential") return "Essentiel";
+  if (id === "performance") return "Performance";
+  if (id === "business") return "Business";
+  if (id === "custom") return "Personnalisée";
+  if (id === "illimite") return "Illimité";
+  if (id === "bloque") return "Bloqué";
+  if (id === "sans_formule") return "Sans formule";
+  if (id.startsWith("plafond_")) return `Plafond ${id.slice("plafond_".length)}`;
+  return "Sans formule";
+}
+
 function formulaName(id: string | null | undefined) {
   if (id === "custom") return "Formule personnalisée";
   return FORMULAS.find((item) => item.id === id)?.label || "";
@@ -62,12 +91,14 @@ export function SeyaV2Access({
   access,
   billingPolicy,
   engine,
+  openaiUsage,
   saving,
   onSave,
 }: {
   access: Access;
   billingPolicy?: BillingPolicy | null;
   engine?: Engine | null;
+  openaiUsage?: OpenAiUsage | null;
   saving: boolean;
   onSave: (payload: {
     grants?: Record<string, boolean>;
@@ -124,6 +155,34 @@ export function SeyaV2Access({
       <p className="mt-1 text-xs font-semibold leading-5 text-slate-500">
         Sans choix, le centre reste en V1. Le retour à V1 concerne uniquement ce centre et s&apos;applique au message suivant. Si V2 ne répond pas, ce message reprend V1.
       </p>
+      <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2">
+        <p className="text-xs font-medium text-slate-400">Consommation OpenAI mesurée</p>
+        {openaiUsage && openaiUsage.calls > 0 ? (
+          <>
+            <p className="mt-1 text-xs font-semibold leading-5 text-slate-600">
+              {tokenText(openaiUsage.calls)} appel{openaiUsage.calls > 1 ? "s" : ""} · {tokenText(openaiUsage.input)} jetons entrants · {tokenText(openaiUsage.output)} sortants
+              {openaiUsage.cached > 0 ? ` · ${tokenText(openaiUsage.cached)} déjà en cache` : ""}
+              {openaiUsage.reasoning > 0 ? ` · ${tokenText(openaiUsage.reasoning)} de raisonnement` : ""}
+            </p>
+            <div className="mt-1 grid gap-1">
+              {Object.entries(openaiUsage.byFormula).map(([formula, totals]) => (
+                <p key={formula} className="text-xs font-medium text-slate-500">
+                  {formulaUsageName(formula)} · {tokenText(totals.calls)} appel{totals.calls > 1 ? "s" : ""} · {tokenText(totals.input)} entrants · {tokenText(totals.output)} sortants
+                </p>
+              ))}
+              {openaiUsage.threads.slice(0, 8).map((thread) => (
+                <p key={`${thread.id}-${thread.at}`} className="text-xs font-medium text-slate-500">
+                  Conversation {thread.id} · {formulaUsageName(thread.formula)} · {tokenText(thread.calls)} appel{thread.calls > 1 ? "s" : ""} · {tokenText(thread.input)} entrants
+                </p>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="mt-1 text-xs font-semibold leading-5 text-slate-500">
+            Aucune consommation mesurée. Elle s&apos;inscrit quand OpenAI répond, sur la conversation déjà enregistrée.
+          </p>
+        )}
+      </div>
       <button
         type="button"
         disabled={saving || chosenEngine === (engine === "v2" ? "v2" : "v1")}

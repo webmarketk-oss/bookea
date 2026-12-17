@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { createClient } = require("@supabase/supabase-js");
 const { generateSeyaReply, hasAiKey } = require("./ai");
+const { assignUsageFormula, conversationsForStore, snapshotPending, usageFormula } = require("./openai-usage");
 const { keepV2Memory, selectLiveReply, tryLiveV2Reply } = require("./v2/live-reply");
 const { cancelOwnedAppointment, notePresence } = require("./v2/agenda-effect");
 const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
@@ -725,12 +726,23 @@ async function resolveInboundContext(supabase, phone) {
 
 async function saveCenterThreads(supabase, center, conversations) {
   if (center?._pilotThread) {
+    const pending = snapshotPending(conversations);
     const wrote = await require("./due-queue").writePilotConversations(
       supabase,
       center,
-      conversations,
+      pending.length ? conversationsForStore(conversations) : conversations,
     );
     if (wrote?.ok) {
+      if (pending.length) {
+        await require("./settings-write")
+          .recordOpenAiRollup(supabase, center.id, pending)
+          .catch((error) => {
+            console.error(
+              "[seya/openai] cumul",
+              error instanceof Error ? error.message : "ecriture_refusee",
+            );
+          });
+      }
       return;
     }
   }
@@ -1603,6 +1615,7 @@ async function handleIncoming(
     next,
     ...conversations.filter((item) => !isSameSeyaConversation(item, next)),
   ]);
+  assignUsageFormula(saved, usageFormula(seya, center.settings));
 
   await saveCenterThreads(supabase, center, saved);
 

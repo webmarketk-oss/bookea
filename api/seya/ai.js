@@ -1,4 +1,5 @@
 const OpenAI = require("openai");
+const { noteConversationUsage, providerUsage } = require("./openai-usage");
 const {
   agentSettings,
   applyBookingMessage,
@@ -611,6 +612,7 @@ async function polishSeyaText({
     ],
   });
 
+  noteConversationUsage(conversation, providerUsage(response));
   return sanitizeReply(response.choices?.[0]?.message?.content);
 }
 

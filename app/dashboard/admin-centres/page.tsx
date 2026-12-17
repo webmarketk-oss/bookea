@@ -23,6 +23,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { SeyaV2Access } from "@/components/admin/seya-v2-access";
+import { publicUsageView } from "@/api/seya/openai-usage";
 import { normalizeModules } from "@/api/seya/v2/modules";
 import { formatEuro } from "@/lib/bookea-tarifs";
 import { setCenterSeyaQuota } from "@/lib/center-billing";
@@ -138,6 +139,7 @@ type CenterCardData = Omit<CenterRow, "settings" | "phone"> & {
   seyaAccess: ReturnType<typeof normalizeModules>;
   billingPolicy: { expired?: string; unpaid?: string } | null;
   conversationEngine: "v1" | "v2";
+  openaiUsage: ReturnType<typeof publicUsageView>;
 };
 
 const defaultSources = [
@@ -337,7 +339,12 @@ export default function AdminCentresPage() {
               ((center.settings?.seya as { billingPolicy?: { expired?: string; unpaid?: string } } | undefined)
                 ?.billingPolicy) || null,
             conversationEngine:
-              (center.settings?.seya as { engine?: string } | undefined)?.engine === "v2" ? "v2" : "v1",
+              (center.settings?.seya as { engine?: string } | undefined)?.engine === "v2"
+                ? "v2"
+                : (center.seya as { engine?: string } | null)?.engine === "v2"
+                  ? "v2"
+                  : "v1",
+            openaiUsage: publicUsageView(center.seya),
           };
         }),
       );
@@ -1716,6 +1723,7 @@ function CenterCard({
             access={center.seyaAccess}
             billingPolicy={center.billingPolicy}
             engine={center.conversationEngine}
+            openaiUsage={center.openaiUsage}
             saving={savingAccess}
             onSave={onSaveAccess}
           />

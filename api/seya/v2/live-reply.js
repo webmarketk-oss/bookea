@@ -4,6 +4,7 @@
  * Une erreur ou une clé absente renvoie null, et l'appelant reprend V1 pour ce message.
  */
 const { message } = require("../agent");
+const { noteConversationUsage } = require("../openai-usage");
 const { CHECKING_REPLY, MOVE_REPLY, bookingIntent, describeBooking } = require("./booking");
 const { decideTurn } = require("./decide");
 const { conversationEngine } = require("./engine");
@@ -129,15 +130,17 @@ async function tryLiveV2Reply({
       : cancelling
         ? "Je vérifie l'annulation de votre rendez-vous."
         : reply;
+  const nextConversation = {
+    ...conversation,
+    messages: [...(conversation?.messages || []), message("lead", text), message("seya", outgoing)],
+    v2Memory: result.memory,
+    stopped,
+    proposedSlots: shouldBook ? [] : slots,
+    updatedAt: (now instanceof Date ? now : new Date()).toISOString(),
+  };
+  noteConversationUsage(nextConversation, result?.usage);
   return {
-    conversation: {
-      ...conversation,
-      messages: [...(conversation?.messages || []), message("lead", text), message("seya", outgoing)],
-      v2Memory: result.memory,
-      stopped,
-      proposedSlots: shouldBook ? [] : slots,
-      updatedAt: (now instanceof Date ? now : new Date()).toISOString(),
-    },
+    conversation: nextConversation,
     shouldBook,
     depositNotice: shouldBook ? described.depositNotice || "" : "",
     cancelAppointment: cancelling,

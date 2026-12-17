@@ -7,6 +7,14 @@ const { missionForcesWelcome } = require("./mission");
 const { periodConversationCount } = require("../billing/_renewal");
 const { asRecord, patchCenterSeya } = require("./settings-write");
 const { withConversationSource } = require("./conversation-source");
+const {
+  assignUsageFormula,
+  clearPending,
+  conversationsForStore,
+  foldCenterUsage,
+  snapshotPending,
+  usageFormula,
+} = require("./openai-usage");
 function isExplicitFalse(value) {
   return value === false || value === "false" || value === 0 || value === "0";
 }
@@ -110,19 +118,30 @@ function isNewSeyaConversationBlocked(settings, conversations, existing, centerN
 }
 
 async function writeSeyaConversations(supabase, centerId, conversations) {
-  const result = await patchCenterSeya(supabase, centerId, (seya) => {
+  const result = await patchCenterSeya(supabase, centerId, (seya, settings) => {
+    const formula = usageFormula(seya, settings);
+    assignUsageFormula(conversations, formula);
+    const pending = snapshotPending(conversations);
     const existing = Array.isArray(seya.conversations) ? seya.conversations : [];
     const next = persistableConversations(
       mergeSeyaConversationLists(
         conversationsForCenter(existing, centerId),
-        conversationsForCenter(conversations, centerId),
+        conversationsForCenter(conversationsForStore(conversations), centerId),
       ),
     );
+    if (!pending.length) {
+      return {
+        ...seya,
+        conversations: next,
+      };
+    }
     return {
       ...seya,
       conversations: next,
+      openai: foldCenterUsage(seya.openai, pending, formula),
     };
   });
+  clearPending(conversations);
   return asRecord(result.settings.seya);
 }
 

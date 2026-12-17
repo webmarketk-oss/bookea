@@ -7,6 +7,7 @@ const { mergeSeyaConversationLists } = require("./conversation-key");
 const { loadTableConversationRows, readsFromTable } = require("./conversation-source");
 const { keepFilledSeya } = require("./settings-patch");
 const { applySeyaBlockProtection } = require("./protect-quota");
+const { foldCenterUsage } = require("./openai-usage");
 
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -521,6 +522,30 @@ async function writeSettingsBlind(supabase, id, nextSettings) {
   return { ok: false, error: null, retryable: true, cas: false };
 }
 
+async function recordOpenAiRollup(supabase, centerId, deltas) {
+  if (!Array.isArray(deltas) || !deltas.length) return false;
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const settings = asRecord(await readSettings(supabase, centerId));
+    const seya = asRecord(settings.seya);
+    const nextSettings = {
+      ...settings,
+      seya: {
+        ...seya,
+        openai: foldCenterUsage(seya.openai, deltas),
+      },
+    };
+    const wrote = await writeSettingsCas(supabase, centerId, nextSettings, settings);
+    if (wrote.ok) return true;
+    lastError = wrote.error;
+    if (!wrote.retryable) break;
+  }
+  if (lastError) {
+    console.error("[seya/openai] cumul", lastError.message || "ecriture_refusee");
+  }
+  return false;
+}
+
 async function readSettings(supabase, centerId) {
   const { data, error } = await supabase
     .from("centers")
@@ -554,5 +579,6 @@ module.exports = {
   cloneJson,
   mutateCenterSettings,
   patchCenterSeya,
+  recordOpenAiRollup,
   stableStringify,
 };

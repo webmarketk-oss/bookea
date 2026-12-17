@@ -112,6 +112,7 @@ const STICKY_SEYA_KEYS = [
   "priceDisclosure",
   "billingPolicy",
   "engine",
+  "openai",
 ];
 
 function keepFilledSeya(current, incoming) {
