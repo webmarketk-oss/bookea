@@ -21,7 +21,10 @@ async function staffCanUseCenter(supabase, req, centerId) {
       .eq("is_active", true)
       .maybeSingle(),
   ]);
-  return admin?.profile_id || member?.profile_id ? { userId } : null;
+  if (!admin?.profile_id && !member?.profile_id) {
+    return null;
+  }
+  return { userId, admin: Boolean(admin?.profile_id) };
 }
 
 module.exports = { staffCanUseCenter };

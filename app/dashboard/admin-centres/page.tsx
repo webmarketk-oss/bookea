@@ -161,6 +161,7 @@ export default function AdminCentresPage() {
   const [togglingCenterId, setTogglingCenterId] = useState<string | null>(null);
   const [creditingCenterId, setCreditingCenterId] = useState<string | null>(null);
   const [savingSeyaCenterId, setSavingSeyaCenterId] = useState<string | null>(null);
+  const [initializingSeyaCenterId, setInitializingSeyaCenterId] = useState<string | null>(null);
   const [savingAccessCenterId, setSavingAccessCenterId] = useState<string | null>(null);
   const [savingIdentityCenterId, setSavingIdentityCenterId] = useState<string | null>(
     null,
@@ -690,6 +691,58 @@ export default function AdminCentresPage() {
     }
   }
 
+  async function handleInitializeSeya(centerId: string) {
+    setInitializingSeyaCenterId(centerId);
+    setNotice(null);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const response = await fetch("/api/seya/agent-settings", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.access_token
+            ? { Authorization: `Bearer ${session.access_token}` }
+            : {}),
+        },
+        body: JSON.stringify({ centerId, initialize: "empty-fiche" }),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        settings?: { whatsappAgentEnabled?: boolean };
+      };
+      if (response.status === 409) {
+        setNotice({
+          type: "info",
+          message:
+            body.error ||
+            "Une fiche Seya existe déjà pour ce centre. Rien n’a été modifié.",
+        });
+        return;
+      }
+      if (!response.ok || body.ok !== true || body.settings?.whatsappAgentEnabled !== false) {
+        throw new Error(body.error || "Impossible d’initialiser la fiche Seya.");
+      }
+      setNotice({
+        type: "success",
+        message:
+          "Fiche Seya initialisée. WhatsApp reste éteint. Ouvrez Réglages Seya pour renseigner la mission, les modèles, les relances, les soins, les offres, les tarifs et les consignes.",
+      });
+    } catch (error) {
+      setNotice({
+        type: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Impossible d’initialiser la fiche Seya.",
+      });
+    } finally {
+      setInitializingSeyaCenterId(null);
+    }
+  }
+
   async function handleSaveSeyaAccess(
     centerId: string,
     payload: {
@@ -1186,6 +1239,8 @@ export default function AdminCentresPage() {
                   toggling={togglingCenterId === center.id}
                   crediting={creditingCenterId === center.id}
                   savingSeya={savingSeyaCenterId === center.id}
+                  initializingSeya={initializingSeyaCenterId === center.id}
+                  onInitializeSeya={() => handleInitializeSeya(center.id)}
                   onAttachOwner={(email) => handleAttachOwner(center.id, email)}
                   onRemoveMember={(profileId) =>
                     handleRemoveMember(center.id, profileId)
@@ -1220,6 +1275,8 @@ function CenterCard({
   toggling,
   crediting,
   savingSeya,
+  initializingSeya,
+  onInitializeSeya,
   savingIdentity,
   onAttachOwner,
   onRemoveMember,
@@ -1238,6 +1295,8 @@ function CenterCard({
   toggling: boolean;
   crediting: boolean;
   savingSeya: boolean;
+  initializingSeya: boolean;
+  onInitializeSeya: () => void;
   savingIdentity: boolean;
   onAttachOwner: (
     email: string,
@@ -1405,6 +1464,15 @@ function CenterCard({
             </button>
             <button
               type="button"
+              disabled={initializingSeya}
+              onClick={onInitializeSeya}
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+            >
+              {initializingSeya ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Initialiser la fiche Seya
+            </button>
+            <button
+              type="button"
               disabled={toggling}
               onClick={() => onToggleActive(!center.isActive)}
               className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition disabled:opacity-60 ${
@@ -1421,6 +1489,9 @@ function CenterCard({
               {center.isActive ? "Passer inactif" : "Réactiver"}
             </button>
           </div>
+          <p className="mt-2 max-w-xl text-xs font-medium text-slate-500">
+            L’initialisation crée une fiche vide, sans WhatsApp, sans mission et sans modèle. Une fiche déjà enregistrée n’est pas modifiée.
+          </p>
 
           <div className="mt-5 flex flex-wrap gap-2">
             {center.city && (

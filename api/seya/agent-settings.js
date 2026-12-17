@@ -126,17 +126,24 @@ function applyCors(req, res) {
   res.setHeader("Vary", "Origin");
 }
 
-const SEYA_MISSIONS = new Set([
-  "book",
-  "welcome_relance",
-  "welcome_relance_book",
-  "qualify_callback",
-]);
-
 function ficheKeyCount(seya) {
   const copy = { ...asRecord(seya) };
   delete copy.conversations;
   return Object.keys(copy).length;
+}
+
+function inactiveSeyaShell() {
+  return {
+    whatsappAgentEnabled: false,
+    autoMessageOnNewLead: false,
+    relanceEnabled: false,
+    qualifyOnSignup: false,
+    askForAppointment: false,
+    bookAppointment: false,
+    handoffToHuman: false,
+    treatmentBriefs: [],
+    offerMaps: [],
+  };
 }
 
 function applyAgentSettings(currentSettings, payload, center) {
@@ -144,40 +151,23 @@ function applyAgentSettings(currentSettings, payload, center) {
   const settings = asRecord(payload.settings);
   const changedKeys = payload.changedKeys;
   const removedTreatmentNames = payload.removedTreatmentNames;
-  let merged = applySettingsPatch(
-    currentSeya,
-    settings,
-    changedKeys,
-    removedTreatmentNames,
-  );
-  const { lockCenterSettings } = require("./v2/modules");
-  merged = lockCenterSettings(currentSeya, merged);
-  if (ficheKeyCount(currentSeya) === 0) {
-    const keys = Array.isArray(changedKeys) ? changedKeys.map(String) : [];
-    if (!keys.includes("whatsappAgentEnabled") || merged.whatsappAgentEnabled !== true) {
-      merged.whatsappAgentEnabled = false;
+  let merged;
+  if (payload.initialize === "empty-fiche") {
+    if (ficheKeyCount(currentSeya) > 0) {
+      throw new Error("seya_fiche_already_present");
     }
-    if (!keys.includes("autoMessageOnNewLead") || merged.autoMessageOnNewLead !== true) {
-      merged.autoMessageOnNewLead = false;
-    }
-    if (!keys.includes("relanceEnabled") || merged.relanceEnabled !== true) {
-      merged.relanceEnabled = false;
-    }
-    if (!keys.includes("treatmentBriefs")) {
-      delete merged.treatmentBriefs;
-    }
-    if (!keys.includes("offerMaps")) {
-      delete merged.offerMaps;
-    }
-    if (!keys.includes("brief")) {
-      delete merged.brief;
-    }
-    if (!keys.includes("seyaMission") || !SEYA_MISSIONS.has(String(merged.seyaMission || ""))) {
-      delete merged.seyaMission;
-      merged.qualifyOnSignup = false;
-      merged.askForAppointment = false;
-      merged.bookAppointment = false;
-    }
+    merged = inactiveSeyaShell();
+  } else if (ficheKeyCount(currentSeya) === 0) {
+    throw new Error("seya_fiche_init_required");
+  } else {
+    merged = applySettingsPatch(
+      currentSeya,
+      settings,
+      changedKeys,
+      removedTreatmentNames,
+    );
+    const { lockCenterSettings } = require("./v2/modules");
+    merged = lockCenterSettings(currentSeya, merged);
   }
   const { conversations: _omit, ...seya } = keepFilledSeya(currentSeya, {
     ...currentSeya,
@@ -396,13 +386,14 @@ function createAgentSettingsHandler({
 
     const payload = parseBody(req.body);
     const centerId = String(payload.centerId || "").trim();
+    const initializing = payload.initialize === "empty-fiche";
     if (!centerId) {
       return res.status(400).json({ ok: false, error: "Centre manquant." });
     }
-    if (!payload.settings || typeof payload.settings !== "object") {
+    if (!initializing && (!payload.settings || typeof payload.settings !== "object")) {
       return res.status(400).json({ ok: false, error: "Réglages manquants." });
     }
-    if (!Array.isArray(payload.changedKeys) || payload.changedKeys.length === 0) {
+    if (!initializing && (!Array.isArray(payload.changedKeys) || payload.changedKeys.length === 0)) {
       return res.status(400).json({
         ok: false,
         error: "Aucune modification précise : la fiche n’a pas été enregistrée.",
@@ -411,10 +402,17 @@ function createAgentSettingsHandler({
 
     try {
       const supabase = createSupabase();
-      if (!(await staffCanUseCenter(supabase, req, centerId))) {
+      const access = await staffCanUseCenter(supabase, req, centerId);
+      if (!access) {
         return res.status(401).json({
           ok: false,
           error: "Connexion requise pour enregistrer les réglages de ce centre.",
+        });
+      }
+      if (initializing && !access.admin) {
+        return res.status(403).json({
+          ok: false,
+          error: "Seul le Super Admin Bookéa peut créer la fiche initiale d’un centre.",
         });
       }
 
@@ -440,6 +438,18 @@ function createAgentSettingsHandler({
     } catch (error) {
       console.error("[seya/agent-settings]", error instanceof Error ? error.message : error);
       const message = error instanceof Error ? error.message : "";
+      if (message === "seya_fiche_init_required") {
+        return res.status(403).json({
+          ok: false,
+          error: "Seul le Super Admin Bookéa peut créer la fiche initiale d’un centre.",
+        });
+      }
+      if (message === "seya_fiche_already_present") {
+        return res.status(409).json({
+          ok: false,
+          error: "Une fiche Seya existe déjà pour ce centre. Rien n’a été modifié.",
+        });
+      }
       if (message === "seya_fiche_unreadable") {
         return res.status(409).json({
           ok: false,

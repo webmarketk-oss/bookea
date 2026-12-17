@@ -54,7 +54,6 @@ import {
   defaultSeyaAgentSettings,
   emptySeyaCenterProfile,
   loadSeyaAgentSettings,
-  NEW_SEYA_FICHE_KEYS,
   recordedMissionChoice,
   loadSeyaConversationBody,
   mergeInboxRefresh,
@@ -478,7 +477,6 @@ export default function SeyaCrmPage() {
   const [settingsReadable, setSettingsReadable] = useState(false);
   const settingsEmptyRef = useRef(false);
   const [settingsEmpty, setSettingsEmpty] = useState(false);
-  const [configuringSeya, setConfiguringSeya] = useState(false);
   const missionChoiceRef = useRef<SeyaMission | null>(null);
   const [missionChoice, setMissionChoice] = useState<SeyaMission | null>(null);
   const [conversations, setConversations] = useState<SeyaConversation[]>([]);
@@ -645,7 +643,6 @@ export default function SeyaCrmPage() {
         setSettingsReadable(settingsReadableRef.current);
         settingsEmptyRef.current = seya.settingsEmpty === true;
         setSettingsEmpty(settingsEmptyRef.current);
-        setConfiguringSeya(false);
         const storedMission = recordedMissionChoice(seya.storedSeya);
         const nextMission =
           storedMission === "implicit"
@@ -704,7 +701,6 @@ export default function SeyaCrmPage() {
           setSettingsReadable(false);
           settingsEmptyRef.current = false;
           setSettingsEmpty(false);
-          setConfiguringSeya(false);
           missionChoiceRef.current = null;
           setMissionChoice(null);
           savedAgentSettingsRef.current = null;
@@ -910,6 +906,12 @@ export default function SeyaCrmPage() {
   }
 
   async function persistAgentSettings(next: SeyaAgentSettings) {
+    if (settingsEmptyRef.current) {
+      setAgentFeedback(
+        "Seul le Super Admin Bookéa peut créer la fiche initiale de ce centre.",
+      );
+      return;
+    }
     if (!settingsReadableRef.current) {
       setAgentFeedback(
         "Les réglages enregistrés n’ont pas pu être lus. Rien n’a été modifié.",
@@ -982,20 +984,9 @@ export default function SeyaCrmPage() {
         if (!baseline) {
           return;
         }
-        const editedKeys = changedSeyaSettingKeys(baseline, latest);
-        if (editedKeys.length === 0) {
+        const changedKeys = changedSeyaSettingKeys(baseline, latest);
+        if (changedKeys.length === 0) {
           return;
-        }
-        const changedKeys: (keyof SeyaAgentSettings)[] = [...editedKeys];
-        if (settingsEmptyRef.current) {
-          for (const key of NEW_SEYA_FICHE_KEYS) {
-            if (!changedKeys.includes(key)) {
-              changedKeys.push(key);
-            }
-          }
-          if (missionChoiceRef.current && !changedKeys.includes("seyaMission")) {
-            changedKeys.push("seyaMission");
-          }
         }
         setSavingAgent(true);
         setAgentFeedback("Enregistrement…");
@@ -1017,10 +1008,6 @@ export default function SeyaCrmPage() {
             return;
           }
           savedAgentSettingsRef.current = result.settings;
-          if (settingsEmptyRef.current) {
-            settingsEmptyRef.current = false;
-            setSettingsEmpty(false);
-          }
           if (Array.isArray(result.gaps)) {
             setFicheGaps(result.gaps);
           }
@@ -1047,21 +1034,6 @@ export default function SeyaCrmPage() {
       });
     persistTailRef.current = job;
     await job;
-  }
-
-  function startSeyaConfiguration() {
-    const blank = blankNewSeyaAgentSettings();
-    settingsEmptyRef.current = true;
-    setConfiguringSeya(true);
-    missionChoiceRef.current = null;
-    setMissionChoice(null);
-    savedAgentSettingsRef.current = blank;
-    setAgentSettings(blank);
-    agentSettingsRef.current = blank;
-    setFicheGaps([]);
-    setAgentFeedback(
-      "Nouvelle configuration. Rien n’est enregistré tant que vous ne modifiez pas un réglage.",
-    );
   }
 
   function persistCurrentAgentSettings() {
@@ -1698,29 +1670,30 @@ export default function SeyaCrmPage() {
             Les réglages de {centerName} n’ont pas pu être chargés. Le formulaire est bloqué pour ne pas enregistrer une fiche vide à la place de celle du centre.
           </p>
         ) : null}
-        {settingsReady && settingsReadable && settingsEmpty && !configuringSeya ? (
+        {settingsReady && settingsReadable && settingsEmpty ? (
           <div className="mt-4 rounded-2xl border border-violet-200 bg-violet-50 px-4 py-4">
             <p className="text-sm font-semibold text-violet-950">
               Aucune configuration Seya n’est enregistrée pour {centerName}.
             </p>
             <p className="mt-1 text-sm font-medium text-violet-800">
-              La lecture a réussi : la fiche est vide. Aucun modèle, aucune mission et aucun envoi ne sont activés.
+              La lecture a réussi : la fiche est vide. Seul le Super Admin Bookéa peut la créer. Le client ne peut pas l’initialiser, et WhatsApp n’est pas activé.
             </p>
-            <button
-              type="button"
-              onClick={startSeyaConfiguration}
-              className="mt-3 h-11 cursor-pointer rounded-2xl bg-slate-950 px-4 text-sm font-semibold text-white"
-            >
-              Configurer Seya
-            </button>
+            {isAdmin && centerId ? (
+              <a
+                href={`/dashboard/admin-centres#center-${centerId}`}
+                className="mt-3 inline-flex h-11 items-center rounded-2xl bg-slate-950 px-4 text-sm font-semibold text-white"
+              >
+                Initialiser dans le Super Admin
+              </a>
+            ) : null}
           </div>
         ) : null}
         <fieldset
-          disabled={!settingsReady || !settingsReadable || (settingsEmpty && !configuringSeya)}
+          disabled={!settingsReady || !settingsReadable || settingsEmpty}
           className={
             !settingsReadable
               ? "opacity-50"
-              : settingsEmpty && !configuringSeya
+              : settingsEmpty
                 ? "hidden"
                 : undefined
           }
