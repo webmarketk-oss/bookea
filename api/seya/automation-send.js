@@ -2,6 +2,22 @@ const { mirrorConversationKey } = require("./conversation-mirror");
 const { prepareAutomationSend } = require("./v2/automation-event");
 const { timezoneForCenter } = require("../../lib/center-timezone");
 
+async function oneLead(supabase, centerId, leadId) {
+  if (!leadId) {
+    return null;
+  }
+  const { data, error } = await supabase
+    .from("leads")
+    .select("id,status")
+    .eq("id", leadId)
+    .eq("center_id", centerId)
+    .maybeSingle();
+  if (error) {
+    return { error: true };
+  }
+  return data;
+}
+
 async function oneAppointment(supabase, centerId, appointmentId) {
   if (!appointmentId) {
     return null;
@@ -32,7 +48,12 @@ async function deliverDueAutomations(supabase, center, conversations, now = new 
       continue;
     }
     const appointment = due.appointmentId ? await oneAppointment(supabase, center.id, due.appointmentId) : null;
-    const ready = prepareAutomationSend({ now, seya, conversation, appointment, timeZone: zone });
+    const leadId = due.leadId || conversation.leadId || appointment?.lead_id || "";
+    const lead = await oneLead(supabase, center.id, leadId);
+    if (lead?.error) {
+      continue;
+    }
+    const ready = prepareAutomationSend({ now, seya, conversation, appointment, lead, timeZone: zone });
     if (!ready.send && ready.reason === "rien") {
       continue;
     }

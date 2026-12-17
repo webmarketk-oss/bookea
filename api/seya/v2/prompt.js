@@ -1,3 +1,4 @@
+const { factLines } = require("../center-facts");
 const { knownSummary } = require("./memory");
 
 const crypto = require("crypto");
@@ -48,6 +49,7 @@ function instructionsFor(policy) {
         ? "Tu ne recopies pas un texte de relance. Tu ne proposes aucun créneau et tu ne promets pas qu'une opératrice rappellera."
         : "Tu ne recopies pas un texte de relance et tu ne promets jamais qu'une opératrice rappellera. Tu accompagnes jusqu'à un créneau réel.",
     policy.centerInstructions ? `Consignes propres à ce centre :\n${policy.centerInstructions}` : "",
+    "Si une adresse, un horaire, un téléphone, un tarif ou une phrase sur la Sécurité sociale figure dans les faits validés, tu la donnes telle quelle. Tu ne dis jamais que tu vas vérifier une information déjà écrite.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -67,6 +69,7 @@ function turnInput({ policy, memory, text, history, offer, quote }) {
   return [
     `Centre : ${policy.centerName}. Offre en cours : ${offer || "non précisée"}.`,
     knownSummary(memory) ? `Mémoire : ${knownSummary(memory)}` : "Mémoire : rien encore.",
+    factLines(policy) ? `Faits validés de ce centre :\n${factLines(policy)}` : "",
     quoteText
       ? `Devis enregistré par la secrétaire, à respecter dans les limites du centre :\n${quoteText}\nUn devis est en cours : tu poursuis ce devis. Tu n'envoies pas une relance d'acquisition.`
       : "",

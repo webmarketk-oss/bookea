@@ -162,6 +162,110 @@ test("la carte Annulation puis le planning annulé ne lancent qu'une séquence",
   assert.deepEqual(fromAgenda.appointmentPatch, { id: "rdv-1", status: "cancelled" });
 });
 
+test("J+1 et J+3 envoient chacun le modèle choisi, et une fiche ancienne ne démarre rien", () => {
+  const seya = centerSeya({
+    confirmation: { enabled: true, template: "confirmation_rdv", delayPreset: "48h", secondReminder: true },
+    recovery: {
+      cancelEnabled: true,
+      noShowEnabled: true,
+      cancelFollowups: [
+        { afterDays: 1, message: "Reprise annulation", template: "annulation_seya" },
+        { afterDays: 3, message: "Reprise annulation suivante", template: "annulation_seya_j3" },
+      ],
+      noShowFollowups: [
+        { afterDays: 1, message: "Reprise absence", template: "noshow_seya" },
+        { afterDays: 3, message: "Reprise absence suivante", template: "noshow_seya_j3" },
+      ],
+    },
+  });
+  const ancient = planCenterAutomation({
+    now: NOW,
+    seya,
+    event: {
+      updatedAt: OLD,
+      kind: "cancel",
+      appointmentId: "rdv-old",
+      leadId: "lead-1",
+      leadStatus: "Annulation",
+      timeZone: "Europe/Paris",
+    },
+    candidates: [visit("rdv-old", "cancelled")],
+    conversation: {},
+  });
+  assert.equal(ancient.reason, "ancien");
+  assert.equal(ancient.recoveryJobs, null);
+
+  const cancel = plan(
+    { kind: "cancel", appointmentId: "rdv-1", leadStatus: "Annulation" },
+    [visit("rdv-1", "cancelled")],
+    {},
+    seya,
+  );
+  const cancelFirst = prepareAutomationSend({
+    now: new Date("2026-12-20T10:00:00.000Z"),
+    seya,
+    conversation: { recoveryJobs: cancel.recoveryJobs },
+    appointment: visit("rdv-1", "cancelled"),
+  });
+  assert.equal(cancelFirst.send, true);
+  assert.equal(cancelFirst.template, "annulation_seya");
+  const cancelSecond = prepareAutomationSend({
+    now: new Date("2026-12-24T10:00:00.000Z"),
+    seya,
+    conversation: { recoveryJobs: cancelFirst.recoveryJobs },
+    appointment: visit("rdv-1", "cancelled"),
+  });
+  assert.equal(cancelSecond.send, true);
+  assert.equal(cancelSecond.template, "annulation_seya_j3");
+  assert.equal(cancelSecond.recoveryJobs.length, 0);
+
+  const absent = plan(
+    { kind: "no_show", appointmentId: "rdv-2", leadStatus: "No show" },
+    [visit("rdv-2", "no_show")],
+    {},
+    seya,
+  );
+  const absentFirst = prepareAutomationSend({
+    now: new Date("2026-12-20T10:00:00.000Z"),
+    seya,
+    conversation: { recoveryJobs: absent.recoveryJobs },
+    appointment: visit("rdv-2", "no_show"),
+  });
+  assert.equal(absentFirst.template, "noshow_seya");
+  const absentSecond = prepareAutomationSend({
+    now: new Date("2026-12-24T10:00:00.000Z"),
+    seya,
+    conversation: { recoveryJobs: absentFirst.recoveryJobs },
+    appointment: visit("rdv-2", "no_show"),
+  });
+  assert.equal(absentSecond.template, "noshow_seya_j3");
+
+  const confirmation = prepareAutomationSend({
+    now: NOW,
+    seya,
+    conversation: {
+      confirmationJobs: [{
+        key: "confirmation:rdv-1",
+        appointmentId: "rdv-1",
+        dueAt: "2026-12-17T08:00:00.000Z",
+        slot: "2026-12-25|10:00",
+        step: 0,
+      }],
+    },
+    appointment: visit("rdv-1", "scheduled"),
+  });
+  assert.equal(confirmation.send, true);
+  assert.equal(confirmation.template, "confirmation_rdv");
+  assert.equal(confirmation.confirmationJobs[0].step, 1);
+  const confirmationAgain = prepareAutomationSend({
+    now: new Date("2026-12-24T10:00:00.000Z"),
+    seya,
+    conversation: { confirmationJobs: confirmation.confirmationJobs },
+    appointment: visit("rdv-1", "scheduled"),
+  });
+  assert.equal(confirmationAgain.template, "confirmation_rdv");
+});
+
 test("une carte No show suit la séquence et le modèle du centre", () => {
   const result = plan({ kind: "no_show", leadStatus: "No show", appointmentId: "rdv-1" }, [
     visit("rdv-1", "no_show"),
@@ -295,7 +399,8 @@ test("l'envoi lit le modèle du centre et s'arrête si le rendez-vous, le refus 
     appointment: visit("rdv-1", "cancelled"),
   });
   assert.equal(refused.send, false);
-  assert.equal(refused.reason, "stop");
+  assert.equal(refused.reason, "arret");
+  assert.equal(refused.confirmationJobs.length, 0);
   const rebooked = prepareAutomationSend({
     now: new Date("2026-12-20T10:00:00.000Z"),
     seya,
@@ -306,6 +411,37 @@ test("l'envoi lit le modèle du centre et s'arrête si le rendez-vous, le refus 
   });
   assert.equal(rebooked.reason, "rdv_pris");
   assert.equal(rebooked.recoveryJobs.length, 0);
+  const soldStop = prepareAutomationSend({
+    now: NOW,
+    seya,
+    conversation: { confirmationJobs: [job] },
+    appointment: visit("rdv-1", "scheduled"),
+    lead: { id: "lead-1", status: "Pas intéressé" },
+  });
+  assert.equal(soldStop.send, false);
+  assert.equal(soldStop.reason, "arret");
+  assert.equal(soldStop.confirmationJobs.length, 0);
+  const paused = prepareAutomationSend({
+    now: NOW,
+    seya,
+    conversation: { leadPause: { at: FRESH }, confirmationJobs: [job] },
+    appointment: visit("rdv-1", "scheduled"),
+    lead: { id: "lead-1", status: "Devis" },
+  });
+  assert.equal(paused.send, false);
+  assert.equal(paused.reason, "arret");
+  const moved = prepareAutomationSend({
+    now: NOW,
+    seya,
+    conversation: { confirmationJobs: [job] },
+    appointment: visit("rdv-1", "scheduled", "2026-12-28T15:00"),
+    lead: { id: "lead-1", status: "RDV pris" },
+  });
+  assert.equal(moved.send, false);
+  assert.equal(moved.reason, "deplace");
+  assert.equal(moved.confirmationJobs.length, 1);
+  assert.equal(moved.confirmationJobs[0].slot, "2026-12-28|15:00");
+  assert.notEqual(moved.confirmationJobs[0].dueAt, job.dueAt);
 });
 
 test("une confirmation déjà reçue n'ouvre pas une nouvelle demande WhatsApp", () => {

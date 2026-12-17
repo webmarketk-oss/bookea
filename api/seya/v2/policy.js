@@ -1,4 +1,5 @@
 const { readHours } = require("../agent");
+const { formatCenterAddress, formatCenterEmail, formatCenterPhone } = require("../center-facts");
 const { centerNotifyEmails } = require("../center-notify");
 const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
@@ -53,16 +54,16 @@ function policyFromCenter(center) {
     health: asRecord(item?.health),
   }));
   const storedBrief = String(seya.brief || "").trim();
-  const address = String(
-    center?.address || profile.address || asRecord(settings.center).address || "",
-  ).trim();
+  const address = formatCenterAddress(center);
 
   return {
     centerId: String(center?.id || ""),
     centerName: String(center?.name || profile.name || "").trim(),
     slug: String(center?.slug || "").trim(),
-    city: String(center?.city || profile.city || "").trim(),
+    city: String(center?.city || profile.city || asRecord(settings.center).city || "").trim(),
     address,
+    phone: formatCenterPhone(center),
+    email: formatCenterEmail(center),
     mission,
     missionRecorded: MISSIONS.includes(missionRaw),
     canBook: canBookSeya(mission) && moduleAllowed(seya, "booking"),

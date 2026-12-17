@@ -325,7 +325,8 @@ test("Seya met à jour le CRM entre PI, En réflexion, Reviendra vers nous et Ho
   assert.equal(crmStatusFromLeadMessage("Je vais réfléchir", when).status, "En réflexion");
   assert.equal(crmStatusFromLeadMessage("laissez moi réfléchir merci", when).status, "En réflexion");
   assert.equal(crmStatusFromLeadMessage("Je reviendrai vers vous", when).status, "Reviendra vers nous");
-  assert.equal(crmStatusFromLeadMessage("C est trop loin pour moi", when).status, "Hors zone");
+  assert.equal(crmStatusFromLeadMessage("C est trop loin pour moi", when), null);
+  assert.equal(crmStatusFromLeadMessage("J habite à 80 km", when), null);
   assert.equal(crmStatusFromLeadMessage("pas intéressée merci", when).status, "Pas intéressé");
   assert.equal(crmStatusFromLeadMessage("J'ai réfléchi, c'est bon pour moi", when), null);
   assert.equal(require("./conversation").crmUpdateFromLeadMessage("Je vais réfléchir", when), null);

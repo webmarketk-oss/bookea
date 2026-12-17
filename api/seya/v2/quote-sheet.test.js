@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { sendDueQuoteFollowUps } = require("./quote-due");
+const { quoteSendBlock, selectQuoteSends, sendDueQuoteFollowUps } = require("./quote-due");
 const {
   advanceQuoteSheet,
   buildQuoteSheet,
@@ -323,6 +323,120 @@ test("sans modèle approuvé, la relance devis n'appelle pas WhatsApp", async ()
   assert.equal(updates.length, 0);
 });
 
+test("sans plafond, un devis échu avant aujourd'hui part encore", async () => {
+  const rights = quoteRights(grantedSeya({ negotiation: true }));
+  const sheet = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", seyaFollow: true },
+    rights,
+    now: new Date("2026-12-10T09:00:00.000Z"),
+  });
+  sheet.nextDueOn = "2026-12-15";
+  const calls = [];
+  const supabase = fakeDb({
+    centers: [
+      {
+        id: "open",
+        name: "Ouvert",
+        modules: grantedSeya({ negotiation: true }).modules,
+        negotiation: grantedSeya({ negotiation: true }).negotiation,
+      },
+    ],
+    events: [
+      {
+        id: "event-old",
+        center_id: "open",
+        lead_id: "lead-1",
+        to_value: "2026-12-15",
+        note: serializeQuoteSheet(sheet),
+        created_at: "2026-12-10T10:00:00Z",
+      },
+    ],
+    leads: [{ id: "lead-1", center_id: "open", clients: { first_name: "Camille", phone: "+33600000000" } }],
+    tables: [],
+    updates: [],
+  });
+  const sent = await sendDueQuoteFollowUps({
+    supabase,
+    now: NOW,
+    isQuiet: () => false,
+    deliver: async (item) => {
+      calls.push(item);
+      return { sent: true };
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(sent.length, 1);
+});
+
+test("deux centres dus le même jour partagent le plafond, sans vider la file d'un seul", () => {
+  const items = [
+    { centerId: "a", dueOn: "2026-12-16" },
+    { centerId: "a", dueOn: "2026-12-16" },
+    { centerId: "a", dueOn: "2026-12-16" },
+    { centerId: "b", dueOn: "2026-12-16" },
+    { centerId: "b", dueOn: "2026-12-15" },
+  ];
+  const picked = selectQuoteSends(items, "2026-12-16", { total: 20, perCenter: 2 });
+  assert.equal(picked.length, 3);
+  assert.equal(picked.filter((item) => item.centerId === "a").length, 2);
+  assert.equal(picked.filter((item) => item.centerId === "b").length, 1);
+});
+
+test("un devis déjà vendu ou un arrêt ne partent pas", async () => {
+  assert.equal(quoteSendBlock("Vendu"), "vendu");
+  assert.equal(quoteSendBlock("Pas intéressé"), "arret");
+  assert.equal(quoteSendBlock("Devis"), "");
+  const rights = quoteRights(grantedSeya({ negotiation: true }));
+  const sheet = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", seyaFollow: true },
+    rights,
+    now: new Date("2026-12-12T09:00:00.000Z"),
+  });
+  for (const status of ["Vendu", "Pas intéressé"]) {
+    const calls = [];
+    const updates = [];
+    const supabase = fakeDb({
+      centers: [
+        {
+          id: "open",
+          name: "Ouvert",
+          modules: grantedSeya({ negotiation: true }).modules,
+          negotiation: grantedSeya({ negotiation: true }).negotiation,
+        },
+      ],
+      events: [
+        {
+          id: `event-${status}`,
+          center_id: "open",
+          lead_id: "lead-1",
+          to_value: sheet.nextDueOn,
+          note: serializeQuoteSheet(sheet),
+          created_at: "2026-12-12T10:00:00Z",
+        },
+      ],
+      leads: [{ id: "lead-1", center_id: "open", status, clients: { first_name: "Camille", phone: "+33600000000" } }],
+      tables: [],
+      updates,
+    });
+    const sent = await sendDueQuoteFollowUps({
+      supabase,
+      now: NOW,
+      isQuiet: () => false,
+      deliver: async (item) => {
+        calls.push(item);
+        return { sent: true };
+      },
+    });
+    assert.equal(calls.length, 0);
+    assert.equal(sent.length, 0);
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0].patch.to_value, null);
+    const closed = JSON.parse(updates[0].patch.note);
+    assert.equal(closed.seyaFollow, false);
+    assert.equal(closed.nextDueOn, "");
+  }
+});
+
 function fakeDb({ centers, events, leads, tables, updates }) {
   return {
     from(table) {
@@ -334,6 +448,10 @@ function fakeDb({ centers, events, leads, tables, updates }) {
         },
         eq(column, value) {
           state.filters.push([column, value]);
+          return builder;
+        },
+        in(column, values) {
+          state.filters.push([column, values]);
           return builder;
         },
         lte() {
@@ -364,8 +482,17 @@ function fakeDb({ centers, events, leads, tables, updates }) {
             return Promise.resolve({ data: centers, error: null }).then(resolve, reject);
           }
           if (table === "lead_events") {
-            const centerId = state.filters.find((item) => item[0] === "center_id")?.[1];
-            const rows = events.filter((item) => item.center_id === centerId);
+            let rows = events.slice();
+            for (const [column, value] of state.filters) {
+              if (Array.isArray(value)) {
+                const allowed = new Set(value.map((item) => String(item)));
+                rows = rows.filter((item) => allowed.has(String(item[column])));
+              } else if (column === "event_type" && rows.some((item) => item.event_type == null)) {
+                rows = rows.filter((item) => item.event_type == null || item[column] === value);
+              } else {
+                rows = rows.filter((item) => item[column] === value);
+              }
+            }
             return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
           }
           return Promise.resolve({ data: [], error: null }).then(resolve, reject);

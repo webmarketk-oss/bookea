@@ -748,24 +748,15 @@ function centerDepartment(extras = {}) {
   return hay.match(/\b(\d{2})\d{3}\b/)?.[1] || "";
 }
 
-function isOutOfZone(text, extras = {}) {
+function mentionsLivingFar(text) {
   const value = normalize(text);
-  if (
-    /hors[- ]?zone|trop loin|beaucoup de route|trop de route|trop de trajet|loin pour (venir|se deplacer)|pas (dans )?(le |votre )?secteur|pas de votre cote|j[' ]habite (trop )?loin|je (n[' ]?habite|suis) pas (du tout )?(a cote|a proximite|dans le coin|sur (place|votre ville))/.test(
-      value,
-    )
-  ) {
-    return true;
-  }
-  const dept = mentionedDepartment(text);
-  if (!dept) {
-    return false;
-  }
-  const local = centerDepartment(extras);
-  if (local && dept !== local) {
-    return true;
-  }
-  return /route|trajet|loin|deplacement|erreur/.test(value);
+  return /trop loin|beaucoup de route|trop de route|trop de trajet|loin pour (venir|se deplacer)|pas (dans )?(le |votre )?secteur|pas de votre cote|j[' ]habite (trop )?loin|je (n[' ]?habite|suis) pas (du tout )?(a cote|a proximite|dans le coin|sur (place|votre ville))|hors[- ]?zone/.test(
+    value,
+  );
+}
+
+function isOutOfZone() {
+  return false;
 }
 
 const LATER_MONTHS = [
@@ -1881,6 +1872,12 @@ function conversationalReply(text, conversation, qualification, now, extras = {}
   if (isWrongCenter(text)) {
     return wrongCenterReply(now);
   }
+  if (mentionsLivingFar(text)) {
+    const city = String(extras.centerCity || "").trim();
+    return city
+      ? `Notre centre est à ${city}. Pouvez-vous vous déplacer jusqu'à ${city} ?`
+      : "Pouvez-vous vous déplacer jusqu'au centre ?";
+  }
   if (isOutOfZone(text)) {
     return "D’accord, je note que ce n’est pas dans notre secteur. Je vous souhaite une belle journée.";
   }
@@ -2101,6 +2098,7 @@ module.exports = {
   isWrongCenter,
   wrongCenterReply,
   isOutOfZone,
+  mentionsLivingFar,
   crmStatusFromLeadMessage,
   isWillComeBack,
   isAskToWriteBack,

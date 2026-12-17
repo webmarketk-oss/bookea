@@ -82,6 +82,7 @@ const {
   slotsFromStaffThread,
   hasDayOfMonthRequest,
   isOutOfZone,
+  mentionsLivingFar,
   isWillCallBack,
   asksForCallback,
   closingKind,
@@ -1875,7 +1876,28 @@ function defaultHours() {
   }));
 }
 
+function distanceReply(text, extras, seya) {
+  const city = String(extras.centerCity || seya?.city || "").trim();
+  return city
+    ? `Notre centre est à ${city}. Pouvez-vous vous déplacer jusqu'à ${city} ?`
+    : "Pouvez-vous vous déplacer jusqu'au centre ?";
+}
+
 function applyLeadReply(conversation, text, seya, slots, extras = {}) {
+  if (mentionsLivingFar(text)) {
+    return {
+      ...finishLeadReply(
+        conversation,
+        conversation.qualification || {},
+        conversation.status || "En cours",
+        text,
+        distanceReply(text, extras, seya),
+        conversation.bookingState || {},
+        { proposedSlots: conversation.proposedSlots || [], seya },
+      ),
+      locked: true,
+    };
+  }
   if (announcesVisitAbsence(text)) {
     const at = (extras.now instanceof Date ? extras.now : new Date()).toISOString();
     const noted = {

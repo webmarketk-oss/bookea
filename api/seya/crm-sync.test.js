@@ -202,9 +202,9 @@ test("j’habite dans le 01 / trop de route met le CRM en Hors zone", async () =
     },
     hold,
   );
-  assert.equal(next.status, "Terminé");
-  assert.equal(updated.status, "Hors zone");
-  assert.equal(hold.has("id:lead-evelyne"), true);
+  assert.notEqual(next.status, "Terminé");
+  assert.equal(updated, null);
+  assert.equal(hold.has("id:lead-evelyne"), false);
 });
 
 const emma = {

@@ -42,7 +42,8 @@ export type CenterNotificationKind =
   | "new_review"
   | "confirm_tomorrow"
   | "recall_today"
-  | "offer_renewal";
+  | "offer_renewal"
+  | "seya_handoff";
 
 export type CenterNotification = {
   id: string;
@@ -764,10 +765,45 @@ async function loadRenewalNotifications(): Promise<CenterNotification[]> {
   return items;
 }
 
+async function loadHandoffNotifications(): Promise<CenterNotification[]> {
+  try {
+    const supabase = createClient();
+    const context = await getActiveCenterContext(supabase);
+    const since = `${lookbackStart()}T00:00:00.000Z`;
+    const { data, error } = await supabase
+      .from("lead_events")
+      .select("id,note,created_at")
+      .eq("center_id", context.centerId)
+      .eq("event_type", "seya_handoff")
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    if (error || !data?.length) {
+      return [];
+    }
+    return data.map((row) => ({
+      id: `seya-handoff-${row.id}`,
+      kind: "seya_handoff" as const,
+      title: "Intervention du centre nécessaire",
+      body: String(row.note || "")
+        .split("\n")
+        .slice(0, 4)
+        .join(" · ")
+        .slice(0, 240),
+      href: "/dashboard/crm-leads",
+      createdAt: row.created_at || new Date().toISOString(),
+      unread: true,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 function sortNotifications(items: CenterNotification[]) {
   const rank: Record<CenterNotificationKind, number> = {
     offer_renewal: 0,
     confirm_tomorrow: 0,
+    seya_handoff: 1,
     recall_today: 1,
     appointment_cancelled: 2,
     appointment_moved: 3,
@@ -852,6 +888,7 @@ export async function loadCenterNotifications(): Promise<CenterNotification[]> {
     profileResult,
     messagesResult,
     renewalResult,
+    handoffResult,
   ] = await Promise.allSettled([
     loadNotificationLeads(lookbackStart(), todayIso()),
     loadNotificationAppointments(),
@@ -859,6 +896,7 @@ export async function loadCenterNotifications(): Promise<CenterNotification[]> {
     loadPublicCenterProfile(),
     loadClientMessageNotifications(),
     loadRenewalNotifications(),
+    loadHandoffNotifications(),
   ]);
 
   if (
@@ -895,6 +933,7 @@ export async function loadCenterNotifications(): Promise<CenterNotification[]> {
     ...replyNotifications(leads, inbox),
     ...(messagesResult.status === "fulfilled" ? messagesResult.value : []),
     ...(renewalResult.status === "fulfilled" ? renewalResult.value : []),
+    ...(handoffResult.status === "fulfilled" ? handoffResult.value : []),
     ...reviewNotifications(reviews),
   ]);
 

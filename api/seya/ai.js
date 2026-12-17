@@ -74,9 +74,11 @@ const {
   asksOtherSite,
   cityFromAddress,
   confirmsOtherCity,
+  CATCHMENT_RADIUS_KM,
   extractAreaMention,
   farAreaReply,
   hasOpenQuestion,
+  statedDistanceKm,
   isPauseRequest,
   leadCityMention,
   locationCheckReply,
@@ -238,6 +240,16 @@ async function generateSeyaReply(input) {
         otherCityReply(centerCity),
       );
     }
+  }
+
+  const statedKm = statedDistanceKm(placeText);
+  if (statedKm != null && statedKm > CATCHMENT_RADIUS_KM) {
+    const statedArea = extractAreaMention(placeText, centerCity);
+    return guardedReply(
+      conversation,
+      text,
+      farAreaReply(centerCity, statedArea?.label || "", centerAddress, statedKm),
+    );
   }
 
   const leadCity = leadCityMention(placeText);

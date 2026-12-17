@@ -7,6 +7,7 @@ const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
 const { applyMemoryPatch, knownSummary } = require("./memory");
 const { selectPriceLines } = require("./price-talk");
+const { coverageSentence, practicalInfo } = require("../center-facts");
 const { briefForOffer, hoursLine, serviceForOffer } = require("./policy");
 
 function slotId(slot) {
@@ -130,10 +131,16 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     for (const link of policy.depositLinks || []) {
       deposits.push({ name: link.name, amount: depositFact(link, simulator) });
     }
+    const practical = practicalInfo(policy);
+    const coverage = coverageSentence(policy);
     facts = [
       ...lines,
       ...deposits.map((item) => `${item.name} : ${item.amount}`),
       policy.address || "",
+      policy.phone ? `Téléphone : ${policy.phone}` : "",
+      policy.email ? `E-mail : ${policy.email}` : "",
+      practical ? `Infos pratiques : ${practical}` : "",
+      coverage ? `Prise en charge : ${coverage}` : "",
     ].filter(Boolean);
     const saturday = (policy.hours || []).find((item) => Number(item.weekday) === 6);
     return {
@@ -146,6 +153,10 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       priceMode: plan.mode,
       nextQuestion: plan.nextQuestion,
       address: policy.address || "",
+      phone: policy.phone || "",
+      email: policy.email || "",
+      practical,
+      coverage,
       hours: hoursLine(policy),
       saturdayOpen: Boolean(saturday && !saturday.closed),
       deposits,

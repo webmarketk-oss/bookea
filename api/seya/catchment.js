@@ -144,6 +144,12 @@ function extractAreaMention(text, centerCity = "") {
     ["site", new RegExp(`(?:centre|institut|clinique|salon) (?:sur|a|de|dans) ([a-z][a-z' -]{1,40}?)${end}`)],
     ["secteur", new RegExp(`secteur ([a-z][a-z' -]{1,40}?)${end}`)],
     [
+      "origine",
+      new RegExp(
+        `(?:je suis|je viens|j'habite|je reside) de ([a-z][a-z' -]{1,40}?)(?: a | du centre| de |${end})`,
+      ),
+    ],
+    [
       "habite",
       new RegExp(
         `(?:j[' ]habite|je (?:suis|vis|reside)|on est|nous sommes) (?:a|sur|vers|pres de|du cote de) ([a-z][a-z' -]{1,40}?)${end}`,
@@ -173,7 +179,7 @@ function extractAreaMention(text, centerCity = "") {
     }
     // Évite de prendre un mot agenda ou une expression de temps (« à l'instant ») pour une ville.
     if (
-      /^(demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|matin|soir|dispo|creneau|heure|place)$/.test(
+      /^(demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|matin|soir|dispo|creneau|heure|place|retour|passage|loin)$/.test(
         city,
       ) ||
       /^(l'?\s?(instant|heure|avance|occasion|epoque|aise)|la (place|fois|rigueur|limite)|tout (de suite|a l'heure)|plus tard|nouveau|distance|internet|ligne|en ligne|planity|doctolib|partir|peu pres|cote|moment|bientot|chaque|vous|nous|moi|toi|quel|quelle|combien|condition|domicile|distance)\b/.test(
@@ -284,12 +290,49 @@ function otherSiteReply(centerCity, otherCity, centerAddress = "") {
   return `Ce fil concerne ${place}. L’établissement de ${other} est un autre centre, avec des offres différentes.${nearBit} Souhaitez-vous un créneau à ${city} ?`;
 }
 
-function farAreaReply(centerCity, areaLabel, centerAddress = "") {
+function statedDistanceKm(text) {
+  const match = normalize(text).match(/\b(\d{1,3})\s*km\b/);
+  if (!match) {
+    return null;
+  }
+  const km = Number(match[1]);
+  if (!Number.isFinite(km) || km < 1 || km > 400) {
+    return null;
+  }
+  return km;
+}
+
+function travelFromText(text, centerCity, centerAddress) {
+  const km = statedDistanceKm(text);
+  const area = extractAreaMention(text, centerCity);
+  if (km != null && km > CATCHMENT_RADIUS_KM) {
+    return { far: true, km, label: area?.label || "" };
+  }
+  if (km != null) {
+    return { far: false, km, label: area?.label || "" };
+  }
+  if (!area) {
+    return null;
+  }
+  const resolved = resolveCatchment(centerCity, centerAddress, area.label);
+  if (!resolved) {
+    return null;
+  }
+  return { far: resolved.within === false, km: resolved.km, label: resolved.label || area.label };
+}
+
+function farAreaReply(centerCity, areaLabel, centerAddress = "", km = null) {
   const city = String(centerCity || "notre centre").trim() || "notre centre";
   const address = String(centerAddress || "").trim();
   const place = address ? `${city}, au ${address.replace(/^au\s+/i, "")}` : city;
-  const area = String(areaLabel || "votre secteur").trim();
-  return `Notre centre est à ${place}. ${area} est un peu plus loin pour nous. Si vous pouvez vous déplacer jusqu’à ${city}, dites-moi un jour qui vous arrange 😊`;
+  const area = String(areaLabel || "").trim();
+  const distance = Number.isFinite(Number(km)) ? Number(km) : null;
+  const sentence = area
+    ? `${area}${distance != null ? `, à environ ${distance} km,` : ""} est au-delà du secteur habituel.`
+    : distance != null
+      ? `Vous indiquez environ ${distance} km, au-delà du secteur habituel.`
+      : "Ce secteur est au-delà du secteur habituel.";
+  return `Notre centre est à ${place}. ${sentence} Pouvez-vous vous déplacer jusqu’à ${city} ?`;
 }
 
 module.exports = {
@@ -308,4 +351,6 @@ module.exports = {
   otherSiteReply,
   resolveCatchment,
   samePlace,
+  statedDistanceKm,
+  travelFromText,
 };

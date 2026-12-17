@@ -36,7 +36,7 @@ const { utf8Bytes } = require("./due-queue");
 const { clockHour, timezoneForCenter } = require("../../lib/center-timezone");
 const { isSameSeyaConversation } = require("./conversation-key");
 const { activeLeadPause, withLeadPause } = require("./lead-pause");
-const { sendCallbackHandoff, teamHandoffRetryDue } = require("./center-notify");
+const { questionHandoffRetryDue, retryQuestionHandoff, sendCallbackHandoff, teamHandoffRetryDue } = require("./center-notify");
 const gaillard = require("./gaillard");
 const {
   conversationOnRelanceHold,
@@ -631,6 +631,11 @@ async function retryTeamHandoffs(center, seya, conversations, now = new Date()) 
   let changed = false;
   const next = [];
   for (const conversation of conversations) {
+    if (questionHandoffRetryDue(conversation, now)) {
+      next.push(await retryQuestionHandoff({ center, seya, conversation, now }));
+      changed = true;
+      continue;
+    }
     if (!teamHandoffRetryDue(conversation, now)) {
       next.push(conversation);
       continue;

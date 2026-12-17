@@ -1,8 +1,8 @@
 /**
  * Confirmation et reprises, à partir d'un changement de statut déjà écrit.
- * Aucun parcours ne relit le planning ni le CRM : l'appel porte le rendez-vous
- * ou le prospect qui vient de changer, et la file existante réveille ensuite
- * la conversation déjà datée. Une fiche ancienne n'est pas rattrapée.
+ * La file se date à ce moment-là. Juste avant l'envoi, le parcours relit
+ * le statut du prospect et l'horaire réel du rendez-vous. Une fiche ancienne
+ * n'est pas rattrapée.
  */
 const { timezoneForCenter } = require("../../../lib/center-timezone");
 const { scheduleColumns } = require("../due-schedule");
@@ -306,14 +306,33 @@ function applyPlanToConversation(conversation, plan) {
   return next;
 }
 
-function prepareAutomationSend({ now = new Date(), seya = {}, conversation = {}, appointment = null, timeZone = "Europe/Paris" }) {
+function outboundStop(leadStatus, conversation) {
+  const value = plain(leadStatus);
+  if (/pas interesse|prospect perdu|client perdu|intraitable|hors[- ]?zone|doublon|numero invalide|contre[- ]?indication/.test(value)) {
+    return "arret";
+  }
+  if (conversation?.leadPause?.at || conversation?.recoveryRefused === true || conversation?.v2Memory?.recoveryRefused === true) {
+    return "arret";
+  }
+  return "";
+}
+
+function prepareAutomationSend({ now = new Date(), seya = {}, conversation = {}, appointment = null, lead = null, timeZone = "Europe/Paris" }) {
   const moment = now instanceof Date ? now : new Date(now);
   const zone = timeZone || "Europe/Paris";
   const confirmationJobs = jobs(conversation.confirmationJobs);
   const recoveryJobs = jobs(conversation.recoveryJobs);
-  const refused = conversation.recoveryRefused === true || conversation.v2Memory?.recoveryRefused === true;
+  const refused = outboundStop(lead?.status, conversation);
   const dueConfirmation = confirmationJobs.find((item) => Date.parse(item.dueAt || "") <= moment.getTime());
   const dueRecovery = recoveryJobs.find((item) => Date.parse(item.dueAt || "") <= moment.getTime());
+  if (refused && (dueConfirmation || dueRecovery)) {
+    return {
+      send: false,
+      reason: "arret",
+      confirmationJobs: [],
+      recoveryJobs: [],
+    };
+  }
   if (dueConfirmation) {
     const kind = statusKind(appointment?.status);
     const clock = clockOf(appointment);
@@ -326,6 +345,20 @@ function prepareAutomationSend({ now = new Date(), seya = {}, conversation = {},
       };
     }
     const rules = seya.confirmation || {};
+    if (dueConfirmation.slot && clock.slot !== dueConfirmation.slot) {
+      const movedAt = require("../../../lib/center-timezone").wallTimeToUtcIso(`${clock.date}T${clock.time}:00`, zone);
+      const movedDue = confirmationDueAt(movedAt, rules, zone);
+      const nextJobs = withoutAppointment(confirmationJobs, dueConfirmation.appointmentId);
+      if (movedDue && Date.parse(movedDue) > moment.getTime()) {
+        nextJobs.push({ ...dueConfirmation, slot: clock.slot, dueAt: movedDue, step: 0 });
+      }
+      return {
+        send: false,
+        reason: "deplace",
+        confirmationJobs: nextJobs,
+        recoveryJobs,
+      };
+    }
     const template = String(rules.template || "").trim();
     if (!template) {
       return {
@@ -352,10 +385,10 @@ function prepareAutomationSend({ now = new Date(), seya = {}, conversation = {},
   }
   if (dueRecovery) {
     const visit = appointment?.id ? statusKind(appointment.status) : "";
-    if (refused || visit === "booked" || visit === "presence") {
+    if (visit === "booked" || visit === "presence") {
       return {
         send: false,
-        reason: refused ? "stop" : "rdv_pris",
+        reason: "rdv_pris",
         confirmationJobs,
         recoveryJobs: recoveryJobs.filter((item) => item.key !== dueRecovery.key),
       };

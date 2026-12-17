@@ -234,9 +234,11 @@ function centerNotifyCopy({ kind, centerName, conversation, slot, previousSlot, 
         `Prospect : ${name}`,
         `Téléphone : ${phone}`,
         `Soin : ${care}`,
-        `Question : « ${String(question.text || "").trim()} »`,
+        `À traiter : « ${String(question.text || "").trim()} »`,
         "",
-        "Seya lui a indiqué que l’équipe lui répondrait directement. Si l’information manque ou se contredit dans les réglages de Seya, pensez à la compléter.",
+        question.handoff === true
+          ? "Seya n’a pas trouvé cette information dans la fiche. Le message au prospect ne promet la transmission qu’une fois ce mail parti."
+          : "Seya lui a indiqué que l’équipe lui répondrait directement. Si l’information manque ou se contredit dans les réglages de Seya, pensez à la compléter.",
       ].join("\n"),
     };
   }
@@ -412,6 +414,7 @@ async function notifyCenterSeyaAction({
   previousSlot,
   motive,
   appointmentId,
+  deliver,
 } = {}) {
   if (!["booked", "callback", "callback_update", "question", "absence", "cancelled", "moved"].includes(kind)) {
     return { sent: false, reason: "unknown_kind", conversation };
@@ -434,14 +437,23 @@ async function notifyCenterSeyaAction({
     console.error("[seya/notify] no center email", center?.id);
     return { sent: false, reason: "no_email", conversation };
   }
-  const resolved = await resolveNotifySender(center, seya);
-  const senderEmail = resolved.senderEmail;
-  if (!process.env.BREVO_API_KEY) {
-    return { sent: false, reason: "missing_brevo", conversation };
+  const injected = typeof deliver === "function";
+  let senderEmail = "";
+  let senderName = String(center?.name || "").trim() || "Bookea Seya";
+  if (injected) {
+    senderEmail = isValidEmail(center?.email) ? String(center.email).trim() : emails[0];
+  } else {
+    const resolved = await resolveNotifySender(center, seya);
+    senderEmail = resolved.senderEmail;
+    senderName = resolved.senderName;
+    if (!process.env.BREVO_API_KEY) {
+      return { sent: false, reason: "missing_brevo", conversation };
+    }
+    if (!isValidEmail(senderEmail)) {
+      return { sent: false, reason: "missing_sender", conversation };
+    }
   }
-  if (!isValidEmail(senderEmail)) {
-    return { sent: false, reason: "missing_sender", conversation };
-  }
+  const send = injected ? deliver : sendBrevoToCenter;
   const copy = centerNotifyCopy({
     kind,
     centerName: center?.name,
@@ -453,13 +465,13 @@ async function notifyCenterSeyaAction({
   const results = [];
   for (const email of emails) {
     try {
-      results.push(await sendBrevoToCenter({
+      results.push(await send({
         to: email,
         subject: copy.subject,
         text: copy.text,
         centerName: center?.name,
         senderEmail,
-        senderName: resolved.senderName,
+        senderName,
       }));
     } catch (error) {
       console.error("[seya/notify]", email, error);
@@ -567,6 +579,43 @@ function withTeamHandoffResult(conversation, mail, now = new Date()) {
   };
 }
 
+function questionHandoffRetryDue(conversation, now = new Date()) {
+  const question = asRecord(conversation?.teamNotes).question;
+  if (!question || question.handoff !== true || question.status !== "failed") {
+    return false;
+  }
+  const last = Date.parse(String(question.lastAttemptAt || ""));
+  return !Number.isFinite(last) || now.getTime() - last >= HANDOFF_RETRY_MS;
+}
+
+async function retryQuestionHandoff({ center, seya, conversation, now = new Date() }) {
+  const mail = await notifyCenterSeyaAction({
+    center,
+    seya,
+    conversation,
+    kind: "question",
+  }).catch((error) => {
+    console.error("[seya/notify] question", error);
+    return { sent: false, reason: "send_failed" };
+  });
+  const question = asRecord(conversation?.teamNotes).question || {};
+  return {
+    ...conversation,
+    teamNotes: {
+      ...(conversation.teamNotes || {}),
+      question: {
+        ...question,
+        status: mail?.sent ? "sent" : "failed",
+        lastAttemptAt: now.toISOString(),
+      },
+    },
+    prospectFacts: {
+      ...(conversation.prospectFacts || {}),
+      handoffMailed: mail?.sent ? true : conversation?.prospectFacts?.handoffMailed === true,
+    },
+  };
+}
+
 function teamHandoffRetryDue(conversation, now = new Date()) {
   const handoff = asRecord(conversation?.teamHandoff);
   if (handoff.status !== "failed") {
@@ -604,6 +653,8 @@ module.exports = {
   notifyMailStatus,
   resolveNotifySender,
   sendBrevoToCenter,
+  questionHandoffRetryDue,
+  retryQuestionHandoff,
   sendCallbackHandoff,
   sendCenterNotifyTest,
   teamHandoffRetryDue,

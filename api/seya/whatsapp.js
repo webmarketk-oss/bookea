@@ -80,6 +80,14 @@ const {
   writeSeyaConversations,
 } = require("./store");
 const { activeLeadPause, stripBookingPush } = require("./lead-pause");
+const { formatCenterAddress } = require("./center-facts");
+const {
+  advanceProspectTurn,
+  applyProspectStatus,
+  applySteeredTurn,
+  pendingQuestionToSend,
+  syncHandoffRecord,
+} = require("./prospect-turn");
 const { claimInboundMessage, settleInboundClaim } = require("./inbound-claim");
 const { latestThreadForPhone, withConversationSource } = require("./conversation-source");
 const { staffCanUseCenter } = require("./_staff-auth");
@@ -282,21 +290,7 @@ function createServiceClient() {
 }
 
 function readCenterAddress(center) {
-  const settings = center?.settings && typeof center.settings === "object" ? center.settings : {};
-  const publicSettings = settings.public && typeof settings.public === "object" ? settings.public : {};
-  const fromJson = publicSettings.center && typeof publicSettings.center === "object"
-    ? publicSettings.center
-    : settings.center && typeof settings.center === "object"
-      ? settings.center
-      : {};
-  return [
-    center.address_line1 || fromJson.address || fromJson.address_line1,
-    center.postal_code || fromJson.postalCode,
-    center.city || fromJson.city,
-  ]
-    .map((item) => String(item || "").trim())
-    .filter(Boolean)
-    .join(", ");
+  return formatCenterAddress(center);
 }
 
 function last9Phone(value) {
@@ -889,11 +883,18 @@ async function handleIncoming(
   );
 
   trace.stage = "load_center";
-  const { data: center, error } = await supabase
-    .from("centers")
-    .select("id,name,email,settings,address_line1,city,postal_code")
-    .eq("id", context.centerId)
-    .maybeSingle();
+  const { loadCenterHead } = require("./conversation-source");
+  let center = await loadCenterHead(supabase, context.centerId);
+  let error = null;
+  if (!center) {
+    const loaded = await supabase
+      .from("centers")
+      .select("id,name,email,phone,settings,address_line1,address_line2,city,postal_code")
+      .eq("id", context.centerId)
+      .maybeSingle();
+    center = loaded.data;
+    error = loaded.error;
+  }
 
   if (error || !center) {
     throw new Error(error?.message || "Center not found");
@@ -920,7 +921,19 @@ async function handleIncoming(
       }
   }
   if (!sourced) {
-    sourced = await withConversationSource(supabase, center.id, seyaBase);
+    let fallbackBase = seyaBase;
+    if (center._withoutConversations) {
+      const full = await supabase
+        .from("centers")
+        .select("settings")
+        .eq("id", center.id)
+        .maybeSingle();
+      if (full.data?.settings) {
+        center.settings = full.data.settings;
+        fallbackBase = asRecord(asRecord(full.data.settings).seya);
+      }
+    }
+    sourced = await withConversationSource(supabase, center.id, fallbackBase);
   }
   const seya = {
     ...sourced,
@@ -1272,6 +1285,33 @@ async function handleIncoming(
     }
   }
   const followUps = [];
+  const prospectFactsBeforeSteer = next.prospectFacts;
+  const prospectFlags = {
+    bookingOpen: Boolean(
+      (next.proposedSlots || []).length ||
+      next.bookingState?.pendingQuestion ||
+      (next.bookingState?.lastOfferedSlots || []).length ||
+      result.shouldBook
+    ),
+    commercialOpen: /devis/i.test(String(next.crmStatus || context.status || ""))
+      || next.prospectFacts?.askedPrice === true
+      || Boolean(next.quoteSheet)
+      || next.v2Memory?.negotiationOpen === true,
+  };
+  const earlySteer = advanceProspectTurn({
+    text: incoming.text,
+    previousSeya,
+    center,
+    facts: prospectFactsBeforeSteer,
+    draft: draftedReply,
+    status: next.crmStatus || context.status || "",
+    firstName: next.firstName,
+    offer: next.qualification?.need || next.treatment || "",
+    ...prospectFlags,
+  });
+  if (earlySteer.blockBooking) {
+    result.shouldBook = null;
+  }
   const wantedSlot = result.shouldBook;
   if (wantedSlot) {
     try {
@@ -1638,8 +1678,46 @@ async function handleIncoming(
     next.status = next.qualification?.need ? "Qualifié" : "En cours";
   }
 
-  const teamQuestion = next.teamNotes?.question;
-  if (teamQuestion?.status === "pending" && teamQuestion.at !== existing.teamNotes?.question?.at) {
+  const steered = advanceProspectTurn({
+    text: incoming.text,
+    previousSeya,
+    center,
+    facts: prospectFactsBeforeSteer,
+    draft: draftedReply,
+    status: next.crmStatus || context.status || "",
+    firstName: next.firstName,
+    offer: next.qualification?.need || next.treatment || "",
+    bookingOpen: Boolean(
+      (next.proposedSlots || []).length ||
+      next.bookingState?.pendingQuestion ||
+      (next.bookingState?.lastOfferedSlots || []).length ||
+      result.shouldBook
+    ),
+    commercialOpen: /devis/i.test(String(next.crmStatus || context.status || ""))
+      || next.prospectFacts?.askedPrice === true
+      || Boolean(next.quoteSheet)
+      || next.v2Memory?.negotiationOpen === true,
+  });
+  draftedReply = applySteeredTurn(next, draftedReply, steered);
+  if (steered.blockBooking || steered.silence) {
+    followUps.length = 0;
+    result.shouldBook = null;
+  }
+  if (next.teamNotes?.question?.handoff && context.leadId) {
+    next.prospectFacts = await syncHandoffRecord({
+      supabase,
+      centerId: center.id,
+      leadId: context.leadId,
+      summary: next.teamNotes.question.text,
+      facts: next.prospectFacts,
+    }).catch((error) => {
+      console.error("[seya/whatsapp] handoff record", error);
+      return next.prospectFacts;
+    });
+  }
+
+  const teamQuestion = pendingQuestionToSend(existing, next);
+  if (teamQuestion) {
     const asked = await notifyCenterSeyaAction({
       center,
       seya,
@@ -1651,8 +1729,15 @@ async function handleIncoming(
     });
     next.teamNotes = {
       ...next.teamNotes,
-      question: { ...teamQuestion, status: asked?.sent ? "sent" : "failed" },
+      question: {
+        ...teamQuestion,
+        status: asked?.sent ? "sent" : "failed",
+        lastAttemptAt: new Date().toISOString(),
+      },
     };
+    if (asked?.sent && teamQuestion.handoff) {
+      next.prospectFacts = { ...(next.prospectFacts || {}), handoffMailed: true };
+    }
     if (!asked?.sent) {
       draftedReply = withoutTeamQuestion(draftedReply);
       const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
@@ -1696,7 +1781,7 @@ async function handleIncoming(
     previousSeya,
     incoming.text,
   );
-  if (!uniqueOutgoing.length && incoming.text) {
+  if (!uniqueOutgoing.length && incoming.text && !next.prospectSilence) {
     uniqueOutgoing = [String(draftedReply || "").trim() || EMPTY_SEYA_REPLY];
   }
   const fresh = await readFreshConversation(supabase, center.id, existing).catch((freshError) => {
@@ -1769,6 +1854,20 @@ async function handleIncoming(
         next,
         withCrmStatus(next, crmPatch.status, crmPatch.recall_date || context.recall_date),
       );
+    }
+  }
+  if (next.prospectCrm && context.leadId) {
+    const written = await applyProspectStatus({
+      supabase,
+      centerId: center.id,
+      leadId: context.leadId,
+      status: next.prospectCrm,
+    }).catch((error) => {
+      console.error("[seya/whatsapp] prospect status", error);
+      return null;
+    });
+    if (written) {
+      Object.assign(next, withCrmStatus(next, written.status, context.recall_date));
     }
   }
 

@@ -198,6 +198,10 @@ function selectPriceLines({ policy, offer, text }) {
   };
 }
 
+function recordedPriceLines(policy, offer) {
+  return catalog(policy, offer).map((item) => item.line);
+}
+
 function speakPrices(lines) {
   if (!lines?.length) {
     return "Le tarif de cette offre n'est pas encore enregistré. Je le vérifie auprès de l'équipe.";
@@ -217,6 +221,7 @@ module.exports = {
   asksPrice,
   isDiscoveryOffer,
   normalizePriceDisclosure,
+  recordedPriceLines,
   selectPriceLines,
   speakPrices,
 };
