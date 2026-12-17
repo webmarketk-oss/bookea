@@ -1,9 +1,12 @@
 /**
- * Courriel d'alerte et rapport quotidien des centres pilotes.
+ * Courriel d'alerte et rapport quotidien.
+ * Le cron des échéances suit l'index : le rapport reprend ce périmètre.
+ * Les interrupteurs encore lus sont nommés à part.
  * Compteurs seulement : pas de message, pas de numéro, pas de nom de client.
  * Un échec d'envoi ne doit pas faire échouer le cron.
  */
 const { wallTimeToUtcIso } = require("../../lib/center-timezone");
+const { DUE_LIMIT } = require("./due-queue");
 const {
   BOOKEA_SENDER_EMAIL,
   BOOKEA_SENDER_NAME,
@@ -17,9 +20,9 @@ const LATE_MS = 30 * 60 * 1000;
 const WATCH_START = "2026-12-16T09:01:00.000Z";
 const WATCH_END_MS = Date.parse("2026-12-19T09:00:00.000Z");
 const ROLLBACK_TEXT = [
-  "Retour à l'ancien fonctionnement, pour le centre concerné seulement :",
+  "Pour éteindre la réservation en un fil et le résumé SQL des statistiques, sur le centre concerné seulement :",
   "retirer le bloc settings.seya.egress de ce centre.",
-  "Le cron suivant reprend l'ancien chemin, sans redéploiement.",
+  "Le cron des échéances suit l'index des conversations déjà datées.",
   "Ne pas modifier la mission, les modèles, les relances, les horaires ni les autres réglages.",
   "Le serveur Large reste en place.",
 ].join(" ");
@@ -180,6 +183,10 @@ function parseNote(note) {
     uncertain: read("uncertain"),
     pending: read("pending"),
     ms: read("ms"),
+    legacyRows: read("legacy_rows"),
+    pilotRows: read("pilot_rows"),
+    pilots: read("pilots"),
+    bytes: read("bytes"),
   };
 }
 
@@ -202,6 +209,7 @@ function summarizePasses(rows) {
     lastNote: publicNote(last?.note),
     lastMs: durations.length ? durations[durations.length - 1] : null,
     maxMs: durations.length ? Math.max(...durations) : null,
+    coverage: parsed,
   };
 }
 
@@ -217,6 +225,8 @@ function estimateSavings(passes, baselineRows) {
     : 0;
   const avoidedPerPass = baseline && averageRows ? Math.max(0, baseline - averageRows) : 0;
   const measuredBytes = (passes || []).reduce((sum, row) => sum + (Number(row.bytes_read) || 0), 0);
+  const indexed = (passes || []).filter((row) => parseNote(row.note).legacyRows === 0);
+  const indexedBytes = indexed.reduce((sum, row) => sum + (Number(row.bytes_read) || 0), 0);
   return {
     passes: rows.length,
     rowsRead,
@@ -224,6 +234,8 @@ function estimateSavings(passes, baselineRows) {
     baselineRows: baseline,
     avoidedBytes: avoidedPerPass * rows.length * AVG_CONVERSATION_BYTES,
     measuredBytes,
+    indexedPasses: indexed.length,
+    indexedBytes,
   };
 }
 
@@ -270,6 +282,49 @@ function shown(value) {
   return value == null ? "indisponible" : formatInt(value);
 }
 
+function duePathOpen(activity) {
+  const coverage = activity?.coverage || {};
+  return coverage.legacyRows === 0 && coverage.pilots > 0;
+}
+
+function scopeLines(facts) {
+  const names = (facts.centers || []).map((center) => center.name).filter(Boolean);
+  const coverage = facts.activity?.coverage || {};
+  if (facts.fleet) {
+    const lines = [
+      `Cron des échéances : ${formatInt(coverage.pilots)} centres dont les conversations sont indexées.`,
+      `Dernier passage : ${formatInt(coverage.legacyRows)} ligne sur l'ancien chemin, ${formatInt(coverage.pilotRows)} conversations dues, plafond ${formatInt(DUE_LIMIT)} par minute pour toute la flotte.`,
+    ];
+    if (coverage.pilotRows === DUE_LIMIT) {
+      lines.push(
+        facts.dueNow == null
+          ? `Ce passage a rempli le plafond de ${formatInt(DUE_LIMIT)}. Le nombre d'échéances encore dues n'est pas disponible.`
+          : facts.dueNow > DUE_LIMIT
+            ? `Ce passage a rempli le plafond de ${formatInt(DUE_LIMIT)} parce que ${formatInt(facts.dueNow)} échéances sont dues à l'heure du rapport.`
+            : `Ce passage a rempli le plafond de ${formatInt(DUE_LIMIT)}. À l'heure du rapport, ${formatInt(facts.dueNow)} échéances sont encore dues.`,
+      );
+    }
+    if (names.length) {
+      lines.push(
+        `Interrupteurs encore allumés : ${names.join(", ")}.`,
+        "La réservation en un fil et le résumé SQL des statistiques lisent encore ces interrupteurs.",
+      );
+    } else {
+      lines.push("Aucun interrupteur n'est allumé. La réservation en un fil et le résumé SQL restent éteints.");
+    }
+    lines.push("La boîte de réception et la page prospects s'appliquent à tous les centres.");
+    return lines;
+  }
+  if (names.length) {
+    return [
+      `Centres avec un interrupteur : ${names.join(", ")}.`,
+      "Les échéances, les accusés, les rendez-vous et les acomptes de ce rapport suivent ces centres.",
+      "Les envois du cron comptent toute la flotte.",
+    ];
+  }
+  return ["Aucun interrupteur n'est allumé, et le dernier passage ne donne pas encore le nombre de centres indexés."];
+}
+
 function buildDailyReport(facts) {
   const names = (facts.centers || []).map((center) => center.name).filter(Boolean);
   const savings = facts.savings || {};
@@ -278,10 +333,7 @@ function buildDailyReport(facts) {
   const receipts = facts.receipts || {};
   const lines = [
     `Rapport Bookéa du ${facts.day}.`,
-    names.length
-      ? `Centres suivis : ${names.join(", ")}.`
-      : "Aucun centre pilote n'est allumé.",
-    "Les autres centres restent sur l'ancien chemin.",
+    ...scopeLines(facts),
     "",
     "Économies de consommation Supabase",
     `Passages du cron : ${formatInt(savings.passes)}.`,
@@ -296,13 +348,18 @@ function buildDailyReport(facts) {
     lines.push("La référence d'avant bascule n'est pas encore disponible.");
   }
   if (savings.measuredBytes) {
-    lines.push(`Volume enregistré par le cron : ${formatBytes(savings.measuredBytes)}.`);
+    lines.push(`Volume enregistré par le cron aujourd'hui : ${formatBytes(savings.measuredBytes)}.`);
+  }
+  if (savings.indexedPasses) {
+    lines.push(
+      `Volume mesuré sur les ${formatInt(savings.indexedPasses)} passages sans ancienne lecture : ${formatBytes(savings.indexedBytes)}.`,
+    );
   }
   lines.push("La facture en gigaoctets reste celle du graphique Supabase.");
   if (facts.suspended) {
     lines.push(
       "",
-      "Plus de deux centres ont un interrupteur. Le nouveau chemin est coupé partout, et aucun autre centre n'a été activé.",
+      "Plus de deux centres ont un interrupteur. La réservation en un fil et le résumé SQL sont alors refusés. Le cron des échéances suit l'index.",
     );
   }
   lines.push(
@@ -315,11 +372,18 @@ function buildDailyReport(facts) {
     activity.lastNote ? `Dernier détail : ${activity.lastNote}.` : "Dernier détail : aucun.",
     "",
     "Relances",
+    facts.fleet
+      ? "Envois et accusés sont comptés sur toute la flotte."
+      : "Les envois du cron comptent toute la flotte. Les accusés et les échéances suivent les centres avec interrupteur.",
     `Envoyées sur la journée : ${shown(activity.sent)}.`,
     `Encore prévues aujourd'hui : ${shown(dues.planned)}.`,
     `Échues depuis moins de 30 minutes : ${shown(dues.soon)}.`,
     `Oubliées (en retard de plus de 30 minutes, hors heures calmes) : ${shown(dues.late)}.`,
+    ...(dues.capped ? ["Le décompte des échéances s'arrête à l'échantillon lu pour ce rapport."] : []),
     `Accusés d'envoi : ${shown(receipts.sent)}.`,
+    ...(facts.fleet && receipts.sent != null && (activity.sent || 0) > receipts.sent
+      ? ["Un envoi peut réutiliser un accusé déjà confirmé : il augmente les envois sans ouvrir un nouvel accusé ce jour-là."]
+      : []),
     `Reprises après un essai non confirmé : ${shown(receipts.retries)}.`,
     `En double ou reprises au-delà du prévu : ${shown(receipts.extra)}.`,
     receipts.calling ? `Envois encore en cours : ${formatInt(receipts.calling)}.` : "Aucun envoi laissé en cours.",
@@ -331,8 +395,15 @@ function buildDailyReport(facts) {
     "",
     "Performances des centres pilotes",
   );
-  if (!names.length || facts.suspended) {
-    lines.push("Pas de détail par centre tant que la liste pilote n'est pas exactement celle en cours.");
+  if (facts.fleet) {
+    lines.push(
+      `Flotte : ${shown(facts.centerCount)} centres, ${shown(facts.conversations)} conversations, ${shown(facts.unchecked)} sans date d'échéance.`,
+    );
+    if (names.length) {
+      lines.push(`Détail des interrupteurs : ${names.join(", ")}.`);
+    }
+  } else if (!names.length || facts.suspended) {
+    lines.push("Pas de détail par centre tant que la liste des interrupteurs n'est pas exactement celle en cours.");
   } else {
     for (const center of facts.centers) {
       lines.push(
@@ -346,8 +417,12 @@ function buildDailyReport(facts) {
     facts.settingsPending == null
       ? "Le contrôle des échéances est indisponible pour ce rapport."
       : facts.settingsPending
-        ? `${formatInt(facts.settingsPending)} conversations attendent le recalcul des échéances après un changement de réglages. Cela ne concerne que le centre enregistré.`
-        : "Les réglages Seya enregistrés sont pris en compte : aucune conversation pilote n'attend un recalcul d'échéance.",
+        ? facts.fleet
+          ? `${formatInt(facts.settingsPending)} conversations de la flotte attendent encore une date d'échéance.`
+          : `${formatInt(facts.settingsPending)} conversations attendent le recalcul des échéances après un changement de réglages. Cela concerne les centres avec interrupteur.`
+        : facts.fleet
+          ? "Toutes les conversations comptées ont une date d'échéance."
+          : "Les réglages Seya enregistrés sont pris en compte : aucune conversation des centres avec interrupteur n'attend un recalcul d'échéance.",
   );
   return {
     subject: `Bookéa — rapport du ${facts.day}`,
@@ -375,7 +450,7 @@ function buildCriticalMail({ anomaly, metric, when }) {
     "",
     "Les messages, numéros et noms des clients ne sont pas dans cet e-mail.",
     "La prochaine alerte du même type part au plus tôt dans 30 minutes si le problème continue.",
-    "Les optimisations restent limitées aux centres déjà pilotes.",
+    "Le cron des échéances suit l'index. La réservation en un fil et le résumé SQL restent sur les interrupteurs déjà allumés.",
     "",
     ROLLBACK_TEXT,
   ].join("\n");
@@ -388,11 +463,14 @@ function decisionVerdict(facts) {
   if ((facts.dues?.late || 0) > 0) problems.push("des relances sont en retard");
   if ((facts.receipts?.extra || 0) > 0) problems.push("des reprises excessives ont été comptées");
   if ((facts.foreignTemplates || []).length) problems.push("un modèle d'un autre centre a été utilisé");
-  if (facts.suspended) problems.push("plus de deux centres sont allumés");
-  if (!problems.length) {
-    return "Aucun écart relevé sur les deux centres pendant ces 72 heures. La généralisation peut être discutée ensuite, centre par centre. Ce message ne l'enclenche pas.";
+  if (facts.suspended && !facts.fleet) problems.push("plus de deux centres ont un interrupteur");
+  if (facts.fleet && !problems.length) {
+    return "Le cron des échéances suit déjà chaque centre dont les conversations sont indexées. Ce message laisse les interrupteurs restants comme ils sont.";
   }
-  return `Écarts relevés : ${problems.join(", ")}. Ne pas généraliser tant que ces écarts ne sont pas compris. ${ROLLBACK_TEXT}`;
+  if (!problems.length) {
+    return "Aucun écart relevé sur les centres avec interrupteur pendant ces 72 heures. Ce message ne change aucun interrupteur.";
+  }
+  return `Écarts relevés : ${problems.join(", ")}. ${ROLLBACK_TEXT}`;
 }
 
 function buildDecisionReport(facts) {
@@ -600,7 +678,9 @@ function isClientAppointment(notes) {
   return !/\[kind:(Pause|Formation|Indisponible)\]/.test(String(notes || ""));
 }
 
-async function collectDailyFacts(supabase, { now, day, pilots, since }) {
+const DUE_SAMPLE = 5000;
+
+async function collectDailyFacts(supabase, { now, day, pilots, centers: knownCenters, since }) {
   const range = parisRange(day);
   if (since) range.start = since;
   const passes = await rowsOf(supabase, "seya_job_metrics", (query) =>
@@ -621,16 +701,67 @@ async function collectDailyFacts(supabase, { now, day, pilots, since }) {
       .limit(30),
   );
   const passRows = passes || [];
-  const suspended = pilots.length > 2;
-  const active = suspended ? [] : pilots.slice(0, 2);
+  const activity = summarizePasses(passRows);
+  const fleet = duePathOpen(activity);
+  const suspended = !fleet && pilots.length > 2;
+  const active = fleet || suspended ? [] : pilots.slice(0, 2);
   const ids = active.map((center) => center.id).filter(Boolean);
   let dues = { planned: 0, late: 0, soon: 0 };
   let receipts = { sent: 0, retries: 0, extra: 0, calling: 0 };
   let appointments = null;
   let depositsSent = null;
   let depositsReceived = null;
+  let dueNow = null;
+  let conversations = null;
+  let unchecked = null;
   const centers = [];
-  if (ids.length) {
+  if (fleet) {
+    const dueRows = await rowsOf(supabase, "seya_conversations", (query) =>
+      query.select("welcome_due_at,relance_due_at").limit(DUE_SAMPLE),
+    );
+    dues = classifyDues(dueRows || [], now, day);
+    dues.capped = Array.isArray(dueRows) && dueRows.length >= DUE_SAMPLE;
+    const iso = now.toISOString();
+    dueNow = await headCount(supabase, "seya_conversations", (query) =>
+      query.or(`welcome_due_at.lte.${iso},relance_due_at.lte.${iso}`),
+    );
+    conversations = await headCount(supabase, "seya_conversations", (query) => query);
+    unchecked = await headCount(supabase, "seya_conversations", (query) =>
+      query.is("schedule_checked_at", null),
+    );
+    receipts = {
+      sent: await headCount(supabase, "seya_outbound_receipts", (query) =>
+        query.eq("status", "sent").gte("started_at", range.start).lt("started_at", range.end),
+      ),
+      calling: await headCount(supabase, "seya_outbound_receipts", (query) =>
+        query.eq("status", "calling").gte("started_at", range.start).lt("started_at", range.end),
+      ),
+      retries: await headCount(supabase, "seya_outbound_receipts", (query) =>
+        query.eq("attempts", 2).gte("started_at", range.start).lt("started_at", range.end),
+      ),
+      extra: await headCount(supabase, "seya_outbound_receipts", (query) =>
+        query.gt("attempts", 2).gte("started_at", range.start).lt("started_at", range.end),
+      ),
+    };
+    const appointmentRows = await rowsOf(supabase, "appointments", (query) =>
+      query.select("notes").gte("created_at", range.start).lt("created_at", range.end).limit(1000),
+    );
+    appointments = appointmentRows ? appointmentRows.filter((row) => isClientAppointment(row.notes)).length : null;
+    depositsSent = await headCount(supabase, "lead_events", (query) =>
+      query
+        .eq("event_type", "status")
+        .eq("to_value", "Acompte envoyé")
+        .gte("created_at", range.start)
+        .lt("created_at", range.end),
+    );
+    depositsReceived = await headCount(supabase, "lead_events", (query) =>
+      query
+        .eq("event_type", "status")
+        .eq("to_value", "Acompte reçu")
+        .gte("created_at", range.start)
+        .lt("created_at", range.end),
+    );
+  } else if (ids.length) {
     const dueRows = await rowsOf(supabase, "seya_conversations", (query) =>
       query.select("welcome_due_at,relance_due_at").in("center_id", ids).limit(2000),
     );
@@ -684,19 +815,28 @@ async function collectDailyFacts(supabase, { now, day, pilots, since }) {
       });
     }
   }
-  const activity = summarizePasses(passRows);
-  const named = suspended
-    ? pilots.map((center) => ({
-        name: String(center.name || center.slug || "Centre pilote"),
+  const named = fleet
+    ? (pilots || []).map((center) => ({
+        name: String(center.name || center.slug || "Centre"),
         settings: center.settings,
-        conversations: null,
-        unchecked: null,
-        receiptsSent: null,
       }))
-    : centers;
+    : suspended
+      ? pilots.map((center) => ({
+          name: String(center.name || center.slug || "Centre pilote"),
+          settings: center.settings,
+          conversations: null,
+          unchecked: null,
+          receiptsSent: null,
+        }))
+      : centers;
   return {
     day,
+    fleet,
     suspended,
+    centerCount: Math.max((knownCenters || []).length, activity.coverage.pilots || 0),
+    conversations,
+    unchecked,
+    dueNow,
     centers: named,
     savings: estimateSavings(
       passRows.filter((row) => row.path === "legacy" || row.path === "pilot+legacy"),
@@ -708,10 +848,16 @@ async function collectDailyFacts(supabase, { now, day, pilots, since }) {
     appointments,
     depositsSent,
     depositsReceived,
-    foreignTemplates: await foreignTemplateHits(supabase, active, range),
-    settingsPending: named.some((center) => center.unchecked == null)
-      ? null
-      : named.reduce((sum, center) => sum + center.unchecked, 0),
+    foreignTemplates: await foreignTemplateHits(
+      supabase,
+      fleet ? (pilots.length > 2 ? [] : pilots) : active,
+      range,
+    ),
+    settingsPending: fleet
+      ? unchecked
+      : named.some((center) => center.unchecked == null)
+        ? null
+        : named.reduce((sum, center) => sum + center.unchecked, 0),
   };
 }
 
@@ -787,37 +933,45 @@ async function maybeWatchMail(supabase, input = {}, deps = {}) {
     if (anomaly) {
       await sendCritical(supabase, { now, anomaly, metric: input.metric, env, fetchImpl });
     }
-    const extra = await countExtraAttempts(supabase, pilots, now);
-    if (extra > 0) {
-      await sendCritical(supabase, {
-        now,
-        anomaly: "duplicate",
-        metric: { failed: extra, note: `reprises_excessives=${extra}` },
-        env,
-        fetchImpl,
+    const passActive = Number(input.metric?.sent) > 0 || Number(input.metric?.failed) > 0;
+    if (passActive) {
+      const extra = await countExtraAttempts(supabase, pilots, now);
+      if (extra > 0) {
+        await sendCritical(supabase, {
+          now,
+          anomaly: "duplicate",
+          metric: { failed: extra, note: `reprises_excessives=${extra}` },
+          env,
+          fetchImpl,
+        });
+      }
+      const recentForeign = await foreignTemplateHits(supabase, pilots.slice(0, 2), {
+        start: new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString(),
+        end: new Date(now.getTime() + 60 * 1000).toISOString(),
       });
-    }
-    const recentForeign = await foreignTemplateHits(supabase, pilots.slice(0, 2), {
-      start: new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString(),
-      end: new Date(now.getTime() + 60 * 1000).toISOString(),
-    });
-    if (recentForeign.length && pilots.length <= 2) {
-      await sendCritical(supabase, {
-        now,
-        anomaly: "template",
-        metric: {
-          failed: recentForeign.length,
-          note: `template_etranger=${recentForeign.map((item) => item.template).join(",")}`,
-        },
-        env,
-        fetchImpl,
-      });
+      if (recentForeign.length && pilots.length <= 2) {
+        await sendCritical(supabase, {
+          now,
+          anomaly: "template",
+          metric: {
+            failed: recentForeign.length,
+            note: `template_etranger=${recentForeign.map((item) => item.template).join(",")}`,
+          },
+          env,
+          fetchImpl,
+        });
+      }
     }
     const decision = await dailyDecision(supabase, now);
     if (decision.send) {
       claimed = await claimDaily(supabase, decision.day);
       if (claimed) {
-        const facts = await collect(supabase, { now, day: decision.day, pilots });
+        const facts = await collect(supabase, {
+          now,
+          day: decision.day,
+          pilots,
+          centers: input.centers || [],
+        });
         const mail = buildDailyReport(facts);
         const result = await deliverWatchMail({ supabase, env, fetchImpl, ...mail });
         if (!result.sent) {

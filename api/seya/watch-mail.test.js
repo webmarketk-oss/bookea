@@ -64,7 +64,12 @@ function memorySupabase(seed = {}) {
         ilike() {
           return chain;
         },
-        is() {
+        is(column, value) {
+          state.filters.push(["is", column, value]);
+          return chain;
+        },
+        or(expression) {
+          state.filters.push(["or", null, expression]);
           return chain;
         },
         order() {
@@ -97,6 +102,15 @@ function memorySupabase(seed = {}) {
           if (op === "gte") return String(row[column] || "") >= String(value);
           if (op === "lt") return String(row[column] || "") < String(value);
           if (op === "gt") return Number(row[column]) > Number(value);
+          if (op === "is") return value == null ? row[column] == null : row[column] === value;
+          if (op === "or") {
+            return String(value).split(",").some((part) => {
+              const match = part.match(/^([a-z_]+)\.lte\.(.+)$/);
+              if (!match) return false;
+              const at = Date.parse(row[match[1]] || "");
+              return Number.isFinite(at) && at <= Date.parse(match[2]);
+            });
+          }
           return true;
         });
       }
@@ -323,8 +337,61 @@ describe("rapport quotidien Seya", () => {
     assert.equal(facts.appointments, 1);
     assert.equal(facts.depositsReceived, 1);
     const mail = buildCriticalMail({ anomaly: "pilot", metric: { failed: 0, note: "refused_too_many_pilots" }, when: "2026-12-15 19:00" });
-    assert.match(mail.text, /centres déjà pilotes/);
+    assert.match(mail.text, /suit l'index/);
     assert.match(mail.text, /settings\.seya\.egress/);
+  });
+
+  it("compte toute la flotte quand l'ancienne lecture est à zéro", async () => {
+    const now = new Date("2026-12-15T18:00:00.000Z");
+    const facts = await collectDailyFacts(
+      memorySupabase({
+        metrics: [
+          {
+            path: "pilot+legacy",
+            sent: 10,
+            failed: 0,
+            rows_read: 100,
+            bytes_read: 8000,
+            note: "legacy_rows=0 pilot_rows=100 pilots=65 ms=12000",
+            started_at: "2026-12-15T16:00:00.000Z",
+          },
+        ],
+        conversations: [
+          {
+            center_id: "b",
+            welcome_due_at: null,
+            relance_due_at: "2026-12-15T20:00:00.000Z",
+            schedule_checked_at: "2026-12-15T10:00:00.000Z",
+          },
+        ],
+        receipts: [{ center_id: "b", status: "sent", attempts: 1, started_at: "2026-12-15T16:00:00.000Z" }],
+        appointments: [{ center_id: "b", notes: "", created_at: "2026-12-15T12:00:00.000Z" }],
+        events: [{ center_id: "b", event_type: "status", to_value: "Acompte reçu", created_at: "2026-12-15T12:00:00.000Z" }],
+      }),
+      {
+        now,
+        day: "2026-12-15",
+        pilots: [{ id: "a", name: "Centre A", egress: { dueQueue: true } }],
+        centers: [{ id: "a" }, { id: "b" }, { id: "c" }],
+      },
+    );
+    assert.equal(facts.fleet, true);
+    assert.equal(facts.receipts.sent, 1);
+    assert.equal(facts.appointments, 1);
+    assert.equal(facts.depositsReceived, 1);
+    assert.equal(facts.dues.planned, 1);
+    assert.equal(facts.unchecked, 0);
+    assert.equal(facts.dueNow, 0);
+    assert.equal(facts.savings.indexedBytes, 8000);
+    const report = buildDailyReport(facts);
+    assert.match(report.text, /65 centres/);
+    assert.match(report.text, /toute la flotte/);
+    assert.match(report.text, /plafond de 100/);
+    assert.match(report.text, /8 Ko/);
+    assert.match(report.text, /Centre A/);
+    assert.match(report.text, /0 ligne sur l'ancien chemin/);
+    assert.equal(/restent sur l'ancien chemin/.test(report.text), false);
+    assert.match(report.text, /réutiliser un accusé/);
   });
 
   it("reconnaît un modèle d'un autre centre et laisse le modèle du centre", () => {
@@ -357,7 +424,7 @@ describe("rapport quotidien Seya", () => {
     });
     assert.match(report.subject, /19 décembre/);
     assert.match(report.text, /seya_acceuil_minceur/);
-    assert.match(report.text, /ne l'enclenche pas/);
-    assert.match(decisionVerdict({ activity: { failed: 1 }, dues: { late: 0 }, receipts: { extra: 0 }, foreignTemplates: [] }), /Ne pas généraliser/);
+    assert.match(report.text, /ne change aucun interrupteur/);
+    assert.match(decisionVerdict({ activity: { failed: 1 }, dues: { late: 0 }, receipts: { extra: 0 }, foreignTemplates: [] }), /settings\.seya\.egress/);
   });
 });

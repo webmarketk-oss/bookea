@@ -268,7 +268,7 @@ export default function AdminCentresPage() {
           const bookeaPlan = normalizeBookeaPlan(
             center.settings?.bookeaPlan ?? center.bookeaPlan,
           );
-          const whatsappOffer = seyaOfferFromQuota(seyaQuota);
+          const whatsappOffer = seyaOfferFromQuota(seyaQuota, center.settings);
           const offerHistory = withCurrentOffersInHistory(
             mergeOfferHistory(
               center.settings?.offerHistory ?? center.offerHistory,
@@ -1733,6 +1733,8 @@ function CenterCard({
             billingPolicy={center.billingPolicy}
             engine={center.conversationEngine}
             openaiUsage={center.openaiUsage}
+            leads={center.whatsappOffer?.leads ?? center.seyaLimit}
+            subscribedPrice={center.whatsappOffer?.price}
             saving={savingAccess}
             onSave={onSaveAccess}
           />

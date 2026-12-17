@@ -7,13 +7,13 @@ const ADMIN_ALERTS_LIMIT = 200;
 const OFFER_HISTORY_LIMIT = 200;
 
 const WHATSAPP_LEAD_PACKS = [
-  { leads: 100, price: 69.97 },
-  { leads: 150, price: 99.97 },
-  { leads: 200, price: 129.95 },
-  { leads: 250, price: 159.95 },
-  { leads: 300, price: 189.95 },
-  { leads: 400, price: 249.92 },
-  { leads: 500, price: 309.9 },
+  { leads: 100, price: 119.9 },
+  { leads: 150, price: 159.9 },
+  { leads: 200, price: 199.9 },
+  { leads: 250, price: 239.9 },
+  { leads: 300, price: 279.9 },
+  { leads: 400, price: 349.9 },
+  { leads: 500, price: 429.9 },
 ];
 
 function asRecord(value) {
@@ -39,6 +39,27 @@ function brevoSmsCost(quantity) {
 
 function whatsappPackPrice(leads) {
   return WHATSAPP_LEAD_PACKS.find((pack) => pack.leads === leads)?.price ?? null;
+}
+
+function rememberedPackPrice(settings, leads) {
+  const quantity = positiveInt(leads);
+  if (!quantity) return null;
+  const record = asRecord(settings);
+  const rows = [
+    ...asArray(record.offerHistory),
+    ...asArray(record.adminAlerts).filter((item) => asRecord(item).kind === "seya_pack"),
+  ];
+  const match = rows
+    .map(asRecord)
+    .filter((item) => item.kind === "seya_pack" && positiveInt(item.quantity) === quantity)
+    .sort((left, right) => (Date.parse(right.subscribedAt || right.createdAt) || 0) - (Date.parse(left.subscribedAt || left.createdAt) || 0))[0];
+  const paid = Number(match?.amountEuros);
+  if (Number.isFinite(paid) && paid > 0) return paid;
+  const quota = asRecord(record.seyaQuota);
+  const quotaLeads = positiveInt(quota.packLeads) ?? positiveInt(quota.conversationLimit);
+  const quotaPrice = Number(quota.price);
+  if (quotaLeads === quantity && Number.isFinite(quotaPrice) && quotaPrice > 0) return quotaPrice;
+  return null;
 }
 
 function addOneMonth(from) {
@@ -108,7 +129,7 @@ function resolveOffer(settings, request) {
   }
   if (type === "renew_seya") {
     const leads = currentSeyaLeads(settings);
-    const price = whatsappPackPrice(leads);
+    const price = rememberedPackPrice(settings, leads) ?? whatsappPackPrice(leads);
     return price == null
       ? null
       : { type, kind: "seya_pack", quantity: leads, price, label: `Renouvellement WhatsApp ${leads} conversations Seya` };
@@ -160,6 +181,7 @@ function applyPaidOffer(settings, input) {
         ...previousQuota,
         conversationLimit: quantity,
         packLeads: quantity,
+        price: offer.price,
         subscribedAt,
         renewsAt,
         updatedAt: subscribedAt,
@@ -257,6 +279,7 @@ module.exports = {
   WHATSAPP_LEAD_PACKS,
   applyPaidOffer,
   brevoSmsCost,
+  rememberedPackPrice,
   resolveOffer,
   whatsappPackPrice,
 };

@@ -17,6 +17,7 @@ import {
   toDatetimeLocalValue,
 } from "@/lib/crm-deposit";
 import { isOpenReminderDue, todayIso, toDateOnlyIso } from "@/lib/crm-stats";
+import { QuoteGlance } from "@/components/crm/quote-follow-up-dialog";
 import { WhatsAppConversationLink } from "@/components/crm/whatsapp-conversation-link";
 import { loadCrmLeadHistory } from "@/lib/crm-supabase";
 import { displayVisitDate, displayVisitTime } from "@/lib/crm-rdv";
@@ -59,6 +60,7 @@ interface ProspectsTableProps {
   onStatusDelete: (leadId: string, activityId: string) => void | Promise<boolean>;
   onCommentAdd: (leadId: string, text: string) => void | Promise<boolean>;
   onCommentDelete: (leadId: string, activityId: string) => void | Promise<boolean>;
+  onEditQuote?: (lead: Lead) => void;
   onDealAmountChange: (leadId: string, amount: number) => void;
   onReminderDateChange: (leadId: string, date: string) => void;
   onReminderTimeChange: (leadId: string, time: string) => void;
@@ -115,6 +117,7 @@ export default function ProspectsTable({
   onStatusDelete,
   onCommentAdd,
   onCommentDelete,
+  onEditQuote,
   onDealAmountChange,
   onReminderDateChange,
   onReminderTimeChange,
@@ -372,6 +375,7 @@ export default function ProspectsTable({
             const isInactive = isInactiveLeadStatus(lead.status);
             const latestComment = getLatestLeadComment(lead);
             const savedComment = staffCommentText(latestComment?.text ?? "");
+            const quote = lead.activityLog.find((activity) => activity.kind === "quote");
             const offer = leadOfferLabel(lead);
 
             return (
@@ -624,6 +628,14 @@ export default function ProspectsTable({
                 )}
               >
                 {commentsOpen ? (
+                  <>
+                  {quote ? (
+                    <QuoteGlance
+                      compact
+                      text={quote.text}
+                      onEdit={onEditQuote ? () => onEditQuote(lead) : undefined}
+                    />
+                  ) : null}
                   <QuickComment
                     key={`${lead.id}-comment`}
                     saved={savedComment}
@@ -639,6 +651,7 @@ export default function ProspectsTable({
                       return true;
                     }}
                   />
+                  </>
                 ) : null}
               </TableCell>
             </TableRow>

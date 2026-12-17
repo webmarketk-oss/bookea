@@ -378,6 +378,10 @@ test("le commentaire ne répète pas l’offre déjà affichée dans sa colonne"
   );
   assert.equal(staffCommentText("rappel demain"), "rappel demain");
   assert.equal(staffCommentText("Zone : Ameins"), "Zone : Ameins");
+  assert.equal(
+    staffCommentText('{"seyaFollow":true,"care":"Laser","followups":[{"message":"Texte de relance"}]}'),
+    "",
+  );
 
   const shown = commentsWithoutRepeatedOffer([
     { text: noted },

@@ -51,6 +51,7 @@ import {
   loadCrmLeadPage,
   loadCenterQuoteRights,
   loadCrmLeads,
+  loadDepositLeads,
   loadCrmWhatsAppThreads,
   mergeCrmDuplicateLeads,
   readCrmLeadsSnapshot,
@@ -460,6 +461,32 @@ export default function CRMLeadsPage() {
             counts: stats.cards,
             importedCount: stats.importedCount,
             depositCount: stats.depositCount,
+          };
+        } catch {
+          remote = null;
+        }
+      }
+      if (!remote && tabRef.current === "deposits") {
+        try {
+          const today = todayIso();
+          const zone =
+            timezoneForCenter({
+              name: active.centerName,
+              slug: active.centerSlug,
+            }) || "Europe/Paris";
+          const [loaded, stats] = await Promise.all([
+            loadDepositLeads(),
+            loadCenterStats(active.centerId, today, zone),
+          ]);
+          loadedLeads = loaded.leads;
+          center = loaded.center;
+          remote = {
+            total: loaded.leads.length,
+            page: 0,
+            pageSize: Math.max(loaded.leads.length, 1),
+            counts: stats.cards,
+            importedCount: stats.importedCount,
+            depositCount: loaded.leads.length,
           };
         } catch {
           remote = null;
@@ -2198,8 +2225,8 @@ export default function CRMLeadsPage() {
             }}
           >
             CRM Imports
-            {remoteProspects
-              ? remoteCrm && remoteCrm.importedCount > 0
+            {remoteCrm
+              ? remoteCrm.importedCount > 0
                 ? ` (${remoteCrm.importedCount})`
                 : ""
               : importedLeads.length > 0
@@ -2477,6 +2504,7 @@ export default function CRMLeadsPage() {
                   onStatusDelete={handleDeleteStatus}
                   onCommentAdd={handleQuickComment}
                   onCommentDelete={handleDeleteActivity}
+                  onEditQuote={(lead) => setQuoteLead(lead)}
                   onDealAmountChange={handleDealAmountChange}
                   onReminderDateChange={handleReminderDateChange}
                   onReminderTimeChange={handleReminderTimeChange}

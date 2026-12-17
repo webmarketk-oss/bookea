@@ -8,8 +8,8 @@ export default function TarifWhatsappPage() {
         <h2 className="text-lg font-semibold">Seya Essential</h2>
         <p className="mt-2 max-w-3xl text-sm font-medium leading-6 text-slate-600">
           Accueil WhatsApp, qualification, prise de rendez-vous et relances
-          classiques. Les tarifs de base restent ceux du volume de leads.
-          Performance et Business s&apos;ajoutent à ce tarif.
+          classiques. Le montant affiché suit le volume de leads et la formule.
+          Les suppléments Performance et Business, ainsi que les options, restent inchangés.
         </p>
       </div>
 

@@ -106,7 +106,7 @@ test("seules les offres du catalogue peuvent être payées, au prix Bookea", () 
     type: "seya",
     kind: "seya_pack",
     quantity: 100,
-    price: 69.97,
+    price: 119.9,
     label: "Pack WhatsApp 100 conversations Seya",
   });
   assert.equal(resolveOffer({}, { type: "seya", leads: 120 }), null);
@@ -116,6 +116,18 @@ test("seules les offres du catalogue peuvent être payées, au prix Bookea", () 
   assert.equal(resolveOffer({}, { type: "renew_seya" }), null);
   assert.equal(
     resolveOffer({ seyaQuota: { packLeads: 200 } }, { type: "renew_seya" }).price,
+    199.9,
+  );
+  assert.equal(
+    resolveOffer(
+      {
+        seyaQuota: { packLeads: 200, price: 129.95 },
+        offerHistory: [
+          { kind: "seya_pack", quantity: 200, amountEuros: 129.95, subscribedAt: "2026-10-01T00:00:00.000Z" },
+        ],
+      },
+      { type: "renew_seya" },
+    ).price,
     129.95,
   );
   assert.equal(resolveOffer({}, { type: "renew_crm" }), null);
@@ -211,7 +223,7 @@ test("Souscrire ouvre une session Stripe au prix du pack, sans rien activer", as
   });
   assert.equal(url, "https://checkout.stripe.com/c/pay/cs_test_1");
   const body = new URLSearchParams(calls[0].body);
-  assert.equal(body.get("line_items[0][price_data][unit_amount]"), "6997");
+  assert.equal(body.get("line_items[0][price_data][unit_amount]"), "11990");
   assert.equal(body.get("metadata[bookea_center_id]"), "center-1");
   assert.equal(body.get("customer_email"), "clermont@example.com");
   assert.match(body.get("success_url"), /\/api\/billing\/checkout\?session_id=\{CHECKOUT_SESSION_ID\}$/);

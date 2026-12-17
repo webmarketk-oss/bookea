@@ -119,6 +119,12 @@ function individualTotal(moduleIds, prices) {
   );
 }
 
+function monthlyTotal(essential, formulaId, prices) {
+  const base = Number(essential);
+  if (!Number.isFinite(base) || base < 0) return null;
+  return fromCents(cents(base) + cents(formulaPrice(formulaId, prices)));
+}
+
 function packSavings(formulaId, prices) {
   const formula = FORMULAS.find((item) => item.id === formulaId);
   if (!formula || formula.extra === 0) {
@@ -152,6 +158,7 @@ module.exports = {
   PERFORMANCE_MONTHLY,
   formulaPrice,
   grantsForFormula,
+  monthlyTotal,
   individualTotal,
   optionPrice,
   packSavings,

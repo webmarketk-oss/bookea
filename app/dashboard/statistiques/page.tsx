@@ -289,7 +289,9 @@ export default function StatisticsPage() {
     () => confirmationStatsFromConversations(seyaConversations),
     [seyaConversations],
   );
-  const reminderCount = leads.filter((lead) => lead.reminderDate === today).length;
+  const reminderCount = summary
+    ? summary.reminderCount
+    : leads.filter((lead) => lead.reminderDate === today).length;
   const unconfirmedCount = todayAppointments.filter(
     (appointment) => appointment.status === "À confirmer",
   ).length;

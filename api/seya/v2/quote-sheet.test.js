@@ -7,6 +7,7 @@ const {
   draftFromQuote,
   latestDueQuotes,
   quoteFacts,
+  quotePublicSummary,
   quoteRights,
   serializeQuoteSheet,
 } = require("./quote-sheet");
@@ -109,6 +110,18 @@ test("la date choisie fixe la première relance et le devis reste lisible", () =
   assert.match(facts, /Cure laser/);
   assert.match(facts, /890/);
   assert.match(facts, /Prix jugé élevé/);
+  const summary = quotePublicSummary(serializeQuoteSheet(sheet));
+  assert.match(summary, /Soin ou cure : Cure laser/);
+  assert.match(summary, /Montant du devis : 890 €/);
+  assert.match(summary, /Prestations comprises : 6 séances et le bilan/);
+  assert.match(summary, /Modalités de paiement : 4 fois/);
+  assert.match(summary, /Objections : Prix jugé élevé/);
+  assert.match(summary, /Commentaire : Disponible le mardi/);
+  assert.match(summary, /Suivi Seya actif/);
+  assert.match(summary, /Prochaine relance : 18\/12\/2026/);
+  assert.doesNotMatch(summary, /Votre devis est toujours disponible/);
+  assert.doesNotMatch(summary, /followups|nextMessage|maxDiscount|template|Remise maximale/);
+  assert.doesNotMatch(summary, /\{/);
   const closed = buildQuoteSheet({
     draft: { care: "Cure laser", firstFollowOn: "2026-12-18", seyaFollow: false },
     rights,
@@ -116,6 +129,9 @@ test("la date choisie fixe la première relance et le devis reste lisible", () =
   });
   assert.equal(closed.nextDueOn, "");
   assert.equal(closed.firstFollowOn, "");
+  const inactive = quotePublicSummary(closed);
+  assert.match(inactive, /Suivi Seya inactif/);
+  assert.doesNotMatch(inactive, /Prochaine relance/);
 });
 
 test("un devis déjà enregistré préremplit la fenêtre", () => {

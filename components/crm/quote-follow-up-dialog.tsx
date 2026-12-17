@@ -7,6 +7,7 @@ import { X } from "lucide-react";
 import {
   buildQuoteSheet,
   draftFromQuote,
+  quotePublicSummary,
   serializeQuoteSheet,
 } from "@/api/seya/v2/quote-sheet";
 import { loadCrmLeadQuote, saveCrmLeadQuote } from "@/lib/crm-supabase";
@@ -41,11 +42,6 @@ type StoredQuote = QuoteDraft & {
   amount?: string | number | null;
   sessions?: string | number | null;
 };
-
-function frenchDate(value?: string) {
-  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
-}
 
 function delayLine(rights: QuoteRights) {
   const days = rights.followups.map((item) => `J+${item.afterDays}`).join(", ");
@@ -276,6 +272,49 @@ export function QuoteFollowUpDialog({
   );
 }
 
+export function QuoteGlance({
+  text,
+  onEdit,
+  compact = false,
+}: {
+  text: string;
+  onEdit?: () => void;
+  compact?: boolean;
+}) {
+  if (!text.trim()) {
+    return null;
+  }
+  return (
+    <div className={compact ? "mb-2 rounded-lg border border-slate-200 bg-slate-50 p-2" : "space-y-2"}>
+      <p
+        className={
+          compact
+            ? "whitespace-pre-line text-xs font-medium leading-4 text-slate-700"
+            : "whitespace-pre-line text-sm font-medium leading-5 text-slate-700"
+        }
+      >
+        {text}
+      </p>
+      {onEdit ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onEdit();
+          }}
+          className={
+            compact
+              ? "mt-2 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700"
+              : "w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 sm:w-auto"
+          }
+        >
+          Modifier le devis
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function QuoteFollowUpSummary({
   leadId,
   reloadKey,
@@ -302,35 +341,13 @@ export function QuoteFollowUpSummary({
     return <p className="text-sm font-semibold text-slate-400">Chargement…</p>;
   }
 
+  const summary = quote ? quotePublicSummary(quote) : "";
+
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-semibold text-slate-800">Fiche devis</p>
-        <button
-          type="button"
-          onClick={onEdit}
-          className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700"
-        >
-          Modifier
-        </button>
-      </div>
-      {quote ? (
-        <div className="space-y-1 text-sm font-medium text-slate-700">
-          <p>{quote.care || "Soin non précisé"}</p>
-          <p>
-            {quote.amount != null && quote.amount !== "" ? `${quote.amount} €` : "Montant non précisé"}
-            {quote.sessions ? ` · ${quote.sessions} séances` : ""}
-          </p>
-          {quote.payment ? <p>{quote.payment}</p> : null}
-          {quote.comment ? <p className="text-slate-500">{quote.comment}</p> : null}
-          <p className="text-xs font-semibold text-slate-500">
-            {quote.seyaFollow
-              ? quote.nextDueOn
-                ? `Suivi Seya actif. Prochaine relance le ${frenchDate(quote.nextDueOn)}.`
-                : "Suivi Seya actif. Toutes les relances prévues sont passées."
-              : "Suivi Seya inactif pour ce devis."}
-          </p>
-        </div>
+      <p className="text-sm font-semibold text-slate-800">Fiche devis</p>
+      {summary ? (
+        <QuoteGlance text={summary} onEdit={onEdit} />
       ) : (
         <p className="text-sm font-medium text-slate-500">Aucun devis enregistré pour ce prospect.</p>
       )}

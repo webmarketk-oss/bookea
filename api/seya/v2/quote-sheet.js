@@ -109,6 +109,39 @@ function buildQuoteSheet({ draft, rights, now, previous }) {
   };
 }
 
+function frenchDay(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+}
+
+function quotePublicSummary(sheetOrNote) {
+  if (typeof sheetOrNote === "string" && !sheetOrNote.trim().startsWith("{")) {
+    return "";
+  }
+  const sheet = typeof sheetOrNote === "string" ? parseQuoteNote(sheetOrNote) : sheetOrNote;
+  if (!sheet || typeof sheet !== "object") {
+    return "";
+  }
+  const commercial = "seyaFollow" in sheet || "followups" in sheet || "nextDueOn" in sheet || "included" in sheet;
+  if (!commercial || !("care" in sheet || "amount" in sheet || "seyaFollow" in sheet)) {
+    return "";
+  }
+  const objections = String(sheet.objections || sheet.comment || "").trim();
+  const teamNote = String(sheet.details || "").trim();
+  const amount = sheet.amount == null || sheet.amount === "" ? "" : `${sheet.amount} €`;
+  const next = sheet.seyaFollow === true ? frenchDay(sheet.nextDueOn) : "";
+  return [
+    sheet.care ? `Soin ou cure : ${String(sheet.care).trim()}` : "",
+    amount ? `Montant du devis : ${amount}` : "",
+    sheet.included ? `Prestations comprises : ${String(sheet.included).trim()}` : "",
+    sheet.payment ? `Modalités de paiement : ${String(sheet.payment).trim()}` : "",
+    objections ? `Objections : ${objections}` : "",
+    teamNote ? `Commentaire : ${teamNote}` : "",
+    sheet.seyaFollow === true ? "Suivi Seya actif" : "Suivi Seya inactif",
+    next ? `Prochaine relance : ${next}` : "",
+  ].filter(Boolean).join("\n");
+}
+
 function quoteFacts(sheet) {
   if (!sheet || typeof sheet !== "object") {
     return "";
@@ -193,6 +226,7 @@ module.exports = {
   loadLatestQuoteSheet,
   parseQuoteNote,
   quoteFacts,
+  quotePublicSummary,
   quoteRights,
   serializeQuoteSheet,
 };

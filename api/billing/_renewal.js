@@ -99,17 +99,30 @@ function nextRenewalPeriod(renewsAt, now = new Date()) {
 }
 
 function lastHistoryPrice(settings, kind, quantity) {
-  const history = Array.isArray(asRecord(settings).offerHistory)
-    ? asRecord(settings).offerHistory
-    : [];
-  const match = history
+  const record = asRecord(settings);
+  const history = Array.isArray(record.offerHistory) ? record.offerHistory : [];
+  const alerts = (Array.isArray(record.adminAlerts) ? record.adminAlerts : [])
+    .filter((item) => asRecord(item).kind === kind)
+    .map((item) => ({
+      ...asRecord(item),
+      subscribedAt: asRecord(item).createdAt,
+    }));
+  const match = [...history, ...alerts]
     .map(asRecord)
     .filter((item) => item.kind === kind && Number(item.quantity) === quantity)
     .sort(
       (left, right) =>
         (toTime(right.subscribedAt) || 0) - (toTime(left.subscribedAt) || 0),
     )[0];
-  return Number(match?.amountEuros) || 0;
+  const paid = Number(match?.amountEuros);
+  if (paid > 0) return paid;
+  if (kind === "seya_pack") {
+    const quota = asRecord(record.seyaQuota);
+    const quotaLeads = Math.floor(Number(quota.packLeads ?? quota.conversationLimit));
+    const quotaPrice = Number(quota.price);
+    if (quotaLeads === quantity && quotaPrice > 0) return quotaPrice;
+  }
+  return 0;
 }
 
 function renewableOffers(settings) {

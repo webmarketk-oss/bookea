@@ -123,5 +123,6 @@ export interface LeadActivity {
   date: string;
   text: string;
   type: "comment" | "status" | "system";
+  kind?: "quote";
   occurredAt?: string;
 }

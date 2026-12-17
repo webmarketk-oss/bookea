@@ -28,7 +28,27 @@ test("une souscription Seya affiche le pack et la date de renouvellement", () =>
   });
 
   assert.equal(offer?.leads, 200);
-  assert.equal(offer?.price, 129.95);
+  assert.equal(offer?.price, 199.9);
+  const kept = seyaOfferFromQuota(
+    {
+      conversationLimit: 200,
+      packLeads: 200,
+      subscribedAt: "2026-10-03T10:00:00.000Z",
+      renewsAt: "2026-11-03T10:00:00.000Z",
+      updatedAt: "2026-10-03T10:00:00.000Z",
+    },
+    {
+      offerHistory: [
+        {
+          kind: "seya_pack",
+          quantity: 200,
+          amountEuros: 129.95,
+          subscribedAt: "2026-10-03T10:00:00.000Z",
+        },
+      ],
+    },
+  );
+  assert.equal(kept?.price, 129.95);
   assert.match(formatOfferDate(offer?.renewsAt), /novembre 2026/i);
 });
 

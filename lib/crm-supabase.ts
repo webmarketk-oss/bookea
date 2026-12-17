@@ -1,4 +1,4 @@
-import { parseQuoteNote, QUOTE_EVENT, quoteRights } from "@/api/seya/v2/quote-sheet";
+import { parseQuoteNote, QUOTE_EVENT, quotePublicSummary, quoteRights } from "@/api/seya/v2/quote-sheet";
 import { getActiveCenterContext, readActiveCenterId } from "@/lib/center-access";
 import { invoicePaymentAmounts } from "@/lib/client-balance";
 import {
@@ -482,45 +482,92 @@ export async function loadCrmLeadPage(input: {
   const pageRows = (data || []) as Array<{ id: string; total: number | string }>;
   const total = Number(pageRows[0]?.total || 0);
   const ids = pageRows.map((row) => String(row.id)).filter(Boolean);
-  if (!ids.length) {
-    return { center: context, leads: [], total };
+  const leads = await hydrateCrmLeadIds(supabase, context, ids);
+  return { center: context, total, leads };
+}
+
+async function hydrateCrmLeadIds(
+  supabase: SupabaseClient,
+  context: CrmCenterContext,
+  ids: string[],
+) {
+  const unique = [...new Set(ids.map((id) => String(id)).filter(Boolean))];
+  if (!unique.length) {
+    return [];
   }
-  const loaded = await withRecallTimeSelect(LEAD_LIST_SELECT, async (select) => {
-    const { data, error: leadError } = await supabase
-      .from("leads")
-      .select(select)
-      .eq("center_id", context.centerId)
-      .in("id", ids)
-      .in("lead_events.event_type", LIST_EVENT_TYPES);
-    if (leadError) {
-      throw new Error(leadError.message);
-    }
-    return (data ?? []) as unknown as LeadRow[];
-  });
+  const loaded: LeadRow[] = [];
+  for (let index = 0; index < unique.length; index += 80) {
+    const slice = unique.slice(index, index + 80);
+    const batch = await withRecallTimeSelect(LEAD_LIST_SELECT, async (select) => {
+      const { data, error: leadError } = await supabase
+        .from("leads")
+        .select(select)
+        .eq("center_id", context.centerId)
+        .in("id", slice)
+        .in("lead_events.event_type", LIST_EVENT_TYPES);
+      if (leadError) {
+        throw new Error(leadError.message);
+      }
+      return (data ?? []) as unknown as LeadRow[];
+    });
+    loaded.push(...batch);
+  }
   const byId = new Map(loaded.map((row) => [row.id, row]));
-  const ordered = ids.map((id) => byId.get(id)).filter((row): row is LeadRow => Boolean(row));
-  const { data: appointmentRows } = await supabase
-    .from("appointments")
-    .select("id,lead_id,client_id,created_at,appointment_date,starts_at,duration_minutes,status,notes")
-    .eq("center_id", context.centerId)
-    .in("lead_id", ids);
-  const appointmentsByLead = groupLeadAppointments(
-    (appointmentRows || []) as CenterAppointmentRow[],
-    ordered,
+  const ordered = unique.map((id) => byId.get(id)).filter((row): row is LeadRow => Boolean(row));
+  const appointmentRows: CenterAppointmentRow[] = [];
+  for (let index = 0; index < unique.length; index += 80) {
+    const slice = unique.slice(index, index + 80);
+    const { data } = await supabase
+      .from("appointments")
+      .select("id,lead_id,client_id,created_at,appointment_date,starts_at,duration_minutes,status,notes")
+      .eq("center_id", context.centerId)
+      .in("lead_id", slice);
+    appointmentRows.push(...((data || []) as CenterAppointmentRow[]));
+  }
+  const appointmentsByLead = groupLeadAppointments(appointmentRows, ordered);
+  const consentByLead = await loadStoredCallConsents(supabase, context.centerId, unique);
+  return ordered.map((row) => {
+    const lead = toLead(row, { name: context.centerName, slug: context.centerSlug });
+    const callConsent = lead.callConsent || consentByLead.get(row.id);
+    return {
+      ...lead,
+      ...(callConsent ? { callConsent } : {}),
+      appointments: appointmentsByLead.get(row.id) ?? [],
+    };
+  });
+}
+
+/** Acomptes seulement : statuts d'acompte et fiches déjà suivies, pas toute la liste. */
+export async function loadDepositLeads(): Promise<CrmLeadsResult> {
+  const supabase = createClient();
+  const context = await getCrmCenterContext(supabase);
+  const statusRows = await fetchAllRows<{ id: string }>((start, end) =>
+    supabase
+      .from("leads")
+      .select("id")
+      .eq("center_id", context.centerId)
+      .in("status", [...DEPOSIT_STATUSES])
+      .order("id", { ascending: true })
+      .range(start, end),
   );
-  const consentByLead = await loadStoredCallConsents(supabase, context.centerId, ids);
+  const eventRows = await fetchAllRows<{ lead_id: string }>((start, end) =>
+    supabase
+      .from("lead_events")
+      .select("lead_id")
+      .eq("center_id", context.centerId)
+      .eq("event_type", ACOMPTE_SUIVI_EVENT)
+      .order("lead_id", { ascending: true })
+      .range(start, end),
+  );
+  const ids = [
+    ...new Set([
+      ...statusRows.map((row) => row.id),
+      ...eventRows.map((row) => row.lead_id),
+    ].filter(Boolean)),
+  ];
   return {
     center: context,
-    total,
-    leads: ordered.map((row) => {
-      const lead = toLead(row, { name: context.centerName, slug: context.centerSlug });
-      const callConsent = lead.callConsent || consentByLead.get(row.id);
-      return {
-        ...lead,
-        ...(callConsent ? { callConsent } : {}),
-        appointments: appointmentsByLead.get(row.id) ?? [],
-      };
-    }),
+    leads: await hydrateCrmLeadIds(supabase, context, ids),
   };
 }
 
@@ -2995,6 +3042,7 @@ function toLead(
   const assignedName = latestAssignedPractitioner(events);
   const recordedOffers = offersFromEvents(events);
 
+  let quoteKept = false;
   const activityLog: LeadActivity[] = events
     .slice()
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
@@ -3008,17 +3056,23 @@ function toLead(
       const commercialName = isCommercial
         ? practitionerLabel(event.to_value || event.note)
         : "";
+      const parsedSummary = quotePublicSummary(event.note);
+      const isQuote = event.event_type === QUOTE_EVENT || Boolean(parsedSummary);
+      const quoteSummary = event.event_type === QUOTE_EVENT
+        ? parsedSummary || "Devis enregistré"
+        : parsedSummary;
       const rawText = isCommercial
         ? `Praticienne : ${commercialName}`
-        : (event.note || event.to_value || "Activité CRM").trim();
+        : quoteSummary || (event.note || event.to_value || "Activité CRM").trim();
       const type = normalizeEventType(event.event_type);
       const isComment =
-        type === "comment" ||
-        (type === "system" &&
-          event.event_type !== IMPORT_ORIGIN_EVENT &&
-          !isCommercial &&
-          isUserFacingComment(event.note) &&
-          !event.from_value);
+        !isQuote &&
+        (type === "comment" ||
+          (type === "system" &&
+            event.event_type !== IMPORT_ORIGIN_EVENT &&
+            !isCommercial &&
+            isUserFacingComment(event.note) &&
+            !event.from_value));
       const statusAuthor =
         type === "status" ? authorFromStatusNote(event.note) : "";
 
@@ -3028,13 +3082,39 @@ function toLead(
           ? commercialName
           : statusAuthor || authorFromEvent(event.event_type),
         date: formatLeadDateTime(event.created_at, timeZone),
-        text: type === "status" ? visibleStatusChangeText(rawText) : visibleReceptionNote(rawText),
-        type: isComment ? ("comment" as const) : type,
+        text: quoteSummary
+          ? quoteSummary
+          : type === "status"
+            ? visibleStatusChangeText(rawText)
+            : visibleReceptionNote(rawText),
+        type: isQuote ? ("system" as const) : isComment ? ("comment" as const) : type,
+        ...(quoteSummary ? { kind: "quote" as const } : {}),
         occurredAt: event.created_at,
       };
+    })
+    .filter((activity) => {
+      if (activity.kind !== "quote") {
+        return true;
+      }
+      if (quoteKept) {
+        return false;
+      }
+      quoteKept = true;
+      return true;
     });
   const storedComment = (row.latest_comment || "").trim();
-  const latestComment = isUserFacingComment(storedComment) ? storedComment : "";
+  const storedQuote = quotePublicSummary(storedComment);
+  const latestComment = storedQuote || !isUserFacingComment(storedComment) ? "" : storedComment;
+  if (storedQuote && !activityLog.some((activity) => activity.kind === "quote")) {
+    activityLog.unshift({
+      id: `${row.id}-quote`,
+      author: "Équipe",
+      date: formatLeadDateTime(row.updated_at || row.created_at, timeZone),
+      text: storedQuote,
+      type: "system",
+      kind: "quote",
+    });
+  }
 
   if (
     latestComment &&

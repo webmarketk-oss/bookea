@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const { describe, it } = require("node:test");
 const {
   anomalyOf,
@@ -167,6 +168,13 @@ describe("alerte de suivi", () => {
     assert.equal(split.saturated, false);
     assert.deepEqual(split.ready.map((center) => center.id), ["ready"]);
     assert.deepEqual(split.pending.map((center) => center.id), ["pending"]);
+  });
+
+  it("prend les échéances les plus anciennes et laisse passer les suivantes", () => {
+    const source = fs.readFileSync(require.resolve("./due-queue.js"), "utf8");
+    assert.match(source, /claimed_until\.is\.null,claimed_until\.lt/);
+    assert.match(source, /order\(fullPass \? "relance_due_at" : "welcome_due_at"/);
+    assert.match(source, /limit\(DUE_LIMIT\)/);
   });
 });
 

@@ -28,7 +28,7 @@ import {
 } from "@/lib/sms-settings";
 import { sendBookeaSms } from "@/lib/send-sms";
 import { sendLeadWhatsApp } from "@/lib/send-whatsapp";
-import { QuoteFollowUpSummary, type QuoteRights } from "@/components/crm/quote-follow-up-dialog";
+import { QuoteFollowUpSummary, QuoteGlance, type QuoteRights } from "@/components/crm/quote-follow-up-dialog";
 import { commentsWithoutRepeatedOffer } from "@/lib/lead-offer";
 import { reminderDateAfterStatusChange } from "@/lib/crm-stats";
 import {
@@ -742,6 +742,15 @@ export default function LeadDetails({
             </div>
 
             {lead.activityLog.map((comment) => {
+              if (comment.kind === "quote") {
+                return (
+                  <QuoteGlance
+                    key={comment.id}
+                    text={comment.text}
+                    onEdit={onEditQuote}
+                  />
+                );
+              }
               const text =
                 comment.type === "comment"
                   ? commentDisplay.get(comment.id) || ""

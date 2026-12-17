@@ -124,7 +124,27 @@ export function splitLeadComment(text: string) {
 }
 
 /** Le champ commentaire affiche la note, pas l’offre déjà visible à côté. */
+function isStoredQuoteSheet(text: string) {
+  const raw = String(text || "").trim();
+  if (!raw.startsWith("{")) {
+    return false;
+  }
+  try {
+    const sheet = JSON.parse(raw) as Record<string, unknown>;
+    return Boolean(
+      sheet &&
+        typeof sheet === "object" &&
+        ("seyaFollow" in sheet || "followups" in sheet || "nextDueOn" in sheet),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function staffCommentText(text: string) {
+  if (isStoredQuoteSheet(text)) {
+    return "";
+  }
   return splitLeadComment(text).note;
 }
 

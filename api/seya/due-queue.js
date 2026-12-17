@@ -315,7 +315,9 @@ async function loadDueRows(supabase, centerIds, now, fullPass) {
   let query = supabase
     .from(TABLE)
     .select("id,center_id,conversation_key,data,welcome_due_at,relance_due_at,claimed_until")
-    .or(filter);
+    .or(filter)
+    .or(`claimed_until.is.null,claimed_until.lt.${iso}`)
+    .order(fullPass ? "relance_due_at" : "welcome_due_at", { ascending: true, nullsFirst: false });
   if (ids.length && ids.length <= DUE_IN_LIMIT) {
     query = query.in("center_id", ids);
   }

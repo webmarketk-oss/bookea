@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { FORMULAS, grantsForFormula, packSavings } = require("./catalog");
+const { FORMULAS, grantsForFormula, monthlyTotal, packSavings } = require("./catalog");
 const { MODULES, grantsFrom, moduleAllowed } = require("./modules");
 
 test("Performance et Business coûtent moins cher que les options séparées", () => {
@@ -13,6 +13,12 @@ test("Performance et Business coûtent moins cher que les options séparées", (
   assert.equal(business.alone, 149.6);
   assert.equal(business.saved, 59.7);
   assert.equal(FORMULAS.find((item) => item.id === "essential").extra, 0);
+  assert.equal(monthlyTotal(119.9, "essential"), 119.9);
+  assert.equal(monthlyTotal(119.9, "performance"), 159.8);
+  assert.equal(monthlyTotal(119.9, "business"), 209.8);
+  assert.equal(monthlyTotal(199.9, "performance", { performance: 47.88 }), 247.78);
+  assert.equal(FORMULAS.find((item) => item.id === "performance").extra, 39.9);
+  assert.equal(FORMULAS.find((item) => item.id === "business").extra, 89.9);
 });
 
 test("la fidélisation reste hors pack et la réactivation n'existe plus", () => {

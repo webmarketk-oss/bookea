@@ -223,7 +223,7 @@ export async function loadActiveCenterBilling() {
     smsRemaining: sms.remaining,
     seyaQuota,
     seyaUsed: seyaConversationCount(center.settings.seya, seyaQuota),
-    whatsappOffer: seyaOfferFromQuota(seyaQuota),
+    whatsappOffer: seyaOfferFromQuota(seyaQuota, center.settings),
     bookeaPlan: normalizeBookeaPlan(center.settings.bookeaPlan),
   };
 }

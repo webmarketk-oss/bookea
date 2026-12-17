@@ -1,4 +1,4 @@
-import { whatsappPackPrice } from "../api/billing/_offers.js";
+import { rememberedPackPrice, whatsappPackPrice } from "../api/billing/_offers.js";
 
 type SeyaQuotaLike = {
   conversationLimit: number | null;
@@ -54,7 +54,7 @@ export function formatOfferDate(value?: string | null) {
   }).format(new Date(time));
 }
 
-export function seyaOfferFromQuota(quota: SeyaQuotaLike) {
+export function seyaOfferFromQuota(quota: SeyaQuotaLike, settings?: unknown) {
   const leads = quota.packLeads ?? quota.conversationLimit;
   if (leads == null || leads <= 0) {
     return null;
@@ -63,10 +63,11 @@ export function seyaOfferFromQuota(quota: SeyaQuotaLike) {
   const start = quota.subscribedAt || quota.updatedAt;
   const renewsAt =
     quota.renewsAt || (start ? addOneMonth(new Date(start)).toISOString() : null);
+  const remembered = settings ? rememberedPackPrice(settings, leads) : null;
 
   return {
     leads,
-    price: whatsappPackPrice(leads) ?? 0,
+    price: remembered ?? whatsappPackPrice(leads) ?? 0,
     subscribedAt: start,
     renewsAt,
   };

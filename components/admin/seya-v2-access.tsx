@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-import { FORMULAS, OPTIONS, formulaPrice, optionPrice } from "@/api/seya/v2/catalog";
+import { FORMULAS, OPTIONS, formulaPrice, monthlyTotal, optionPrice } from "@/api/seya/v2/catalog";
 import { MODULES } from "@/api/seya/v2/modules";
+import { whatsappPackPrice } from "@/api/billing/_offers.js";
 import { formatEuro } from "@/lib/bookea-tarifs";
 
 type Access = {
@@ -130,11 +131,57 @@ function ActionButton({
   );
 }
 
+function FormulaTotal({
+  leads,
+  formula,
+  prices,
+  subscribedPrice,
+}: {
+  leads?: number | null;
+  formula: string;
+  prices: Record<string, string>;
+  subscribedPrice?: number | null;
+}) {
+  const catalog = leads != null && leads > 0 ? whatsappPackPrice(leads) : null;
+  if (formula === "custom") {
+    return (
+      <p className="mt-3 text-xs font-semibold leading-5 text-slate-500">
+        Formule personnalisée : les tarifs saisis pour ce centre restent les leurs.
+      </p>
+    );
+  }
+  if (catalog == null) {
+    return (
+      <p className="mt-3 text-xs font-semibold leading-5 text-slate-500">
+        Le total se calcule quand le centre a un volume de leads.
+      </p>
+    );
+  }
+  const draft: Record<string, number> = {};
+  for (const [key, value] of Object.entries(prices)) {
+    const text = value.trim();
+    if (!text) continue;
+    const number = Number(text.replace(",", "."));
+    if (Number.isFinite(number) && number >= 0) draft[key] = number;
+  }
+  const total = monthlyTotal(catalog, formula, draft) ?? catalog;
+  const kept =
+    subscribedPrice != null && subscribedPrice > 0 && subscribedPrice !== catalog;
+  return (
+    <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold leading-5 text-slate-600">
+      {leads} leads · {formulaName(formula) || "Essential"} · total grille {formatEuro(total)} / mois.
+      {kept ? ` Abonnement en cours conservé : ${formatEuro(subscribedPrice)} / mois.` : ""}
+    </p>
+  );
+}
+
 export function SeyaV2Access({
   access,
   billingPolicy,
   engine,
   openaiUsage,
+  leads,
+  subscribedPrice,
   saving,
   onSave,
 }: {
@@ -142,6 +189,8 @@ export function SeyaV2Access({
   billingPolicy?: BillingPolicy | null;
   engine?: Engine | null;
   openaiUsage?: OpenAiUsage | null;
+  leads?: number | null;
+  subscribedPrice?: number | null;
   saving: boolean;
   onSave: (payload: OptionAction & {
     billingPolicy?: BillingPolicy;
@@ -246,8 +295,14 @@ export function SeyaV2Access({
         {saving ? "Enregistrement..." : "Enregistrer ce moteur"}
       </button>
       <p className="mt-3 text-xs font-semibold leading-5 text-slate-500">
-        Les tarifs de cette grille restent hors de la facturation actuelle. {accessNote(access)}
+        {accessNote(access)} Changer la formule ici n&apos;envoie aucun prélèvement.
       </p>
+      <FormulaTotal
+        leads={leads}
+        formula={formula}
+        prices={prices}
+        subscribedPrice={subscribedPrice}
+      />
       <label className="mt-3 block text-sm font-medium text-slate-500">
         Formule attribuée
         <select
