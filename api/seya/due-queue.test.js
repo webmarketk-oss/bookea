@@ -8,6 +8,7 @@ const {
   indexCenterBatch,
   preparePilotCenters,
   recordJobMetric,
+  splitCentersByIndex,
   releaseClaims,
   resetMetricsBackoff,
 } = require("./due-queue");
@@ -147,6 +148,25 @@ describe("alerte de suivi", () => {
     assert.deepEqual(inserts.map((row) => row.path), ["legacy", "legacy", "alert"]);
     assert.equal(anomalyOf({ failed: 0, note: "ok" }), "");
     assert.match(inserts[2].note, /^failed /);
+  });
+
+  it("laisse les échéances aux centres déjà datés et garde les autres sur l'ancien parcours", async () => {
+    const supabase = {
+      from() {
+        return builder(() => ({
+          data: [{ center_id: "pending" }, { center_id: "pending" }],
+          error: null,
+        }));
+      },
+    };
+    const split = await splitCentersByIndex(supabase, [
+      { id: "pending" },
+      { id: "ready" },
+    ]);
+    assert.equal(split.columns, true);
+    assert.equal(split.saturated, false);
+    assert.deepEqual(split.ready.map((center) => center.id), ["ready"]);
+    assert.deepEqual(split.pending.map((center) => center.id), ["pending"]);
   });
 });
 

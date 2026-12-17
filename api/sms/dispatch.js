@@ -107,7 +107,7 @@ module.exports = async function handler(req, res) {
     const replies = await importBrevoReplies(supabase).catch(() => 0);
     const { data: centers, error } = await supabase
       .from("centers")
-      .select("id,name,settings");
+      .select("id,name,sms:settings->sms");
 
     if (error) {
       throw new Error(error.message);
@@ -118,7 +118,7 @@ module.exports = async function handler(req, res) {
     let failed = 0;
 
     for (const center of centers ?? []) {
-      const sms = parseCenterSmsSettings(center.settings);
+      const sms = parseCenterSmsSettings({ sms: center.sms });
       const quotaState = readSmsQuota(sms);
       const hasPending = sms.jobs.some((job) => job?.status === "pending");
       const scanBirthdays = sms.birthdaySmsEnabled !== false;

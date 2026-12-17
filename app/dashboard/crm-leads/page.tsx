@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 
 import { getActiveCenterContext, readActiveCenterId, saveActiveCenterId } from "@/lib/center-access";
 import { timezoneForCenter } from "@/lib/center-timezone";
-import { loadCenterStats, readCenterEgressFlags } from "@/lib/center-egress";
+import { loadCenterStats } from "@/lib/center-egress";
 import {
   createdFloorForStatus,
   crmPilotNeedsFull,
@@ -407,8 +407,7 @@ export default function CRMLeadsPage() {
 
     try {
       const active = await getActiveCenterContext();
-      const flags = await readCenterEgressFlags(active.centerId);
-      pilotEnabledRef.current = flags.crmPage === true;
+      pilotEnabledRef.current = true;
       const currentFilters = filtersRef.current;
       const currentQuick = quickRef.current;
       const needsFull = crmPilotNeedsFull({
@@ -423,7 +422,7 @@ export default function CRMLeadsPage() {
         centerSlug: active.centerSlug,
       };
       let remote: RemoteCrm | null = null;
-      if (flags.crmPage && !needsFull) {
+      if (!needsFull) {
         try {
           const pageSize = readCrmPageSize();
           const today = todayIso();

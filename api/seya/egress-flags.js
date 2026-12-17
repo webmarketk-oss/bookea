@@ -1,13 +1,8 @@
 /**
- * Interrupteurs d'économie, un par axe, un par centre.
- * Absent ou false = l'ancien chemin, sans lecture supplémentaire.
- * Au-delà du palier actif, aucun centre ne bascule, y compris ceux déjà
- * allumés : on ne généralise pas par accident.
- * Paliers prévus : 2, puis 5, puis 10, puis 20, puis tous.
- * Le palier actif reste 2 jusqu'à la validation du matin.
- * Passer au suivant : changer ACTIVE_EGRESS_TIER, puis publier.
- * Revenir en arrière : retirer settings.seya.egress sur le centre.
- * Le cron suivant reprend l'ancien parcours, sans redéploiement.
+ * Ancien plafond par centre. Le cron des échéances, la boîte Seya, la page
+ * prospects et les statistiques ne le consultent plus : le chemin court
+ * s'applique dès que l'index ou le calcul SQL répond, sinon l'ancien chemin.
+ * Le palier reste à 2 pour les interrupteurs encore lus, comme la réservation.
  */
 const EGRESS_TIERS = [2, 5, 10, 20];
 const ACTIVE_EGRESS_TIER = 2;

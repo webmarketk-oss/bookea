@@ -124,10 +124,10 @@ async function upsertMirrorRows(supabase, rows) {
     if (error) {
       if (isTableMissing(error)) {
         unavailableUntil = Date.now() + UNAVAILABLE_RETRY_MS;
-      } else {
+      } else if (!isMissingScheduleColumn(error)) {
         console.error("[seya/mirror] upsert", error.message);
       }
-      return { ok: false, written };
+      return { ok: false, written, error };
     }
     written += batch.length;
   }
@@ -232,10 +232,23 @@ async function mirrorConversationChanges(supabase, centerId, previousList, nextL
     if (!changed.length) {
       return { ok: true, written: 0 };
     }
-    return await upsertMirrorRows(
-      supabase,
-      uniqueRows(changed.map((item) => toMirrorRow(centerId, item))),
+    const plain = uniqueRows(changed.map((item) => toMirrorRow(centerId, item)));
+    let extras = {};
+    try {
+      extras = await require("./center-schedule").loadScheduleExtras(supabase, { id: centerId });
+    } catch {
+      extras = {};
+    }
+    const now = new Date();
+    const { scheduleColumns } = require("./due-schedule");
+    const stamped = uniqueRows(
+      changed.map((item) => ({ ...toMirrorRow(centerId, item), ...scheduleColumns(item, now, extras) })),
     );
+    const written = await upsertMirrorRows(supabase, stamped);
+    if (!written.ok && isMissingScheduleColumn(written.error)) {
+      return upsertMirrorRows(supabase, plain);
+    }
+    return written;
   } catch (error) {
     console.error("[seya/mirror]", error instanceof Error ? error.message : error);
     return { ok: false, written: 0 };

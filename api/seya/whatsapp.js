@@ -881,10 +881,8 @@ async function handleIncoming(
   const publicSettings = asRecord(asRecord(center.settings).public);
   const seyaBase = asRecord(asRecord(center.settings).seya);
   let sourced = null;
-  const { flagsFromSettings } = require("./egress-flags");
-  if (flagsFromSettings(center.settings).singleThread) {
-    const { centerIndexReady } = require("./due-queue");
-    if (await centerIndexReady(supabase, center.id)) {
+  const { centerIndexReady } = require("./due-queue");
+  if (await centerIndexReady(supabase, center.id)) {
       const { countPeriodConversations, loadCenterThread } = require("./conversation-source");
       const loaded = await loadCenterThread(supabase, center.id, {
         leadId: context.leadId,
@@ -899,7 +897,6 @@ async function handleIncoming(
         center._pilotThread = true;
         center._periodCount = periodCount;
       }
-    }
   }
   if (!sourced) {
     sourced = await withConversationSource(supabase, center.id, seyaBase);

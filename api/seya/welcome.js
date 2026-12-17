@@ -32,14 +32,10 @@ async function welcomeNewLead(
     return { sent: false, skipped: "no_phone" };
   }
 
-  const { flagsFromSettings } = require("./egress-flags");
   let latest = null;
   let periodCount;
   let pilotWrite = false;
-  if (
-    flagsFromSettings(center?.settings).singleThread &&
-    (await require("./due-queue").centerIndexReady(supabase, center.id))
-  ) {
+  if (await require("./due-queue").centerIndexReady(supabase, center.id)) {
     const { countPeriodConversations, loadCenterThread } = require("./conversation-source");
     const loaded = await loadCenterThread(supabase, center.id, {
       leadId: context.leadId,

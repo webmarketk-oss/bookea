@@ -92,50 +92,42 @@ module.exports = async function handler(req, res) {
     const sent = [];
     let uncertain = 0;
     let pending = 0;
-    const { centersOnLegacy, pilotIdsForAxis } = require("./egress-flags");
-    const { preparePilotCenters, recordJobMetric, runPilotDuePass } = require("./due-queue");
-    const flagged = (centers || []).map((row) => ({
-      ...row,
-      settings: { seya: { egress: row.egress } },
-    }));
-    const duePilots = pilotIdsForAxis(flagged, "dueQueue");
+    const { centersOnLegacy } = require("./egress-flags");
+    const { indexPendingRows, recordJobMetric, runPilotDuePass, splitCentersByIndex } = require("./due-queue");
+    const split = await splitCentersByIndex(supabase, centers || []);
     let pilotIds = [];
     let pilotRows = 0;
     let pilotFailed = 0;
     let pilotGraph = "";
     let pilotBytes = 0;
-    let pilotNote = duePilots.refused ? "refused_too_many_pilots" : "";
-    if (!duePilots.refused && duePilots.ids.length) {
-      const pilotCenters = flagged.filter((row) => duePilots.ids.includes(String(row.id)));
-      const prepared = await preparePilotCenters(supabase, pilotCenters, now);
-      if (!prepared.columns) {
-        pilotNote = "columns_missing";
-      } else {
-        pilotIds = prepared.ready;
-        const readyCenters = pilotCenters.filter((row) => pilotIds.includes(String(row.id)));
-        if (readyCenters.length) {
-          try {
-            const dueResult = await runPilotDuePass(supabase, readyCenters, now, req);
-            if (!dueResult.handled) {
-              pilotIds = [];
-              pilotNote = "due_unavailable";
-            } else {
-              uncertain += dueResult.uncertain || 0;
-              pending += dueResult.pending || 0;
-              sent.push(...dueResult.sent);
-              pilotRows = dueResult.rowsRead;
-              pilotFailed = dueResult.failed;
-              pilotGraph = dueResult.graph || "";
-              pilotBytes = Number(dueResult.bytesRead) || 0;
-            }
-          } catch (pilotError) {
-            pilotFailed += 1;
-            pilotNote = "pilot_error";
-            console.error(
-              "[seya/relance] pilot",
-              pilotError instanceof Error ? pilotError.message : pilotError,
-            );
+    let pilotNote = split.saturated ? "index_catchup" : "";
+    if (!split.columns) {
+      pilotNote = "columns_missing";
+    } else {
+      await indexPendingRows(supabase, now);
+      if (!split.saturated && split.ready.length) {
+        pilotIds = split.ready.map((row) => String(row.id));
+        try {
+          const dueResult = await runPilotDuePass(supabase, split.ready, now, req);
+          if (!dueResult.handled) {
+            pilotIds = [];
+            pilotNote = "due_unavailable";
+          } else {
+            uncertain += dueResult.uncertain || 0;
+            pending += dueResult.pending || 0;
+            sent.push(...dueResult.sent);
+            pilotRows = dueResult.rowsRead;
+            pilotFailed = dueResult.failed;
+            pilotGraph = dueResult.graph || "";
+            pilotBytes = Number(dueResult.bytesRead) || 0;
           }
+        } catch (pilotError) {
+          pilotFailed += 1;
+          pilotNote = pilotNote ? `${pilotNote} pilot_error` : "pilot_error";
+          console.error(
+            "[seya/relance] due",
+            pilotError instanceof Error ? pilotError.message : pilotError,
+          );
         }
       }
     }

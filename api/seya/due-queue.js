@@ -1,8 +1,8 @@
 /**
  * File des accueils et relances arrivés à échéance.
- * Un centre n'y entre que si son interrupteur dueQueue est allumé, que l'index
- * est complet, et qu'il n'y a pas plus de deux pilotes. Sinon l'ancien cron
- * continue. Une erreur après une prise en charge ne relance pas l'ancien
+ * Tous les centres dont l'index est complet y entrent. Les autres restent
+ * sur l'ancien parcours, le temps qu'un budget de lignes soit daté.
+ * Une erreur après une prise en charge ne relance pas l'ancien
  * parcours dans la même minute : cela enverrait deux fois.
  */
 const { scheduleColumns, selectDue } = require("./due-schedule");
@@ -11,6 +11,9 @@ const { writeConversationRows } = require("./conversation-mirror");
 const TABLE = "seya_conversations";
 const METRICS = "seya_job_metrics";
 const INDEX_BATCH = 80;
+const INDEX_BUDGET = 80;
+const UNCHECKED_SCAN = 2000;
+const DUE_IN_LIMIT = 100;
 const DUE_LIMIT = 100;
 const CLAIM_MS = 2 * 60 * 1000;
 
@@ -104,6 +107,100 @@ async function indexCenterBatch(supabase, center, now) {
     }
   }
   return true;
+}
+
+async function listUncheckedCenters(supabase) {
+  try {
+    const { data, error } = await supabase
+      .from(TABLE)
+      .select("center_id")
+      .is("schedule_checked_at", null)
+      .limit(UNCHECKED_SCAN);
+    if (error) {
+      if (isMissingColumn(error)) {
+        return { missing: true, saturated: false, ids: [] };
+      }
+      console.error("[seya/due] unchecked", error.message);
+      return { missing: false, saturated: true, ids: [] };
+    }
+    const rows = data || [];
+    return {
+      missing: false,
+      saturated: rows.length >= UNCHECKED_SCAN,
+      ids: [...new Set(rows.map((row) => String(row.center_id || "")).filter(Boolean))],
+    };
+  } catch (error) {
+    console.error("[seya/due] unchecked", error instanceof Error ? error.message : error);
+    return { missing: false, saturated: true, ids: [] };
+  }
+}
+
+/**
+ * Un centre dont l'index est complet passe sur les échéances.
+ * Trop de lignes encore à dater : tout le monde reste sur l'ancien parcours,
+ * et le cron n'en date qu'un budget, pour finir dans la minute.
+ */
+async function splitCentersByIndex(supabase, centers) {
+  const unchecked = await listUncheckedCenters(supabase);
+  const list = (centers || []).filter((center) => center?.id);
+  if (unchecked.missing) {
+    return { ready: [], pending: list, columns: false, saturated: false };
+  }
+  if (unchecked.saturated) {
+    return { ready: [], pending: list, columns: true, saturated: true };
+  }
+  const pendingIds = new Set(unchecked.ids);
+  const ready = [];
+  const pending = [];
+  for (const center of list) {
+    if (pendingIds.has(String(center.id))) {
+      pending.push(center);
+    } else {
+      ready.push(center);
+    }
+  }
+  return { ready, pending, columns: true, saturated: false };
+}
+
+async function indexPendingRows(supabase, now = new Date(), budget = INDEX_BUDGET) {
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select("id,center_id,data")
+    .is("schedule_checked_at", null)
+    .limit(budget);
+  if (error) {
+    if (!isMissingColumn(error)) {
+      console.error("[seya/due] index", error.message);
+    }
+    return 0;
+  }
+  const { loadScheduleExtras } = require("./center-schedule");
+  const extrasByCenter = new Map();
+  let written = 0;
+  for (const row of data || []) {
+    const centerId = String(row.center_id || "");
+    if (!centerId) {
+      continue;
+    }
+    if (!extrasByCenter.has(centerId)) {
+      extrasByCenter.set(centerId, await loadScheduleExtras(supabase, { id: centerId }));
+    }
+    const patch = scheduleColumns(row.data || {}, now, extrasByCenter.get(centerId));
+    const { error: writeError } = await supabase
+      .from(TABLE)
+      .update(patch)
+      .eq("id", row.id)
+      .eq("center_id", centerId)
+      .is("schedule_checked_at", null);
+    if (writeError) {
+      if (!isMissingColumn(writeError)) {
+        console.error("[seya/due] index write", writeError.message);
+      }
+      return written;
+    }
+    written += 1;
+  }
+  return written;
 }
 
 /** Tant que l'index n'est pas fini, le centre reste sur l'ancien cron. */
@@ -214,12 +311,15 @@ async function loadDueRows(supabase, centerIds, now, fullPass) {
   const filter = fullPass
     ? `welcome_due_at.lte.${iso},relance_due_at.lte.${iso}`
     : `welcome_due_at.lte.${iso}`;
-  const { data, error } = await supabase
+  const ids = centerIds.map((id) => String(id));
+  let query = supabase
     .from(TABLE)
     .select("id,center_id,conversation_key,data,welcome_due_at,relance_due_at,claimed_until")
-    .in("center_id", centerIds.map((id) => String(id)))
-    .or(filter)
-    .limit(DUE_LIMIT);
+    .or(filter);
+  if (ids.length && ids.length <= DUE_IN_LIMIT) {
+    query = query.in("center_id", ids);
+  }
+  const { data, error } = await query.limit(DUE_LIMIT);
   if (error) {
     if (isMissingColumn(error)) {
       return { rows: [], missing: true };
@@ -408,11 +508,14 @@ function resetMetricsBackoff() {
 
 module.exports = {
   DUE_LIMIT,
+  INDEX_BUDGET,
   centerIndexReady,
   claimRow,
   columnsReady,
   indexCenterBatch,
+  indexPendingRows,
   passVolume,
+  splitCentersByIndex,
   preparePilotCenters,
   anomalyOf,
   recordJobMetric,

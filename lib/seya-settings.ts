@@ -31,7 +31,6 @@ import { normalizeRecovery } from "@/api/seya/v2/recovery";
 import { normalizeModules } from "@/api/seya/v2/modules";
 import { mutateCenterSettings } from "@/api/seya/settings-write";
 import { loadConversationList, withConversationSource } from "@/api/seya/conversation-source";
-import { readCenterEgressFlags } from "@/lib/center-egress";
 import { ficheFromRow, SEYA_FICHE_SELECT } from "@/api/seya/fiche-select";
 import { seyaFicheGaps, UNREAD_GAP } from "@/api/seya/fiche-gaps";
 import {
@@ -1357,9 +1356,7 @@ export async function loadSeyaConversationBody(conversation: Pick<SeyaConversati
 export async function refreshSeyaConversations() {
   const context = await getActiveCenterContext();
   const supabase = createClient();
-  const flags = await readCenterEgressFlags(context.centerId);
-  if (flags.inboxList) {
-    const { count, error: uncheckedError } = await supabase
+  const { count, error: uncheckedError } = await supabase
       .from("seya_conversations")
       .select("id", { count: "exact", head: true })
       .eq("center_id", context.centerId)
@@ -1375,7 +1372,6 @@ export async function refreshSeyaConversations() {
         };
       }
     }
-  }
   const { data, error } = await supabase
     .from("centers")
     .select("conversations:settings->seya->conversations")

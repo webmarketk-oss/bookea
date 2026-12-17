@@ -73,7 +73,6 @@ import {
   readsFromTable,
   withConversationSource,
 } from "@/api/seya/conversation-source";
-import { readCenterEgressFlags } from "@/lib/center-egress";
 import type {
   Lead,
   LeadActivity,
@@ -912,9 +911,7 @@ export async function loadCrmWhatsAppThreads(): Promise<{
   const context = await getCrmCenterContext(supabase);
   // Centre basculé sur la table : on ne relit pas tout le bloc des réglages pour rien.
   if (await readsFromTable(supabase, context.centerId)) {
-    const flags = await readCenterEgressFlags(context.centerId);
-    if (flags.inboxList) {
-      const { count, error: uncheckedError } = await supabase
+    const { count, error: uncheckedError } = await supabase
         .from("seya_conversations")
         .select("id", { count: "exact", head: true })
         .eq("center_id", context.centerId)
@@ -925,7 +922,6 @@ export async function loadCrmWhatsAppThreads(): Promise<{
           return { centerId: context.centerId, threads: list as WhatsAppThread[] };
         }
       }
-    }
     const fromTable = await loadTableConversations(supabase, context.centerId);
     if (fromTable) {
       return {
