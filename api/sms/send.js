@@ -13,8 +13,6 @@ const {
   sendBrevoSms,
   withConfirmationLink,
 } = require("./brevo");
-const { seyaOwnsConfirmation } = require("./seya-confirmation-guard");
-
 function firstValue(value) {
   return Array.isArray(value) ? value[0] : value;
 }
@@ -91,7 +89,6 @@ module.exports = async function handler(req, res) {
     const payload = parsePayload(req.body);
     const sender = defaultSender();
     const appointmentId = String(firstValue(payload.appointmentId) || "").trim();
-    const purpose = String(firstValue(payload.purpose) || "").trim();
     const message = String(firstValue(payload.message) || firstValue(payload.content) || "").trim();
     const type = String(firstValue(payload.type) || "transactional");
     const centerName = String(firstValue(payload.centerName) || firstValue(payload.centre) || "");
@@ -179,31 +176,6 @@ module.exports = async function handler(req, res) {
 
     const sms = parseCenterSmsSettings(centerRow?.settings);
     const quota = readSmsQuota(sms);
-
-    if (purpose === "appointment_confirmation" && appointmentId) {
-      const { data: appointment, error: appointmentError } = await supabase
-        .from("appointments")
-        .select("service_id,center_id")
-        .eq("id", appointmentId)
-        .maybeSingle();
-      if (appointmentError) {
-        throw new Error(appointmentError.message);
-      }
-      if (
-        appointment &&
-        String(appointment.center_id || "") === String(centerId) &&
-        seyaOwnsConfirmation(centerRow?.settings, appointment.service_id)
-      ) {
-        return res.status(200).json({
-          ok: true,
-          skipped: true,
-          sent: 0,
-          failed: 0,
-          reason: "seya_confirmation",
-          remainingCredits: quota.remaining,
-        });
-      }
-    }
 
     if (quota.remaining <= 0) {
       return res.status(402).json({

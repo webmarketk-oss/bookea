@@ -2843,7 +2843,17 @@ function ConfirmationSettings({
         hint="Seya ne change l'heure qu'après avoir réservé un créneau réel."
         enabled={confirmation.allowReschedule}
         onToggle={() => {
-          patch({ allowReschedule: !confirmation.allowReschedule });
+          const enabling = !confirmation.allowReschedule;
+          patch(enabling ? { allowReschedule: true, notifyMoveEmail: true } : { allowReschedule: false });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <ToggleRow
+        title="Notification e-mail après déplacement"
+        hint="Oui envoie un e-mail au centre une fois le déplacement enregistré dans le CRM et le planning. Les destinataires sont ceux déjà configurés pour ce centre."
+        enabled={confirmation.notifyMoveEmail}
+        onToggle={() => {
+          patch({ notifyMoveEmail: !confirmation.notifyMoveEmail });
           window.setTimeout(onSave, 0);
         }}
       />
@@ -2852,7 +2862,17 @@ function ConfirmationSettings({
         hint="Seya transmet l'annulation seulement si la cliente la demande."
         enabled={confirmation.allowCancel}
         onToggle={() => {
-          patch({ allowCancel: !confirmation.allowCancel });
+          const enabling = !confirmation.allowCancel;
+          patch(enabling ? { allowCancel: true, notifyCancelEmail: true } : { allowCancel: false });
+          window.setTimeout(onSave, 0);
+        }}
+      />
+      <ToggleRow
+        title="Notification e-mail après annulation"
+        hint="Oui envoie un e-mail au centre une fois l'annulation enregistrée dans le CRM et le planning. Les destinataires sont ceux déjà configurés pour ce centre."
+        enabled={confirmation.notifyCancelEmail}
+        onToggle={() => {
+          patch({ notifyCancelEmail: !confirmation.notifyCancelEmail });
           window.setTimeout(onSave, 0);
         }}
       />
@@ -2866,6 +2886,92 @@ function ConfirmationSettings({
         }}
       />
     </div>
+  );
+}
+
+function recoveryLines(lines: SeyaAgentSettings["recovery"]["cancelFollowups"]) {
+  const source = Array.isArray(lines) ? lines : [];
+  return [0, 1].map((index) => ({
+    afterDays: source[index]?.afterDays || (index === 0 ? 1 : 3),
+    message: source[index]?.message || "",
+    template: source[index]?.template || "",
+  }));
+}
+
+function RecoveryBlock({
+  title,
+  enabled,
+  locked,
+  hint,
+  onToggle,
+  lines,
+  instructions,
+  onLines,
+  onInstructions,
+  onSave,
+}: {
+  title: string;
+  enabled: boolean;
+  locked: boolean;
+  hint: string;
+  onToggle: () => void;
+  lines: SeyaAgentSettings["recovery"]["cancelFollowups"];
+  instructions: string;
+  onLines: (lines: SeyaAgentSettings["recovery"]["cancelFollowups"]) => void;
+  onInstructions: (value: string) => void;
+  onSave: () => void;
+}) {
+  const rows = recoveryLines(lines);
+  const labels = ["Première relance", "Deuxième relance"];
+  return (
+    <section className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+      <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+      <ToggleRow title="Activation" hint={hint} enabled={enabled} locked={locked} onToggle={onToggle} />
+      {rows.map((item, index) => (
+        <div key={`${title}-${index}`} className="grid gap-3 md:grid-cols-[120px_1fr]">
+          <label className="grid gap-1">
+            <span className="text-[11px] font-semibold text-slate-500">{labels[index]} · J+</span>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={item.afterDays}
+              onChange={(event) =>
+                onLines(rows.map((row, rowIndex) =>
+                  rowIndex === index ? { ...row, afterDays: Number(event.target.value) || 1 } : row,
+                ))
+              }
+              onBlur={onSave}
+              className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-violet-500"
+            />
+          </label>
+          <label className="grid gap-1">
+            <span className="text-[11px] font-semibold text-slate-500">Modèle WhatsApp approuvé</span>
+            <input
+              value={item.template}
+              placeholder="Nom exact du modèle Meta"
+              onChange={(event) =>
+                onLines(rows.map((row, rowIndex) =>
+                  rowIndex === index ? { ...row, template: event.target.value } : row,
+                ))
+              }
+              onBlur={onSave}
+              className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-violet-500"
+            />
+          </label>
+        </div>
+      ))}
+      <label className="grid gap-1 text-sm">
+        Instructions personnalisées
+        <textarea
+          value={instructions}
+          onChange={(event) => onInstructions(event.target.value)}
+          onBlur={onSave}
+          rows={3}
+          className="rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-violet-500"
+        />
+      </label>
+    </section>
   );
 }
 
@@ -2885,95 +2991,45 @@ function RecoverySettings({
   return (
     <div className="mt-5 grid gap-3">
       <p className="text-sm font-medium text-slate-500">
-        Ces relances restent propres à ce centre. Rien n&apos;est envoyé tant que Seya V2 n&apos;est pas en service. Un nouveau rendez-vous, un refus ou une demande d&apos;arrêt les coupe.
+        Chaque parcours a ses propres délais, modèles et instructions. Deux relances maximum. Un nouveau rendez-vous, un refus ou une demande d&apos;arrêt les coupe.
       </p>
-      <ToggleRow
+      <RecoveryBlock
         title="Relances après une annulation"
-        hint={rightHint(settings, "recovery_cancel", "Seya reprend contact seulement si ce centre active cette relance.")}
         enabled={recovery.cancelEnabled}
         locked={!optionAllowed(settings, "recovery_cancel")}
+        hint={rightHint(settings, "recovery_cancel", "Seya reprend contact seulement si ce centre active ce parcours.")}
         onToggle={() => {
           patch({ cancelEnabled: !recovery.cancelEnabled });
           window.setTimeout(onSave, 0);
         }}
+        lines={recovery.cancelFollowups}
+        instructions={recovery.cancelInstructions}
+        onLines={(cancelFollowups) => patch({
+          cancelFollowups,
+          followups: cancelFollowups,
+          cancelTemplate: cancelFollowups[0]?.template || "",
+        })}
+        onInstructions={(cancelInstructions) => patch({ cancelInstructions, instructions: cancelInstructions })}
+        onSave={onSave}
       />
-      <ToggleRow
+      <RecoveryBlock
         title="Relances après un No show"
-        hint={rightHint(settings, "recovery_noshow", "Indépendant des relances d'annulation.")}
         enabled={recovery.noShowEnabled}
         locked={!optionAllowed(settings, "recovery_noshow")}
+        hint={rightHint(settings, "recovery_noshow", "Ce parcours ne change pas les relances d'annulation.")}
         onToggle={() => {
           patch({ noShowEnabled: !recovery.noShowEnabled });
           window.setTimeout(onSave, 0);
         }}
+        lines={recovery.noShowFollowups}
+        instructions={recovery.noShowInstructions}
+        onLines={(noShowFollowups) => patch({
+          noShowFollowups,
+          noShowTemplate: noShowFollowups[0]?.template || "",
+        })}
+        onInstructions={(noShowInstructions) => patch({ noShowInstructions })}
+        onSave={onSave}
       />
-      <label className="grid gap-1 text-sm">
-        Nombre maximal de relances
-        <input
-          type="number"
-          min={1}
-          max={3}
-          value={recovery.maxCount}
-          onChange={(event) => patch({ maxCount: Number(event.target.value) || 1 })}
-          onBlur={onSave}
-          className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500"
-        />
-      </label>
-      <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-        <p className="text-xs font-semibold text-slate-600">Délais</p>
-        {recovery.followups.map((item, index) => (
-          <div key={`recovery-${index}`} className="grid gap-3 md:grid-cols-[88px_1fr]">
-            <label className="grid gap-1">
-              <span className="text-[11px] font-semibold text-slate-500">J+</span>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={item.afterDays}
-                onChange={(event) =>
-                  patch({
-                    followups: recovery.followups.map((row, rowIndex) =>
-                      rowIndex === index ? { ...row, afterDays: Number(event.target.value) || 1 } : row,
-                    ),
-                  })
-                }
-                onBlur={onSave}
-                className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-violet-500"
-              />
-            </label>
-            <label className="grid gap-1">
-              <span className="text-[11px] font-semibold text-slate-500">Message</span>
-              <textarea
-                value={item.message}
-                onChange={(event) =>
-                  patch({
-                    followups: recovery.followups.map((row, rowIndex) =>
-                      rowIndex === index ? { ...row, message: event.target.value } : row,
-                    ),
-                  })
-                }
-                onBlur={onSave}
-                rows={2}
-                className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-violet-500"
-              />
-            </label>
-          </div>
-        ))}
-      </div>
-      <div className="grid gap-3 md:grid-cols-2">
-        <label className="grid gap-1 text-sm">
-          Modèle WhatsApp annulation
-          <input value={recovery.cancelTemplate} onChange={(event) => patch({ cancelTemplate: event.target.value })} onBlur={onSave} className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500" />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Modèle WhatsApp No show
-          <input value={recovery.noShowTemplate} onChange={(event) => patch({ noShowTemplate: event.target.value })} onBlur={onSave} className="h-11 rounded-2xl border border-slate-200 px-3 text-sm font-semibold outline-none focus:border-violet-500" />
-        </label>
-      </div>
-      <label className="grid gap-1 text-sm">
-        Instructions
-        <textarea value={recovery.instructions} onChange={(event) => patch({ instructions: event.target.value })} onBlur={onSave} rows={3} className="rounded-2xl border border-slate-200 px-3 py-2 text-sm font-medium outline-none focus:border-violet-500" />
-      </label>
       <ToggleRow
         title="Avantages commerciaux autorisés"
         hint="Utilisés seulement si le motif est le prix, dans les plafonds ci-dessous."

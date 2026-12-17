@@ -394,7 +394,13 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
       const conversations = claimed.map((row) => ({
         ...(row.data && typeof row.data === "object" ? row.data : {}),
         centerId: String(center.id),
+        conversationKey: row.conversation_key,
       }));
+      const { deliverDueAutomations } = require("./automation-send");
+      await deliverDueAutomations(supabase, { ...center, settings: head.settings }, conversations, now);
+      for (const conversation of conversations) {
+        delete conversation.conversationKey;
+      }
       const preloaded = {
         pilot: true,
         settings: head.settings,

@@ -2,6 +2,7 @@ const { conversationCabinId, isSlotBusy, matchProposedSlot, visitDurationMinutes
 const { isConfirmingOfferedTime, offeredSlots } = require("../conversation");
 const { euros, quoteDeposit } = require("../../../lib/online-deposit");
 const { serviceForOffer } = require("./policy");
+const { wantsConfirm } = require("./confirmation");
 
 const CHECKING_REPLY =
   "Parfait, je vérifie le créneau dont nous avions parlé et je reviens vers vous tout de suite 😊";
@@ -41,6 +42,10 @@ function bookingIntent({ policy, text, conversation, slots, appointments, seya, 
   }
   if (!policy?.canBook) {
     return { book: false, reason: "mission" };
+  }
+  const clock = /\b\d{1,2}\s*h\d{0,2}\b/.test(String(text || "").toLowerCase());
+  if (wantsConfirm(text) && (conversation?.bookedSlot?.date || !clock)) {
+    return { book: false, reason: "presence" };
   }
   const pool = offeredSlots(conversation);
   const view = { ...(conversation || {}), proposedSlots: pool };

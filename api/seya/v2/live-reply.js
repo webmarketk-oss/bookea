@@ -123,6 +123,7 @@ async function tryLiveV2Reply({
       status: "RDV confirmé",
       date: result.confirmation.appointment?.date || "",
       time: result.confirmation.appointment?.time || "",
+      appointmentId: result.confirmation.appointment?.id || "",
     }
     : null;
   const outgoing = described.reason === "taken"

@@ -14,7 +14,8 @@ import { getActiveCenterContext } from "@/lib/center-access";
 import { settingsWithRememberedHours } from "@/lib/center-hours";
 import { leadStatusAfterAgendaBooking } from "@/lib/appointment-lead-status";
 import { normalizeLeadStatus } from "@/lib/lead-statuses";
-import { closeSeyaThreadsForBookedLead } from "@/lib/seya-close-booking";
+import { closeSeyaThreadsForBookedLead, enqueueSeyaSync } from "@/lib/seya-close-booking";
+import { requestSeyaAutomation } from "@/lib/seya-automation-notify";
 import { createClient } from "@/lib/supabase";
 import type { Appointment, AppointmentStatus, Cabin, Practitioner } from "@/types/agenda";
 
@@ -202,10 +203,14 @@ export async function createCrmAppointment(appointment: Appointment) {
     throw new Error(error.message);
   }
 
-  return withSavedAppointmentIdentity(
+  const saved = withSavedAppointmentIdentity(
     toAppointment(data as unknown as AppointmentRow),
     positioned,
   );
+  if (isBookableAppointment(positioned)) {
+    notifyAppointmentAutomation(supabase, links.centerId, links.leadId, saved.id);
+  }
+  return saved;
 }
 
 export function isPersistedAppointmentId(id: string) {
@@ -230,24 +235,24 @@ async function appointmentMoveHistoryFields(
   appointment: Appointment,
 ) {
   if (!isPersistedAppointmentId(appointment.id)) {
-    return {};
+    return { fields: {}, previous: null as AppointmentSnapshot | null };
   }
 
   const { data } = await supabase
     .from("appointments")
-    .select("appointment_date,starts_at,origin,notes,status_history,confirmation_token_slot")
+    .select("appointment_date,starts_at,origin,notes,status,status_history,confirmation_token_slot")
     .eq("id", appointment.id)
     .maybeSingle();
 
   if (!data) {
-    return {};
+    return { fields: {}, previous: null as AppointmentSnapshot | null };
   }
 
   const previousDate = String(data.appointment_date || "").slice(0, 10);
   const previousStart = String(data.starts_at || "").slice(0, 5);
 
   if (previousDate === appointment.date && previousStart === appointment.start) {
-    return {};
+    return { fields: {}, previous: data };
   }
 
   const notes = String(data.notes || appointment.notes || "");
@@ -262,17 +267,37 @@ async function appointmentMoveHistoryFields(
   const history = Array.isArray(data.status_history) ? data.status_history : [];
 
   return {
-    status_history: [
-      ...history,
-      {
-        at: new Date().toISOString(),
-        source,
-        action: "move",
-        from: `${previousDate}|${previousStart}`,
-        to: `${appointment.date}|${appointment.start}`,
-      },
-    ].slice(-30),
+    fields: {
+      status_history: [
+        ...history,
+        {
+          at: new Date().toISOString(),
+          source,
+          action: "move",
+          from: `${previousDate}|${previousStart}`,
+          to: `${appointment.date}|${appointment.start}`,
+        },
+      ].slice(-30),
+    },
+    previous: data,
   };
+}
+
+type AppointmentSnapshot = {
+  appointment_date?: string | null;
+  starts_at?: string | null;
+  status?: string | null;
+};
+
+function notifyAppointmentAutomation(
+  supabase: SupabaseClient,
+  centerId: string,
+  leadId: string | null,
+  appointmentId: string,
+) {
+  enqueueSeyaSync(centerId, "automation", () =>
+    requestSeyaAutomation(supabase, { centerId, leadId, appointmentId }),
+  );
 }
 
 export async function updateCrmAppointment(appointment: Appointment) {
@@ -284,12 +309,26 @@ export async function updateCrmAppointment(appointment: Appointment) {
     .from("appointments")
     .update({
       ...toAppointmentFields(positioned, links),
-      ...moveHistory,
+      ...moveHistory.fields,
     })
     .eq("id", positioned.id);
 
   if (error) {
     throw new Error(error.message);
+  }
+  if (!isBookableAppointment(positioned)) {
+    return;
+  }
+  const previous = moveHistory.previous;
+  const nextStatus = toAppointmentStatusValue(positioned.status);
+  const slotChanged = Boolean(
+    previous &&
+      (String(previous.appointment_date || "").slice(0, 10) !== positioned.date ||
+        String(previous.starts_at || "").slice(0, 5) !== positioned.start),
+  );
+  const statusChanged = Boolean(previous && String(previous.status || "") !== String(nextStatus || ""));
+  if (!previous || slotChanged || statusChanged) {
+    notifyAppointmentAutomation(supabase, links.centerId, links.leadId, positioned.id);
   }
 }
 

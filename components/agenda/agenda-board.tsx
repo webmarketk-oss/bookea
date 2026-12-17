@@ -5817,11 +5817,9 @@ async function notifyCreatedAppointment(
       "appointment_confirmation",
     );
     notices.push(
-      confirmation.skipped
-        ? "Cette prestation est suivie par Seya : le SMS automatique ne part pas."
-        : confirmation.ok
-          ? "SMS de confirmation envoyé."
-          : "Le SMS de confirmation n'a pas pu partir.",
+      confirmation.ok && !confirmation.skipped
+        ? "SMS de confirmation envoyé."
+        : "Le SMS de confirmation n'a pas pu partir.",
     );
   }
 
@@ -5928,11 +5926,9 @@ async function sendAppointmentConfirmations(
       "appointment_confirmation",
     );
     notices.push(
-      confirmation.skipped
-        ? "Cette prestation est suivie par Seya : le SMS automatique ne part pas."
-        : confirmation.ok
-          ? "SMS de confirmation envoyé."
-          : "Le SMS de confirmation n'a pas pu partir.",
+      confirmation.ok && !confirmation.skipped
+        ? "SMS de confirmation envoyé."
+        : "Le SMS de confirmation n'a pas pu partir.",
     );
   }
 

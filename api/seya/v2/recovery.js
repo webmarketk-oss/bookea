@@ -17,23 +17,60 @@ function clampInt(value, min, max, fallback) {
   return Math.min(max, Math.max(min, number));
 }
 
+const DEFAULT_DAYS = [1, 3];
+
+function followupLine(row, fallbackDay) {
+  const source = row && typeof row === "object" ? row : {};
+  return {
+    afterDays: clampInt(source.afterDays, 1, 365, fallbackDay),
+    message: String(source.message || "").trim().slice(0, 500),
+    template: String(source.template || "").trim().slice(0, 80),
+  };
+}
+
+function twoFollowups(rows, fallbackTemplate) {
+  const source = (Array.isArray(rows) ? rows : []).filter((row) => row && typeof row === "object");
+  const shared = String(fallbackTemplate || "").trim().slice(0, 80);
+  return [0, 1].map((index) => {
+    const line = followupLine(source[index], DEFAULT_DAYS[index]);
+    return { ...line, template: line.template || shared };
+  });
+}
+
+function channelText(source, key, fallback) {
+  if (Object.prototype.hasOwnProperty.call(source, key)) {
+    return String(source[key] || "").trim().slice(0, 2000);
+  }
+  return String(fallback || "").trim().slice(0, 2000);
+}
+
 function normalizeRecovery(raw) {
   const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const rows = Array.isArray(source.followups) ? source.followups : [];
+  const sharedRows = Array.isArray(source.followups) ? source.followups : [];
+  const sharedTemplate = String(source.cancelTemplate || "").trim().slice(0, 80);
+  const noShowTemplate = String(source.noShowTemplate || "").trim().slice(0, 80);
+  const cancelFollowups = twoFollowups(
+    Array.isArray(source.cancelFollowups) ? source.cancelFollowups : sharedRows,
+    sharedTemplate,
+  );
+  const noShowFollowups = Array.isArray(source.noShowFollowups)
+    ? twoFollowups(source.noShowFollowups, noShowTemplate)
+    : twoFollowups(sharedRows, noShowTemplate || sharedTemplate);
+  const sharedInstructions = String(source.instructions || "").trim().slice(0, 2000);
+  const cancelInstructions = channelText(source, "cancelInstructions", sharedInstructions);
+  const noShowInstructions = channelText(source, "noShowInstructions", sharedInstructions);
   return {
     cancelEnabled: source.cancelEnabled === true,
     noShowEnabled: source.noShowEnabled === true,
-    maxCount: clampInt(source.maxCount, 1, 3, 2),
-    followups: [1, 3, 7].map((fallback, index) => {
-      const row = rows[index] && typeof rows[index] === "object" ? rows[index] : {};
-      return {
-        afterDays: clampInt(row.afterDays, 1, 365, fallback),
-        message: String(row.message || "").trim().slice(0, 500),
-      };
-    }),
-    instructions: String(source.instructions || "").trim().slice(0, 2000),
-    cancelTemplate: String(source.cancelTemplate || "").trim().slice(0, 80),
-    noShowTemplate: String(source.noShowTemplate || "").trim().slice(0, 80),
+    maxCount: 2,
+    followups: cancelFollowups,
+    cancelFollowups,
+    noShowFollowups,
+    instructions: cancelInstructions,
+    cancelInstructions,
+    noShowInstructions,
+    cancelTemplate: cancelFollowups[0].template || sharedTemplate,
+    noShowTemplate: noShowFollowups[0].template || noShowTemplate,
     advantagesAllowed: source.advantagesAllowed === true,
     maxDiscountPercent: clampInt(source.maxDiscountPercent, 0, 100, 0),
     freeSessions: clampInt(source.freeSessions, 0, 20, 0),
@@ -73,6 +110,13 @@ function absenceReason(text) {
     return "besoin";
   }
   return "non_precisee";
+}
+
+function leadThread(text, history) {
+  const earlier = (Array.isArray(history) ? history : [])
+    .filter((item) => !item?.author || item.author === "lead")
+    .map((item) => item?.text);
+  return [text, ...earlier].filter(Boolean).join("\n");
 }
 
 function lastLeadAt(history) {
@@ -115,6 +159,7 @@ function decideRecovery({
   timeZone,
   serviceId,
   automationServices,
+  refused,
 }) {
   const raw = recovery && typeof recovery === "object" ? recovery : {};
   const rules = normalizeRecovery(recovery);
@@ -150,20 +195,22 @@ function decideRecovery({
   if (newAppointmentRecorded) {
     return { ...base, reason: "rdv_pris", replyHint: "Un nouveau rendez-vous est enregistré. Les relances s'arrêtent." };
   }
-  const thread = [text, ...(Array.isArray(history) ? history.map((item) => item?.text) : [])].join("\n");
-  if (isStop(thread) || isRefusal(text)) {
+  const thread = leadThread(text, history);
+  if (refused === true || isStop(thread) || isRefusal(thread)) {
     return { ...base, reason: "stop", replyHint: "Le prospect refuse ou demande l'arrêt. Aucune relance." };
   }
-  const count = clampInt(sentCount, 0, 3, 0);
-  if (count >= rules.maxCount) {
+  const sequence = channelKind === "no_show" ? rules.noShowFollowups : rules.cancelFollowups;
+  const count = clampInt(sentCount, 0, 2, 0);
+  if (count >= sequence.length) {
     return { ...base, reason: "plafond", replyHint: "Le nombre maximal de relances de ce centre est atteint." };
   }
   if (duplicate) {
     return { ...base, reason: "doublon", replyHint: "Cette relance est déjà prévue. Elle ne part pas une seconde fois." };
   }
-  const step = rules.followups[Math.min(count, rules.followups.length - 1)];
+  const step = sequence[count];
   const dueAt = dueAfter(now, step.afterDays, timeZone);
-  const template = channelKind === "no_show" ? rules.noShowTemplate : rules.cancelTemplate;
+  const template = String(step.template || (channelKind === "no_show" ? rules.noShowTemplate : rules.cancelTemplate) || "").trim();
+  const instructions = channelKind === "no_show" ? rules.noShowInstructions : rules.cancelInstructions;
   const leadAt = lastLeadAt(history);
   const withinWindow = leadAt > 0 && (now instanceof Date ? now : new Date()).getTime() - leadAt < 24 * 60 * 60 * 1000;
   const channel = withinWindow ? "session" : "template";
@@ -174,7 +221,7 @@ function decideRecovery({
       replyHint: "La fenêtre WhatsApp est fermée et ce centre n'a pas de modèle pour cette relance.",
     };
   }
-  const motive = absenceReason(thread);
+  const motive = absenceReason(leadThread(text, history));
   const offered = realSlots(slots);
   let advantage = null;
   if (rules.advantagesAllowed && motive === "prix") {
@@ -185,7 +232,7 @@ function decideRecovery({
         freeSessions: rules.freeSessions,
         perks: rules.perks,
         stackAdvantages: rules.stackAdvantages,
-        followups: rules.followups,
+        followups: sequence,
       },
       text,
       proposal: { kind: "discount", percent: 50 },
@@ -200,7 +247,8 @@ function decideRecovery({
     offered.length ? `Créneaux réels : ${offered.map((slot) => slot.label).join(", ")}.` : "Aucun créneau réel disponible à proposer.",
     depositRequired ? (rules.depositCondition || "Un acompte est exigé avant de reposer le rendez-vous.") : "",
     advantage?.label ? `Avantage autorisé : ${advantage.label}.` : "Aucun avantage automatique.",
-    step.message || rules.instructions,
+    step.message,
+    instructions,
   ].filter(Boolean);
   return {
     ...base,
@@ -237,6 +285,7 @@ function selectRecoveryDue(rows, now = new Date(), allowedCenterIds) {
 
 module.exports = {
   decideRecovery,
+  dueAfter,
   normalizeRecovery,
   selectRecoveryDue,
 };

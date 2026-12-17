@@ -28,6 +28,10 @@ function templateSlotRolesFromText(text) {
       )
     ) {
       role = "centerName";
+    } else if (/(?:rendez-vous|rdv|prevu|confirmez(?: votre)?|(?:^|\s)(?:le|du)|date)\s*$/.test(before)) {
+      role = "date";
+    } else if (/(?:(?:^|\s)a|heure)\s*$/.test(before)) {
+      role = "time";
     } else if (
       /(offre|soin|demande pour( notre| votre| l'| le| la| les)?|pour notre|pour votre|indique|concernant|interesse(e)? par)\s*$/.test(
         before,
@@ -60,6 +64,8 @@ function previewTemplateBody(text, offerLabel) {
     firstName: "[prénom]",
     centerName: "[centre]",
     treatment: String(offerLabel || "").trim() || "[offre]",
+    date: "[date]",
+    time: "[heure]",
   };
   const indexes = [...source.matchAll(/\{\{(\d+)\}\}/g)].map((item) => Number(item[1]));
   const count = indexes.length ? Math.max(...indexes) : 0;

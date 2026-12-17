@@ -24,3 +24,13 @@ test("modèle avec prénom : l’ordre classique reste prénom, centre, offre", 
   assert.match(preview, /du centre \[centre\]/);
   assert.match(preview, /notre offre bilan laser \+ test offerts/);
 });
+
+test("confirmation_rdv : la date et l'heure ont leur place, le centre reste le centre", () => {
+  const preview = previewTemplateBody(
+    "Bonjour {{1}}, confirmez votre rendez-vous du {{2}} à {{3}} chez {{4}}.",
+    "bilan",
+  );
+  assert.match(preview, /Bonjour \[prénom\]/);
+  assert.match(preview, /du \[date\] à \[heure\]/);
+  assert.match(preview, /chez \[centre\]/);
+});

@@ -16,7 +16,6 @@ const {
   storeIncomingSms,
   withConfirmationLink,
 } = require("./brevo");
-const { seyaOwnsConfirmation } = require("./seya-confirmation-guard");
 const { ensureSeyaQuotaProtection } = require("../seya/protect-quota-install");
 const { acquireRuntimeLock, releaseRuntimeLock } = require("../seya/runtime-lock");
 
@@ -109,7 +108,7 @@ module.exports = async function handler(req, res) {
     const { data: centers, error } = await supabase
       .from("centers")
       .select(
-        "id,name,sms:settings->sms,automation:settings->seya->automationServices,confirmation:settings->seya->confirmation,modules:settings->seya->modules",
+        "id,name,sms:settings->sms",
       );
 
     if (error) {
@@ -232,28 +231,6 @@ module.exports = async function handler(req, res) {
             status: "cancelled",
             cancelledAt: new Date().toISOString(),
             reason: "client_opt_out",
-          });
-          cancelled += 1;
-          continue;
-        }
-
-        if (
-          seyaOwnsConfirmation(
-            {
-              seya: {
-                automationServices: center.automation,
-                confirmation: center.confirmation,
-                modules: center.modules,
-              },
-            },
-            appointment.service_id,
-          )
-        ) {
-          nextJobs.push({
-            ...job,
-            status: "cancelled",
-            cancelledAt: new Date().toISOString(),
-            reason: "seya_confirmation",
           });
           cancelled += 1;
           continue;

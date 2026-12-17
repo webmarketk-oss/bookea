@@ -52,6 +52,7 @@ export type SeyaMission =
 export type SeyaRelance = {
   afterDays: number;
   message: string;
+  template?: string;
 };
 
 export const SEYA_MISSION_OPTIONS: Array<{
@@ -154,7 +155,11 @@ export type SeyaRecovery = {
   noShowEnabled: boolean;
   maxCount: number;
   followups: SeyaRelance[];
+  cancelFollowups: SeyaRelance[];
+  noShowFollowups: SeyaRelance[];
   instructions: string;
+  cancelInstructions: string;
+  noShowInstructions: string;
   cancelTemplate: string;
   noShowTemplate: string;
   advantagesAllowed: boolean;
@@ -225,6 +230,8 @@ export type SeyaConfirmation = {
   allowReschedule: boolean;
   allowCancel: boolean;
   cancelIfUnanswered: boolean;
+  notifyCancelEmail: boolean;
+  notifyMoveEmail: boolean;
 };
 
 export type SeyaAutomationServices = {

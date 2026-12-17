@@ -9,6 +9,7 @@ function database({
   appointments = [],
   rooms,
   practitioners,
+  leadStatus = "Qualifié",
 } = {}) {
   const storedAppointments = appointments.map((row) => ({ ...row }));
   const written = [];
@@ -57,7 +58,7 @@ function database({
       };
       function answer() {
         if (state.table === "leads" && state.action === "select") {
-          return { data: [{ id: "lead-1", client_id: "client-1", status: "Qualifié" }], error: null };
+          return { data: [{ id: "lead-1", client_id: "client-1", status: leadStatus }], error: null };
         }
         if (state.table === "leads" && state.action === "update") {
           return { data: crmFail ? [] : [{ id: "lead-1" }], error: null };
@@ -177,6 +178,73 @@ test("un déplacement raté conserve le rendez-vous initial", async () => {
   assert.equal(db.appointments[0].starts_at, "18:00");
   assert.equal(db.appointments[0].appointment_date, "2026-12-17");
   assert.equal(db.written.some((item) => item.table === "appointments" && item.row), false);
+});
+
+test("un déplacement met à jour le même rendez-vous et le CRM avant l'e-mail", async () => {
+  const db = database({
+    leadStatus: "RDV confirmé",
+    appointments: [{
+      id: "appt-1",
+      lead_id: "lead-1",
+      appointment_date: "2026-12-17",
+      starts_at: "18:00",
+      duration_minutes: 45,
+      status: "confirmed",
+      room_id: "room-1",
+      practitioner_id: "pro-1",
+      notes: "RDV Seya",
+    }],
+  });
+  const saved = await handler.bookSeyaAppointment(
+    db,
+    "institut-aurore",
+    { leadId: "lead-1", status: "RDV confirmé" },
+    { leadId: "lead-1", qualification: { need: "Soin visage" } },
+    { date: "2026-12-18", time: "11:00", label: "ven. 18/12 à 11h00", duration: 45 },
+    { seyaMission: "book", confirmation: { allowReschedule: true } },
+    { date: "2026-12-17", time: "18:00" },
+  );
+  assert.equal(saved.moved, true);
+  assert.equal(saved.crmPending, false);
+  assert.equal(saved.appointmentId, "appt-1");
+  assert.equal(saved.previousSlot.date, "2026-12-17");
+  assert.equal(saved.previousSlot.time, "18:00");
+  assert.equal(db.appointments.length, 1);
+  assert.equal(db.appointments[0].id, "appt-1");
+  assert.equal(db.appointments[0].starts_at, "11:00");
+  assert.equal(db.appointments[0].appointment_date, "2026-12-18");
+  assert.equal(db.appointments[0].room_id, "room-1");
+  assert.equal(db.appointments[0].practitioner_id, "pro-1");
+  const leadUpdate = db.written.find((item) => item.table === "leads" && item.update);
+  assert.equal(leadUpdate.update.status, undefined);
+  const event = db.written.find((item) => item.table === "lead_events");
+  assert.equal(event.row.center_id, "institut-aurore");
+  assert.match(event.row.note, /déplacé/);
+  assert.ok(event.row.created_at);
+  const blocked = database({
+    leadStatus: "RDV confirmé",
+    crmFail: true,
+    appointments: [{
+      id: "appt-1",
+      lead_id: "lead-1",
+      appointment_date: "2026-12-17",
+      starts_at: "18:00",
+      duration_minutes: 45,
+      status: "confirmed",
+      room_id: "room-1",
+    }],
+  });
+  const pending = await handler.bookSeyaAppointment(
+    blocked,
+    "institut-aurore",
+    { leadId: "lead-1" },
+    { leadId: "lead-1" },
+    { date: "2026-12-18", time: "11:00", duration: 45 },
+    { seyaMission: "book" },
+    { date: "2026-12-17", time: "18:00" },
+  );
+  assert.equal(pending.moved, true);
+  assert.equal(pending.crmPending, true);
 });
 
 test("un créneau déjà posé n'est pas réécrit ni renvoyé", async () => {

@@ -301,7 +301,7 @@ export async function scheduleAppointmentReminderSms(input: {
     remainingCredits: result.remainingCredits ?? null,
     scheduled: result.scheduled,
     sendAt: result.sendAt ?? null,
-    skipped: result.skipped === true || result.reason === "seya_confirmation",
+    skipped: result.skipped === true,
   } satisfies SendSmsResult;
 }
 

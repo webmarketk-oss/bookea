@@ -1,10 +1,10 @@
 /**
  * Confirmation de présence, centre par centre.
- * Le calcul d'échéance filtre une liste déjà chargée par la file existante.
- * Il ne lit pas l'agenda, n'ajoute pas de cron et n'est pas appelé par le cron de production.
+ * Le cron réveille seulement les conversations déjà datées. Il ne relit pas le planning.
+ * La date et l'heure d'un modèle se lisent sur la ligne d'agenda au moment de l'envoi.
  * Un rendez-vous sans réponse reste en place, sauf autorisation explicite du centre.
  * Seule une prestation cochée par son identifiant peut recevoir cette confirmation.
- * Un envoi déjà parti en SMS ou WhatsApp pour le même rendez-vous et la même étape est ignoré.
+ * Le SMS habituel continue. Seul un accusé WhatsApp déjà envoyé pour la même étape est ignoré.
  */
 const { wallTimeToUtcIso } = require("../../../lib/center-timezone");
 const { cleanServiceId, serviceAllowed } = require("./automation-services");
@@ -71,6 +71,8 @@ function normalizeConfirmation(raw) {
     allowReschedule: source.allowReschedule === true,
     allowCancel: source.allowCancel === true,
     cancelIfUnanswered: source.cancelIfUnanswered === true,
+    notifyCancelEmail: source.notifyCancelEmail === true || (source.notifyCancelEmail !== false && source.allowCancel === true),
+    notifyMoveEmail: source.notifyMoveEmail === true || (source.notifyMoveEmail !== false && source.allowReschedule === true),
   };
 }
 
@@ -279,8 +281,7 @@ function noticeCovers(notices, receipts, appointmentId, step, hours) {
     if (!item || String(item.appointmentId || "") !== String(appointmentId || "")) {
       return false;
     }
-    const channel = String(item.channel || "");
-    if (channel !== "sms" && channel !== "whatsapp") {
+    if (String(item.channel || "") !== "whatsapp") {
       return false;
     }
     if (item.dedupeKey === key || String(item.step || "") === step) {
@@ -436,7 +437,7 @@ function decideConfirmation(input = {}) {
   }
 
   const step = input.step === "second" || (input.step !== "first" && Number(input.sentCount) > 0) ? "second" : "first";
-  if (alreadyConfirmed(appointment)) {
+  if (alreadyConfirmed(appointment) || input.confirmationState === "confirmed") {
     return { ...base, reason: "deja_confirme", step, confirmed: true, crmStatus: "RDV confirmé", agendaStatus: "confirmed" };
   }
   if (step === "second" && (!rules.secondReminder || Number(input.sentCount) < 1)) {
@@ -492,6 +493,213 @@ function selectConfirmationDue(rows, now = new Date(), allowedCenterIds) {
   });
 }
 
+const MONTHS = [
+  "janvier",
+  "février",
+  "mars",
+  "avril",
+  "mai",
+  "juin",
+  "juillet",
+  "août",
+  "septembre",
+  "octobre",
+  "novembre",
+  "décembre",
+];
+
+function agendaClock(row) {
+  if (!row || typeof row !== "object") {
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(row, "appointment_date") || !Object.prototype.hasOwnProperty.call(row, "starts_at")) {
+    return null;
+  }
+  const date = String(row.appointment_date || "").slice(0, 10);
+  const time = String(row.starts_at || "").slice(0, 5);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+    return null;
+  }
+  return { date, time };
+}
+
+function formatAgendaDate(date) {
+  const [year, month, day] = date.split("-").map(Number);
+  return `${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+function formatAgendaTime(time) {
+  const [hour, minute] = time.split(":");
+  return minute === "00" ? `${Number(hour)}h` : `${Number(hour)}h${minute}`;
+}
+
+function confirmationTemplateVars(row, options = {}) {
+  if (!options.allowClosed && /annul|cancel|no_show|noshow/i.test(String(row?.status || ""))) {
+    return null;
+  }
+  const clock = agendaClock(row);
+  if (!clock) {
+    return null;
+  }
+  return {
+    date: formatAgendaDate(clock.date),
+    time: formatAgendaTime(clock.time),
+    appointmentId: String(row.id || ""),
+  };
+}
+
+function usesConfirmationAgenda(template, extras = {}) {
+  const name = String(template?.name || "").trim().toLowerCase();
+  const asked = String(extras.templateName || extras.confirmationTemplate || "").trim().toLowerCase();
+  if (name === "confirmation_rdv") {
+    return true;
+  }
+  const purpose = String(extras.purpose || "");
+  if (purpose === "recovery" && !extras.appointmentId) {
+    return false;
+  }
+  return (purpose === "confirmation" || purpose === "recovery") && Boolean(name) && (!asked || name === asked);
+}
+
+async function readAgendaAppointment(supabase, centerId, appointmentId) {
+  const center = String(centerId || "").trim();
+  const id = String(appointmentId || "").trim();
+  if (!supabase || !center || !id) {
+    return null;
+  }
+  const { data, error } = await supabase
+    .from("appointments")
+    .select("id,appointment_date,starts_at,status")
+    .eq("id", id)
+    .eq("center_id", center)
+    .maybeSingle();
+  if (error || !data) {
+    return null;
+  }
+  return data;
+}
+
+async function confirmationVarsAtSend(extras = {}) {
+  const row = await readAgendaAppointment(extras.supabase, extras.centerId, extras.appointmentId);
+  const filled = confirmationTemplateVars(row, { allowClosed: extras.purpose === "recovery" });
+  if (!filled) {
+    return { ok: false, vars: null };
+  }
+  return { ok: true, vars: filled };
+}
+
+function nextConfirmationReminderAt(row, rules, timeZone = "Europe/Paris") {
+  const clock = agendaClock(row);
+  if (!clock || /annul|cancel/i.test(String(row?.status || ""))) {
+    return "";
+  }
+  const start = Date.parse(wallTimeToUtcIso(`${clock.date}T${clock.time}:00`, timeZone || "Europe/Paris") || "");
+  if (!Number.isFinite(start)) {
+    return "";
+  }
+  return confirmationDueAt(start, rules, timeZone) || secondReminderDueAt(start, rules, timeZone);
+}
+
+function filterReminderList(list, appointmentId) {
+  if (!Array.isArray(list)) {
+    return undefined;
+  }
+  const id = String(appointmentId || "");
+  const kept = list.filter((item) => !id || String(item?.appointmentId || item?.appointment_id || "") !== id);
+  return kept.length ? kept : undefined;
+}
+
+function reminderMemory(memory, appointmentId, mode) {
+  if (!memory || typeof memory !== "object") {
+    return undefined;
+  }
+  const next = { ...memory };
+  const notices = filterReminderList(memory.confirmationNotices, appointmentId);
+  const receipts = filterReminderList(memory.confirmationReceipts, appointmentId);
+  if (notices) {
+    next.confirmationNotices = notices;
+  } else {
+    delete next.confirmationNotices;
+  }
+  if (receipts) {
+    next.confirmationReceipts = receipts;
+  } else {
+    delete next.confirmationReceipts;
+  }
+  if (memory.confirmation && typeof memory.confirmation === "object") {
+    next.confirmation = {
+      ...memory.confirmation,
+      sent: 0,
+      state: "",
+      confirmed: false,
+      rescheduled: mode === "move" ? true : memory.confirmation.rescheduled === true,
+    };
+  }
+  return next;
+}
+
+function rescheduleConfirmationReminder(conversation, row, rules, timeZone = "Europe/Paris") {
+  const next = { ...(conversation || {}) };
+  const id = String(row?.id || "");
+  delete next.confirmationDueAt;
+  delete next.confirmationReminder;
+  const notices = filterReminderList(next.confirmationNotices, id);
+  const receipts = filterReminderList(next.confirmationReceipts, id);
+  if (notices) {
+    next.confirmationNotices = notices;
+  } else {
+    delete next.confirmationNotices;
+  }
+  if (receipts) {
+    next.confirmationReceipts = receipts;
+  } else {
+    delete next.confirmationReceipts;
+  }
+  const memory = reminderMemory(next.v2Memory, id, "move");
+  if (memory) {
+    next.v2Memory = memory;
+  } else {
+    delete next.v2Memory;
+  }
+  const due = id ? nextConfirmationReminderAt(row, rules, timeZone) : "";
+  if (id && due) {
+    next.confirmationDueAt = due;
+    next.confirmationReminder = { appointmentId: id, dueAt: due };
+  }
+  return next;
+}
+
+function dropConfirmationReminder(conversation, appointmentId) {
+  const next = { ...(conversation || {}) };
+  const current = String(next.confirmationReminder?.appointmentId || "");
+  const wanted = String(appointmentId || "");
+  if (wanted && current && current !== wanted) {
+    return next;
+  }
+  const id = wanted || current;
+  delete next.confirmationDueAt;
+  delete next.confirmationReminder;
+  const notices = filterReminderList(next.confirmationNotices, id);
+  const receipts = filterReminderList(next.confirmationReceipts, id);
+  if (notices) {
+    next.confirmationNotices = notices;
+  } else {
+    delete next.confirmationNotices;
+  }
+  if (receipts) {
+    next.confirmationReceipts = receipts;
+  } else {
+    delete next.confirmationReceipts;
+  }
+  const memory = reminderMemory(next.v2Memory, id, "cancel");
+  if (memory) {
+    next.v2Memory = memory;
+  } else {
+    delete next.v2Memory;
+  }
+  return next;
+}
+
 function stampConfirmationDue(row, rules, timeZone) {
   const source = row && typeof row === "object" ? row : {};
   const appointmentAt = source.appointmentAt || source.appointment?.at || "";
@@ -526,10 +734,17 @@ function confirmationStatsFromConversations(conversations) {
 module.exports = {
   confirmationDueAt,
   confirmationStatsFromConversations,
+  confirmationTemplateVars,
+  confirmationVarsAtSend,
   decideConfirmation,
+  dropConfirmationReminder,
   isStop,
+  wantsConfirm,
   normalizeConfirmation,
+  readAgendaAppointment,
+  rescheduleConfirmationReminder,
   secondReminderDueAt,
   selectConfirmationDue,
   stampConfirmationDue,
+  usesConfirmationAgenda,
 };

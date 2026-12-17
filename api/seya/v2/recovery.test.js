@@ -80,7 +80,11 @@ test("un refus, un plafond, un doublon ou un centre éteint n'envoient rien", ()
   assert.equal(decide({ recovery: rules, text: "On verra.", kind: "cancel", duplicate: true }).reason, "doublon");
   assert.equal(decide({ recovery: { cancelEnabled: false }, text: "J'annule.", kind: "cancel" }).reason, "disabled");
   const withoutTemplate = decide({
-    recovery: { ...rules, noShowTemplate: "" },
+    recovery: {
+      ...rules,
+      noShowTemplate: "",
+      noShowFollowups: rules.noShowFollowups.map((line) => ({ ...line, template: "" })),
+    },
     text: "Absente.",
     kind: "no_show",
     history: [],
@@ -134,4 +138,125 @@ test("une séance non cochée, ou seulement reconnue par son nom, ne déclenche 
   });
   assert.equal(named.reason, "prestation_non_eligible");
   assert.equal(named.sent, false);
+});
+
+test("annulations et no show ont deux relances par défaut, et chacune garde ses réglages", () => {
+  const fresh = normalizeRecovery({});
+  assert.equal(fresh.cancelFollowups.length, 2);
+  assert.equal(fresh.noShowFollowups.length, 2);
+  assert.equal(fresh.cancelFollowups[2], undefined);
+  assert.deepEqual(fresh.cancelFollowups.map((item) => item.afterDays), [1, 3]);
+  const legacy = normalizeRecovery({
+    maxCount: 2,
+    instructions: "Consigne commune.",
+    followups: [
+      { afterDays: 1, message: "Première." },
+      { afterDays: 3, message: "Deuxième." },
+      { afterDays: 7, message: "" },
+    ],
+  });
+  assert.equal(legacy.cancelFollowups.length, 2);
+  assert.equal(legacy.noShowFollowups.length, 2);
+  assert.equal(legacy.cancelInstructions, "Consigne commune.");
+  const kept = normalizeRecovery({
+    maxCount: 3,
+    followups: [
+      { afterDays: 1, message: "A" },
+      { afterDays: 3, message: "B" },
+      { afterDays: 9, message: "C" },
+    ],
+    cancelTemplate: "tpl_conserve",
+  });
+  assert.equal(kept.cancelFollowups.length, 2);
+  assert.equal(kept.cancelFollowups[0].message, "A");
+  assert.equal(kept.cancelFollowups[1].message, "B");
+  assert.equal(kept.cancelFollowups[0].template, "tpl_conserve");
+  assert.equal(kept.noShowFollowups[0].template, "tpl_conserve");
+  const split = normalizeRecovery({
+    cancelEnabled: true,
+    noShowEnabled: true,
+    cancelFollowups: [
+      { afterDays: 1, message: "Annulation.", template: "tpl_annulation_1" },
+      { afterDays: 4, message: "Suite annulation.", template: "tpl_annulation_2" },
+    ],
+    noShowFollowups: [
+      { afterDays: 2, message: "Absence.", template: "tpl_absence_1" },
+      { afterDays: 6, message: "Suite absence.", template: "tpl_absence_2" },
+    ],
+    cancelInstructions: "Rester douce.",
+    noShowInstructions: "Proposer un bilan.",
+  });
+  const now = new Date("2026-12-16T10:00:00.000Z");
+  const cancel = decide({
+    recovery: split,
+    text: "J'ai eu un imprévu, je dois annuler.",
+    history: [{ author: "lead", text: "Bonjour", at: "2026-12-16T09:00:00.000Z" }],
+    kind: "cancel",
+    now,
+  });
+  const absent = decide({
+    recovery: split,
+    text: "Je n'ai pas pu venir.",
+    history: [{ author: "lead", text: "Oui", at: "2026-12-10T09:00:00.000Z" }],
+    kind: "no_show",
+    now,
+  });
+  assert.match(cancel.replyHint, /Annulation/);
+  assert.match(cancel.replyHint, /Rester douce/);
+  const cancelOutside = decide({
+    recovery: split,
+    text: "J'annule.",
+    history: [{ author: "lead", text: "Bonjour", at: "2026-12-10T09:00:00.000Z" }],
+    kind: "cancel",
+    now,
+  });
+  assert.equal(cancelOutside.template, "tpl_annulation_1");
+  assert.equal(absent.template, "tpl_absence_1");
+  assert.match(absent.replyHint, /Absence/);
+  assert.match(absent.replyHint, /Proposer un bilan/);
+  assert.notEqual(cancel.dueAt, absent.dueAt);
+  const secondCancel = decide({ recovery: split, text: "On verra.", kind: "cancel", sentCount: 1, now });
+  const secondAbsent = decide({ recovery: split, text: "Toujours absente.", kind: "no_show", sentCount: 1, now });
+  assert.equal(secondCancel.template, "tpl_annulation_2");
+  assert.equal(secondAbsent.template, "tpl_absence_2");
+  assert.equal(decide({ recovery: split, text: "On verra.", kind: "cancel", sentCount: 2 }).reason, "plafond");
+  assert.equal(decide({
+    recovery: { ...split, noShowEnabled: false },
+    text: "On verra.",
+    kind: "no_show",
+    sentCount: 0,
+  }).reason, "disabled");
+  assert.notEqual(decide({ recovery: split, text: "On verra.", kind: "cancel", sentCount: 0, now }).reason, "disabled");
+});
+
+test("un refus déjà exprimé ou un rendez-vous repris arrête les relances suivantes", () => {
+  const refused = decide({
+    recovery: rules,
+    text: "Bonjour",
+    history: [{ author: "lead", text: "Non merci, laissez tomber.", at: "2026-12-16T09:00:00.000Z" }],
+    kind: "cancel",
+    now: new Date("2026-12-16T10:00:00.000Z"),
+  });
+  assert.equal(refused.reason, "stop");
+  assert.equal(refused.dueAt, null);
+  const remembered = decide({
+    recovery: rules,
+    text: "Vous pouvez me rappeler ?",
+    kind: "no_show",
+    refused: true,
+    now: new Date("2026-12-16T10:00:00.000Z"),
+  });
+  assert.equal(remembered.reason, "stop");
+  const quoted = decide({
+    recovery: rules,
+    text: "Je veux un autre horaire.",
+    history: [{ author: "seya", text: "Vous pouvez répondre non merci.", at: "2026-12-16T09:00:00.000Z" }],
+    kind: "cancel",
+    now: new Date("2026-12-16T10:00:00.000Z"),
+  });
+  assert.notEqual(quoted.reason, "stop");
+  const whatsapp = fs.readFileSync(require.resolve("../whatsapp.js"), "utf8");
+  const tools = fs.readFileSync(require.resolve("./tools.js"), "utf8");
+  assert.match(whatsapp, /recoveryOpen === true/);
+  assert.match(tools, /recoveryRefused: true/);
 });

@@ -111,3 +111,25 @@ test("modèle sans prénom : chaque {{n}} reçoit la bonne valeur (centre, offre
     ["Isa belle", "Centre Nord", "soin visage"],
   );
 });
+
+test("confirmation_rdv place la date et l'heure de l'agenda dans les bonnes variables", () => {
+  const template = {
+    name: "confirmation_rdv",
+    components: [
+      {
+        type: "BODY",
+        text: "Bonjour {{1}}, confirmez votre rendez-vous du {{2}} à {{3}} chez {{4}}.",
+      },
+    ],
+  };
+  assert.deepEqual(
+    handler.templateParameters(template, {
+      firstName: "Camille",
+      centerName: "Centre Nord",
+      treatment: "bilan",
+      date: "20 décembre 2026",
+      time: "10h30",
+    }),
+    ["Camille", "20 décembre 2026", "10h30", "Centre Nord"],
+  );
+});

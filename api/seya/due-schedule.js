@@ -142,10 +142,41 @@ function startedAtIso(conversation) {
   return ms == null ? null : new Date(ms).toISOString();
 }
 
+function automationWakeAt(conversation) {
+  const times = [];
+  const singles = [conversation?.confirmationReminder?.dueAt, conversation?.recoveryReminder?.dueAt];
+  const lists = [conversation?.confirmationJobs, conversation?.recoveryJobs];
+  for (const value of singles) {
+    times.push(Date.parse(value || ""));
+  }
+  for (const list of lists) {
+    for (const item of Array.isArray(list) ? list : []) {
+      times.push(Date.parse(item?.dueAt || ""));
+    }
+  }
+  const ready = times.filter((value) => Number.isFinite(value));
+  if (!ready.length) {
+    return null;
+  }
+  return new Date(Math.min(...ready)).toISOString();
+}
+
+function earliestIso(left, right) {
+  const a = Date.parse(left || "");
+  const b = Date.parse(right || "");
+  if (!Number.isFinite(a)) {
+    return Number.isFinite(b) ? right : null;
+  }
+  if (!Number.isFinite(b)) {
+    return left;
+  }
+  return a <= b ? left : right;
+}
+
 function scheduleColumns(conversation, now = new Date(), extras = {}) {
   return {
     welcome_due_at: nextWelcomeDueAt(conversation, now, extras),
-    relance_due_at: nextRelanceDueAt(conversation, now, extras),
+    relance_due_at: earliestIso(nextRelanceDueAt(conversation, now, extras), automationWakeAt(conversation)),
     started_at: startedAtIso(conversation),
     list_view: listViewOf(conversation),
     schedule_checked_at: now.toISOString(),
@@ -178,6 +209,7 @@ function selectDue(rows, now = new Date(), allowedCenterIds) {
 }
 
 module.exports = {
+  automationWakeAt,
   isDueRow,
   listViewOf,
   nextRelanceDueAt,

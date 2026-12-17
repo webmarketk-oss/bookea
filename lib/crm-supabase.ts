@@ -44,7 +44,9 @@ import {
 import {
   closeSeyaThreadsForBookedLead,
   closeSeyaThreadsForCrmStatus,
+  enqueueSeyaSync,
 } from "@/lib/seya-close-booking";
+import { requestSeyaAutomation } from "@/lib/seya-automation-notify";
 import { createClient } from "@/lib/supabase";
 import { normalizeLeadStatus } from "@/lib/lead-statuses";
 import {
@@ -1248,6 +1250,7 @@ async function writeCrmLeadStatus(
     lead.id,
     {
       status,
+      updated_at: new Date().toISOString(),
       ...(consumedDueReminder ? { recall_date: null, recall_time: null } : {}),
     },
     { requireRow: true },
@@ -1279,6 +1282,14 @@ async function writeCrmLeadStatus(
     status,
     consumedDueReminder ? null : toDateOnlyIso(lead.reminderDate) || null,
   );
+  if (
+    status !== lead.status &&
+    (status === "Annulation" || status === "No show" || status === "RDV pris" || status === "RDV confirmé")
+  ) {
+    enqueueSeyaSync(centerId, "automation", () =>
+      requestSeyaAutomation(supabase, { centerId, leadId: lead.id }),
+    );
+  }
 }
 
 export async function addCrmLeadActivity(

@@ -236,6 +236,17 @@ async function applyAction(supabase, row, action, source = "client_link") {
       "La cliente a confirmé son rendez-vous depuis le lien SMS.",
     );
 
+    const { applyAutomationEvent } = require("../seya/v2/automation-event");
+    await applyAutomationEvent(supabase, {
+      centerId: row.center_id,
+      appointmentId: row.id,
+      leadId: row.lead_id,
+      kind: "presence",
+      now: new Date(),
+    }).catch((error) => {
+      console.error("[appointments/confirm] whatsapp", error instanceof Error ? error.message : error);
+    });
+
     return "confirmed";
   }
 

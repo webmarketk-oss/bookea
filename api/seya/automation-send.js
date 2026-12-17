@@ -1,0 +1,91 @@
+const { mirrorConversationKey } = require("./conversation-mirror");
+const { prepareAutomationSend } = require("./v2/automation-event");
+const { timezoneForCenter } = require("../../lib/center-timezone");
+
+async function oneAppointment(supabase, centerId, appointmentId) {
+  if (!appointmentId) {
+    return null;
+  }
+  const { data, error } = await supabase
+    .from("appointments")
+    .select("id,center_id,service_id,appointment_date,starts_at,status,client_response")
+    .eq("id", appointmentId)
+    .eq("center_id", centerId)
+    .maybeSingle();
+  if (error) {
+    return null;
+  }
+  return data;
+}
+
+async function deliverDueAutomations(supabase, center, conversations, now = new Date()) {
+  const seya = center?.settings?.seya || {};
+  const zone = timezoneForCenter(center) || "Europe/Paris";
+  const { sendSharedWhatsApp } = require("./whatsapp");
+  let sent = 0;
+  for (const conversation of conversations || []) {
+    const due = [...(conversation.confirmationJobs || []), ...(conversation.recoveryJobs || [])].find((item) => {
+      const at = Date.parse(item?.dueAt || "");
+      return Number.isFinite(at) && at <= now.getTime();
+    });
+    if (!due) {
+      continue;
+    }
+    const appointment = due.appointmentId ? await oneAppointment(supabase, center.id, due.appointmentId) : null;
+    const ready = prepareAutomationSend({ now, seya, conversation, appointment, timeZone: zone });
+    if (!ready.send && ready.reason === "rien") {
+      continue;
+    }
+    let deliveredText = "";
+    if (ready.send) {
+      if (!conversation.phone) {
+        continue;
+      }
+      const result = await sendSharedWhatsApp(conversation.phone, ready.text || "Votre rendez-vous", {
+        supabase,
+        centerId: center.id,
+        appointmentId: ready.appointmentId,
+        templateName: ready.template,
+        purpose: ready.purpose,
+        firstName: conversation.firstName || "",
+        centerName: center.name || "",
+        preferTemplate: ready.purpose === "confirmation",
+      }).catch(() => ({ sent: false }));
+      if (!result?.sent) {
+        continue;
+      }
+      sent += 1;
+      deliveredText = String(result.text || ready.text || "").trim();
+    }
+    const next = { ...conversation };
+    if (Array.isArray(ready.confirmationJobs)) {
+      next.confirmationJobs = ready.confirmationJobs;
+      delete next.confirmationReminder;
+      delete next.confirmationDueAt;
+    }
+    if (Array.isArray(ready.recoveryJobs)) {
+      next.recoveryJobs = ready.recoveryJobs;
+      delete next.recoveryReminder;
+      next.recoveryOpen = ready.recoveryJobs.length > 0;
+    }
+    if (deliveredText) {
+      next.messages = [...(next.messages || []), { author: "seya", text: deliveredText, at: now.toISOString() }];
+    }
+    const key = next.conversationKey || mirrorConversationKey(next);
+    delete next.conversationKey;
+    if (key) {
+      const { error } = await supabase
+        .from("seya_conversations")
+        .update({ data: next })
+        .eq("center_id", center.id)
+        .eq("conversation_key", key);
+      if (error) {
+        continue;
+      }
+    }
+    Object.assign(conversation, next);
+  }
+  return { sent };
+}
+
+module.exports = { deliverDueAutomations };

@@ -1,7 +1,9 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const { bookingIntent } = require("./booking");
-const { cancelOwnedAppointment, notePresence } = require("./agenda-effect");
+const { applyPresenceResult, cancelOwnedAppointment, notePresence, recordSeyaCancellation } = require("./agenda-effect");
 const { keepV2Memory, selectLiveReply, tryLiveV2Reply } = require("./live-reply");
 const { scriptedComplete } = require("./scripted-model");
 const { buildQuoteSheet, serializeQuoteSheet } = require("./quote-sheet");
@@ -90,6 +92,15 @@ test("une acceptation réserve le créneau réel, une question non", () => {
   });
   assert.equal(taken.book, false);
   assert.equal(taken.reason, "taken");
+  const presence = bookingIntent({
+    policy,
+    text: "Je confirme",
+    conversation: { ...conversation, bookedSlot: { date: "2026-12-17", time: "18:00" } },
+    appointments: [],
+    seya: center.settings.seya,
+  });
+  assert.equal(presence.book, false);
+  assert.equal(presence.reason, "presence");
 });
 
 test("WhatsApp enregistre le créneau accepté et ne confirme qu'ensuite", async () => {
@@ -121,13 +132,21 @@ test("une annulation autorisée prépare une seule écriture, sans nouveau rende
   const center = bookCenter();
   center.settings.seya.confirmation = { enabled: true, allowCancel: true, allowReschedule: true };
   center.settings.seya.modules = { manual: { confirmation: true } };
+  center.settings.seya.automationServices = { confirmation: ["11111111-1111-4111-8111-111111111111"] };
   const replied = await tryLiveV2Reply({
     center,
     seya: center.settings.seya,
     conversation: {
       messages: [],
       bookedSlot: { date: "2026-12-17", time: "18:00" },
-      v2Memory: { appointment: { date: "2026-12-17", time: "18:00", status: "confirmed" } },
+      v2Memory: {
+        appointment: {
+          date: "2026-12-17",
+          time: "18:00",
+          status: "confirmed",
+          serviceId: "11111111-1111-4111-8111-111111111111",
+        },
+      },
     },
     text: "Je veux annuler mon rendez-vous",
     appointments: [],
@@ -181,6 +200,235 @@ test("l'annulation et la présence n'écrivent qu'une fois", async () => {
   assert.equal(db.events.length, 1);
 });
 
+test("l'annulation Seya met le prospect du centre en Annulation, pas celui d'un autre centre", async () => {
+  const leads = [
+    { id: "lead-1", center_id: "center-1", status: "RDV pris" },
+    { id: "lead-2", center_id: "center-2", status: "RDV pris" },
+  ];
+  const events = [];
+  function db() {
+    return {
+      from(table) {
+        const filters = [];
+        let patch = null;
+        const api = {
+          update(next) {
+            patch = next;
+            return api;
+          },
+          insert(row) {
+            events.push(row);
+            return Promise.resolve({ error: null });
+          },
+          eq(key, value) {
+            filters.push([key, value]);
+            return api;
+          },
+          select() {
+            return api;
+          },
+          then(resolve, reject) {
+            const id = filters.find((item) => item[0] === "id")?.[1];
+            const centerId = filters.find((item) => item[0] === "center_id")?.[1];
+            const row = leads.find((item) => item.id === id && item.center_id === centerId);
+            if (!row || table !== "leads") {
+              return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+            }
+            Object.assign(row, patch);
+            return Promise.resolve({ data: [{ id: row.id }], error: null }).then(resolve, reject);
+          },
+        };
+        return api;
+      },
+    };
+  }
+  const noted = await recordSeyaCancellation(db(), "center-1", { leadId: "lead-1", status: "RDV pris" }, {
+    date: "2026-12-18",
+    time: "10:00",
+  });
+  const other = await recordSeyaCancellation(db(), "center-1", { leadId: "lead-2", status: "RDV pris" }, {
+    date: "2026-12-18",
+    time: "10:00",
+  });
+  assert.equal(noted.ok, true);
+  assert.equal(leads[0].status, "Annulation");
+  assert.equal(leads[1].status, "RDV pris");
+  assert.equal(other.ok, false);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].center_id, "center-1");
+  assert.equal(events[0].lead_id, "lead-1");
+  assert.ok(events[0].created_at);
+  const locked = await recordSeyaCancellation(db(), "center-1", { leadId: "lead-1", status: "Vendu" }, {
+    date: "2026-12-18",
+    time: "10:00",
+  });
+  assert.equal(locked.reason, "locked");
+  assert.equal(events.length, 1);
+});
+
+test("une confirmation WhatsApp confirme le rendez-vous existant sans en créer un autre", async () => {
+  const appointments = [{
+    id: "rdv-1",
+    lead_id: "lead-1",
+    appointment_date: "2026-12-18",
+    starts_at: "10:00",
+    status: "scheduled",
+    room_id: "cabine-2",
+    practitioner_id: "praticienne-1",
+    deposit_cents: 3000,
+  }];
+  const db = memoryDb(appointments);
+  const noted = await notePresence(
+    db,
+    "center-1",
+    { leadId: "lead-1", status: "RDV pris" },
+    { status: "RDV confirmé", date: "2026-12-18", time: "10:00" },
+    { bookedSlot: { date: "2026-12-18", time: "10:00" } },
+  );
+  assert.equal(noted.applied, true);
+  assert.equal(noted.reason, "saved");
+  assert.equal(appointments.length, 1);
+  assert.equal(appointments[0].id, "rdv-1");
+  assert.equal(appointments[0].status, "confirmed");
+  assert.equal(appointments[0].starts_at, "10:00");
+  assert.equal(appointments[0].appointment_date, "2026-12-18");
+  assert.equal(appointments[0].room_id, "cabine-2");
+  assert.equal(appointments[0].practitioner_id, "praticienne-1");
+  assert.equal(appointments[0].deposit_cents, 3000);
+  assert.equal(db.events.length, 1);
+  assert.equal(db.events[0].table, "lead_events");
+  assert.equal(db.events[0].row.to_value, "RDV confirmé");
+  assert.ok(db.events[0].row.created_at);
+  const synced = applyPresenceResult({
+    status: "RDV pris",
+    confirmationDueAt: "2026-12-17T10:00:00.000Z",
+    v2Memory: { confirmation: { sent: 1 } },
+    bookingState: { appointmentStatus: "scheduled" },
+  }, noted, { status: "RDV confirmé" });
+  assert.equal(synced.status, "RDV confirmé");
+  assert.equal(synced.v2Memory.confirmation.state, "confirmed");
+  assert.equal(synced.v2Memory.confirmation.confirmed, true);
+  assert.equal(synced.bookingState.appointmentStatus, "confirmed");
+  assert.equal(synced.confirmationDueAt, undefined);
+  assert.equal(synced.presencePending, undefined);
+  const source = fs.readFileSync(path.join(__dirname, "../whatsapp.js"), "utf8");
+  assert.match(source, /wantsConfirm\(incoming\.text\)/);
+  assert.match(source, /notePresence\(supabase, center\.id, context, presence, existing\)/);
+  const others = [
+    {
+      id: "rdv-1",
+      lead_id: "lead-1",
+      appointment_date: "2026-12-18",
+      starts_at: "10:00",
+      status: "scheduled",
+      room_id: "cabine-2",
+      practitioner_id: "praticienne-1",
+      deposit_cents: 3000,
+    },
+    {
+      id: "rdv-2",
+      lead_id: "lead-1",
+      appointment_date: "2026-12-19",
+      starts_at: "11:00",
+      status: "scheduled",
+      room_id: "cabine-3",
+      practitioner_id: "praticienne-2",
+      deposit_cents: 0,
+    },
+  ];
+  const picked = await notePresence(
+    memoryDb(others),
+    "center-1",
+    { leadId: "lead-1", status: "RDV pris" },
+    { status: "RDV confirmé", date: "2026-12-18", time: "10:00" },
+    { bookedSlot: { date: "2026-12-18", time: "10:00" } },
+  );
+  assert.equal(picked.applied, true);
+  assert.equal(others.length, 2);
+  assert.equal(others[0].status, "confirmed");
+  assert.equal(others[0].starts_at, "10:00");
+  assert.equal(others[1].status, "scheduled");
+  assert.equal(others[1].starts_at, "11:00");
+  assert.equal(others[1].room_id, "cabine-3");
+  assert.equal(others[1].practitioner_id, "praticienne-2");
+  const empty = [];
+  const missing = await notePresence(
+    memoryDb(empty),
+    "center-1",
+    { leadId: "lead-1", status: "RDV pris" },
+    { status: "RDV confirmé", date: "2026-12-18", time: "10:00" },
+    { bookedSlot: { date: "2026-12-18", time: "10:00" } },
+  );
+  assert.equal(missing.crm, true);
+  assert.equal(missing.agenda, false);
+  assert.equal(empty.length, 0);
+});
+
+test("un échec temporaire d'un côté est repris sans second rendez-vous", async () => {
+  const appointments = [{
+    id: "rdv-1",
+    lead_id: "lead-1",
+    appointment_date: "2026-12-18",
+    starts_at: "10:00",
+    status: "scheduled",
+    room_id: "cabine-2",
+    practitioner_id: "praticienne-1",
+    deposit_cents: 3000,
+  }];
+  const recovered = memoryDb([{ ...appointments[0] }], { updateFailures: 1 });
+  const once = await notePresence(
+    recovered,
+    "center-1",
+    { leadId: "lead-1", status: "RDV pris" },
+    { status: "RDV confirmé", date: "2026-12-18", time: "10:00" },
+    { bookedSlot: { date: "2026-12-18", time: "10:00" } },
+  );
+  assert.equal(once.applied, true);
+  assert.equal(recovered.events.length, 1);
+  assert.equal(once.agenda, true);
+
+  const delayed = memoryDb(appointments, { updateFailures: 2 });
+  const partial = await notePresence(
+    delayed,
+    "center-1",
+    { leadId: "lead-1", status: "RDV pris" },
+    { status: "RDV confirmé", date: "2026-12-18", time: "10:00" },
+    { bookedSlot: { date: "2026-12-18", time: "10:00" } },
+  );
+  assert.equal(partial.reason, "partial");
+  assert.equal(partial.crm, true);
+  assert.equal(partial.agenda, false);
+  assert.equal(appointments[0].status, "scheduled");
+  assert.equal(appointments.length, 1);
+  assert.equal(delayed.events.length, 1);
+  const pending = applyPresenceResult(
+    { status: "RDV pris", confirmationDueAt: "2026-12-17T10:00:00.000Z" },
+    partial,
+    { status: "RDV confirmé", date: "2026-12-18", time: "10:00" },
+  );
+  assert.equal(pending.status, "RDV confirmé");
+  assert.equal(pending.v2Memory.confirmation.state, "confirmed");
+  assert.equal(pending.confirmationDueAt, undefined);
+  assert.equal(pending.presencePending.status, "RDV confirmé");
+  const finished = await notePresence(
+    delayed,
+    "center-1",
+    { leadId: "lead-1", status: pending.status },
+    pending.presencePending,
+    { bookedSlot: { date: "2026-12-18", time: "10:00" } },
+  );
+  assert.equal(finished.agenda, true);
+  assert.equal(finished.reason, "saved");
+  assert.equal(appointments.length, 1);
+  assert.equal(appointments[0].id, "rdv-1");
+  assert.equal(appointments[0].status, "confirmed");
+  assert.equal(appointments[0].starts_at, "10:00");
+  assert.equal(appointments[0].room_id, "cabine-2");
+  assert.equal(appointments[0].practitioner_id, "praticienne-1");
+  assert.equal(appointments[0].deposit_cents, 3000);
+  assert.equal(delayed.events.length, 1);
+});
+
 test("le suivi de devis part une fois pour le palier dû", async () => {
   const rights = {
     followEnabled: true,
@@ -210,8 +458,9 @@ test("le suivi de devis part une fois pour le palier dû", async () => {
   assert.equal(second.length, 0);
 });
 
-function memoryDb(appointments) {
+function memoryDb(appointments, options = {}) {
   const events = [];
+  let updateFailures = Number(options.updateFailures) || 0;
   function chain(table, mode, patch) {
     const filters = [];
     const api = {
@@ -225,6 +474,10 @@ function memoryDb(appointments) {
       gte() { return api; },
       maybeSingle() {
         if (mode === "update") {
+          if (table === "appointments" && updateFailures > 0) {
+            updateFailures -= 1;
+            return Promise.resolve({ data: null, error: { message: "temporary" } });
+          }
           const id = filters.find((item) => item[0] === "id")?.[1];
           const row = appointments.find((item) => item.id === id);
           if (row && patch) Object.assign(row, patch);

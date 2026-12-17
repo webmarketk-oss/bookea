@@ -4,7 +4,10 @@ const {
   centerNotifyCopy,
   centerNotifyEmails,
   centerNotifySender,
+  knownMotive,
   notifyKey,
+  scheduleNotifyEnabled,
+  scheduleNotifyReady,
 } = require("./center-notify");
 
 test("l’email Seya du centre est prioritaire, puis l’email Bookea", () => {
@@ -91,6 +94,76 @@ test("le mail d’absence reprend le message et ne dit pas que le RDV est annul�
   assert.match(copy.text, /sam\. 07\/11 à 10h00/);
   assert.match(copy.text, /n’a pas annulé/);
   assert.doesNotMatch(copy.text, /à rappeler/);
+});
+
+test("l'annulation et le déplacement préviennent seulement le centre concerné", () => {
+  const conversation = {
+    firstName: "Léa",
+    lastName: "Martin",
+    phone: "0612345678",
+    qualification: { need: "Soin visage" },
+  };
+  const cancelled = centerNotifyCopy({
+    kind: "cancelled",
+    centerName: "Centre A",
+    conversation,
+    slot: { date: "2026-12-18", time: "10:00", label: "ven. 18/12 à 10h00" },
+    motive: "Je veux annuler mon rendez-vous",
+  });
+  assert.match(cancelled.subject, /RDV annulé/);
+  assert.match(cancelled.subject, /Léa Martin/);
+  assert.match(cancelled.text, /0612345678/);
+  assert.match(cancelled.text, /Soin visage/);
+  assert.match(cancelled.text, /ven\. 18\/12 à 10h00/);
+  assert.equal(knownMotive("Je veux annuler mon rendez-vous"), "");
+  assert.doesNotMatch(cancelled.text, /Motif/);
+  assert.doesNotMatch(cancelled.text, /Nouveau créneau/);
+  const moved = centerNotifyCopy({
+    kind: "moved",
+    centerName: "Centre A",
+    conversation,
+    previousSlot: { date: "2026-12-18", time: "10:00", label: "ven. 18/12 à 10h00" },
+    slot: { date: "2026-12-19", time: "11:30", label: "sam. 19/12 à 11h30" },
+    motive: "Je ne peux pas venir, je suis malade",
+  });
+  assert.match(moved.subject, /RDV déplacé/);
+  assert.match(moved.text, /Motif : Je ne peux pas venir, je suis malade/);
+  assert.match(moved.text, /Ancien créneau : ven\. 18\/12 à 10h00/);
+  assert.match(moved.text, /Nouveau créneau : sam\. 19\/12 à 11h30/);
+  assert.doesNotMatch(moved.text, /Centre B/);
+  assert.deepEqual(
+    centerNotifyEmails({ id: "centre-a", email: "accueil@centre-a.fr" }, {}),
+    ["accueil@centre-a.fr"],
+  );
+  assert.deepEqual(
+    centerNotifyEmails({ id: "centre-b", email: "accueil@centre-b.fr" }, {}),
+    ["accueil@centre-b.fr"],
+  );
+  assert.equal(scheduleNotifyEnabled({ allowCancel: true }, "cancel"), true);
+  assert.equal(scheduleNotifyEnabled({ allowReschedule: true }, "move"), true);
+  assert.equal(scheduleNotifyEnabled({ allowCancel: true, notifyCancelEmail: false }, "cancel"), false);
+  assert.equal(scheduleNotifyEnabled({ allowReschedule: true, notifyMoveEmail: false }, "move"), false);
+  assert.equal(scheduleNotifyEnabled({ notifyMoveEmail: true }, "move"), true);
+  assert.deepEqual(
+    scheduleNotifyReady({ enabled: true, agendaUpdated: true, crmUpdated: false, already: false }),
+    { send: false, reason: "not_saved" },
+  );
+  assert.deepEqual(
+    scheduleNotifyReady({ enabled: true, agendaUpdated: false, crmUpdated: true, already: false }),
+    { send: false, reason: "not_saved" },
+  );
+  assert.deepEqual(
+    scheduleNotifyReady({ enabled: false, agendaUpdated: true, crmUpdated: true, already: false }),
+    { send: false, reason: "disabled" },
+  );
+  assert.deepEqual(
+    scheduleNotifyReady({ enabled: true, agendaUpdated: true, crmUpdated: true, already: true }),
+    { send: false, reason: "already" },
+  );
+  assert.deepEqual(
+    scheduleNotifyReady({ enabled: true, agendaUpdated: true, crmUpdated: true, already: false }),
+    { send: true, reason: "ready" },
+  );
 });
 
 test("une même action n’est notifiée qu’une fois", () => {

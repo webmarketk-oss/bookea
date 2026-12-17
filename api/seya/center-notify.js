@@ -73,13 +73,88 @@ function notifyKey(kind, slot) {
   return `${kind}:${String(slot?.date || "").slice(0, 10)}|${String(slot?.time || "").slice(0, 5)}`;
 }
 
-function centerNotifyCopy({ kind, centerName, conversation, slot, previousSlot }) {
+function knownMotive(text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  if (!value) {
+    return "";
+  }
+  const plain = value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’]/g, " ")
+    .replace(/-/g, " ");
+  if (/^(je (veux|voudrais|souhaite) )?(annuler|deplacer|decaler|reporter)( (mon |le |ce )?rendez vous)?[.!]?$/.test(plain)) {
+    return "";
+  }
+  return value.slice(0, 300);
+}
+
+function scheduleNotifyEnabled(confirmation, kind) {
+  const source = confirmation && typeof confirmation === "object" ? confirmation : {};
+  const flag = kind === "cancel" ? source.notifyCancelEmail : source.notifyMoveEmail;
+  if (flag === true) {
+    return true;
+  }
+  if (flag === false) {
+    return false;
+  }
+  return kind === "cancel" ? source.allowCancel === true : source.allowReschedule === true;
+}
+
+function scheduleNotifyReady({ enabled, agendaUpdated, crmUpdated, already }) {
+  if (enabled !== true) {
+    return { send: false, reason: "disabled" };
+  }
+  if (agendaUpdated !== true || crmUpdated !== true) {
+    return { send: false, reason: "not_saved" };
+  }
+  if (already === true) {
+    return { send: false, reason: "already" };
+  }
+  return { send: true, reason: "ready" };
+}
+
+function scheduleNotifyKey(kind, appointmentId, slot, previousSlot) {
+  const id = String(appointmentId || "").trim();
+  if (kind === "cancelled") {
+    return `cancelled:${id || notifyKey("cancelled", slot)}`;
+  }
+  return `moved:${id || "rdv"}:${notifyKey("from", previousSlot)}:${notifyKey("to", slot)}`;
+}
+
+function centerNotifyCopy({ kind, centerName, conversation, slot, previousSlot, motive }) {
   const name = personLabel(conversation);
   const phone = String(conversation?.phone || "").trim() || "non renseigné";
   const care = careLabel(conversation);
   const when = slotLabel(slot) || "horaire à confirmer";
   const centre = String(centerName || "").trim() || "le centre";
   const before = slotLabel(previousSlot);
+  const reason = knownMotive(motive);
+
+  if (kind === "cancelled" || kind === "moved") {
+    const lines = [
+      kind === "moved"
+        ? `Seya vient de déplacer un rendez-vous pour ${centre}, à la demande de la cliente.`
+        : `Seya vient d'annuler un rendez-vous pour ${centre}, à la demande de la cliente.`,
+      "",
+      `Prospect : ${name}`,
+      `Téléphone : ${phone}`,
+      `Prestation : ${care}`,
+    ];
+    if (reason) {
+      lines.push(`Motif : ${reason}`);
+    }
+    lines.push(`Ancien créneau : ${(kind === "moved" ? before : before || when) || "non renseigné"}`);
+    if (kind === "moved") {
+      lines.push(`Nouveau créneau : ${when}`);
+    }
+    lines.push("", "Le changement est enregistré dans le CRM et le planning de ce centre.");
+    return {
+      subject: kind === "moved" ? `Seya : RDV déplacé — ${name}` : `Seya : RDV annulé — ${name}`,
+      text: lines.join("\n"),
+    };
+  }
 
   if (kind === "booked" && before && before !== when) {
     return {
@@ -335,8 +410,10 @@ async function notifyCenterSeyaAction({
   kind,
   slot,
   previousSlot,
+  motive,
+  appointmentId,
 } = {}) {
-  if (!["booked", "callback", "callback_update", "question", "absence"].includes(kind)) {
+  if (!["booked", "callback", "callback_update", "question", "absence", "cancelled", "moved"].includes(kind)) {
     return { sent: false, reason: "unknown_kind", conversation };
   }
   const key =
@@ -346,7 +423,9 @@ async function notifyCenterSeyaAction({
         ? `question:${asRecord(asRecord(conversation?.teamNotes).question).at || ""}`
         : kind === "absence"
           ? `absence:${asRecord(asRecord(conversation?.teamNotes).absence).at || ""}`
-          : notifyKey(kind, slot);
+          : kind === "cancelled" || kind === "moved"
+            ? scheduleNotifyKey(kind, appointmentId, slot, previousSlot)
+            : notifyKey(kind, slot);
   if (conversation?.centerNotifyKey === key) {
     return { sent: false, reason: "already", conversation };
   }
@@ -369,6 +448,7 @@ async function notifyCenterSeyaAction({
     conversation,
     slot,
     previousSlot,
+    motive,
   });
   const results = [];
   for (const email of emails) {
@@ -515,8 +595,12 @@ module.exports = {
   centerNotifyCopy,
   centerNotifyEmails,
   centerNotifySender,
+  knownMotive,
   notifyCenterSeyaAction,
   notifyKey,
+  scheduleNotifyEnabled,
+  scheduleNotifyKey,
+  scheduleNotifyReady,
   notifyMailStatus,
   resolveNotifySender,
   sendBrevoToCenter,

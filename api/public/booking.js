@@ -302,6 +302,16 @@ module.exports = async function handler(req, res) {
       console.error("[public/booking] center notify", notifyError);
     });
 
+    const { applyAutomationEvent } = require("../seya/v2/automation-event");
+    await applyAutomationEvent(supabase, {
+      centerId: center.id,
+      appointmentId: appointment.id,
+      phone,
+      firstName,
+    }).catch((automationError) => {
+      console.error("[public/booking] automation", automationError instanceof Error ? automationError.message : automationError);
+    });
+
     return res.status(200).json({ ok: true, appointmentId: appointment.id });
   } catch (error) {
     console.error("[public/booking]", error);

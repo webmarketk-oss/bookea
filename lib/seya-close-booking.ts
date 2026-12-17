@@ -59,7 +59,7 @@ async function updateSeyaThreads(
 // l’enregistrement CRM, et deux synchros d’un même centre ne doivent pas se croiser.
 const seyaSyncByCenter = new Map<string, Promise<void>>();
 
-function queueSeyaSync(centerId: string, label: string, work: () => Promise<void>) {
+export function enqueueSeyaSync(centerId: string, label: string, work: () => Promise<void>) {
   const previous = seyaSyncByCenter.get(centerId) ?? Promise.resolve();
   const next = previous
     .then(work)
@@ -82,7 +82,7 @@ export async function closeSeyaThreadsForBookedLead(
     start?: string;
   },
 ) {
-  queueSeyaSync(centerId, "close after CRM booking", () =>
+  enqueueSeyaSync(centerId, "close after CRM booking", () =>
     updateSeyaThreads(supabase, centerId, (conversations) =>
       closeConversationsForBooking(
         conversations,
@@ -100,7 +100,7 @@ export async function closeSeyaThreadsForCrmStatus(
   crmStatus: string,
   recallDate?: string | null,
 ) {
-  queueSeyaSync(centerId, "close after CRM status", () =>
+  enqueueSeyaSync(centerId, "close after CRM status", () =>
     updateSeyaThreads(supabase, centerId, (conversations) =>
       syncConversationsCrmStatus(conversations, match, crmStatus, recallDate),
     ),

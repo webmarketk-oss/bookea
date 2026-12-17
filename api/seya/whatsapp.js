@@ -5,10 +5,31 @@ const { assignUsageFormula, conversationsForStore, snapshotPending, usageFormula
 const { keepV2Memory, selectLiveReply, tryLiveV2Reply } = require("./v2/live-reply");
 const { moduleAllowed } = require("./v2/modules");
 const { loadLatestQuoteSheet, quoteFacts } = require("./v2/quote-sheet");
-const { cancelOwnedAppointment, notePresence } = require("./v2/agenda-effect");
+const {
+  applyPresenceResult,
+  cancelOwnedAppointment,
+  notePresence,
+  recordSeyaCancellation,
+  recordSeyaMove,
+} = require("./v2/agenda-effect");
+const {
+  confirmationVarsAtSend,
+  dropConfirmationReminder,
+  rescheduleConfirmationReminder,
+  usesConfirmationAgenda,
+  wantsConfirm,
+} = require("./v2/confirmation");
+const { timezoneForCenter } = require("../../lib/center-timezone");
 const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
 const { matchCenterResource, pickBookingResources } = require("./axis-resources");
-const { notifyCenterSeyaAction, sendCallbackHandoff } = require("./center-notify");
+const {
+  knownMotive,
+  notifyCenterSeyaAction,
+  scheduleNotifyEnabled,
+  scheduleNotifyKey,
+  scheduleNotifyReady,
+  sendCallbackHandoff,
+} = require("./center-notify");
 const { TEMPLATE_ROLE_ORDER, templateSlotRoles } = require("./template-slots");
 const { withoutTeamQuestion } = require("./center-knowledge");
 const { prospectText } = require("./vocabulary");
@@ -1266,6 +1287,14 @@ async function handleIncoming(
       if (booking?.saved !== true) {
         throw new Error("slot_not_saved");
       }
+      if (next.v2Memory?.recoveryOpen === true || existing.v2Memory?.recoveryOpen === true) {
+        next.v2Memory = {
+          ...(existing.v2Memory || {}),
+          ...(next.v2Memory || {}),
+          appointmentRecorded: true,
+          recoveryOpen: false,
+        };
+      }
       if (booking.already === true) {
         next.status = existing.status || "RDV confirmé";
         next.bookedSlot = existing.bookedSlot || wantedSlot;
@@ -1319,14 +1348,13 @@ async function handleIncoming(
           next.bookingState.pendingQuestion = null;
         }
       }
-      if ((confirmation === "sent" || confirmation === "already") && !(booking?.already && existing.centerNotifyKey)) {
+      if (!booking?.moved && (confirmation === "sent" || confirmation === "already") && !(booking?.already && existing.centerNotifyKey)) {
         const bookedMail = await notifyCenterSeyaAction({
           center,
           seya,
           conversation: next,
           kind: "booked",
           slot: wantedSlot,
-          previousSlot: existing.bookedSlot?.date && existing.bookedSlot?.time ? existing.bookedSlot : null,
         }).catch((error) => {
           console.error("[seya/whatsapp] center notify booked", error);
           return { conversation: next };
@@ -1335,10 +1363,54 @@ async function handleIncoming(
           next.centerNotifyKey = bookedMail.conversation.centerNotifyKey;
         }
       }
+      const moveKey = scheduleNotifyKey("moved", booking?.appointmentId, wantedSlot, booking?.previousSlot || existing.bookedSlot);
+      const moveReady = scheduleNotifyReady({
+        enabled: scheduleNotifyEnabled(seya?.confirmation, "move"),
+        agendaUpdated: booking?.moved === true,
+        crmUpdated: booking?.moved === true && booking?.crmPending !== true,
+        already: existing.centerNotifyKey === moveKey,
+      });
+      if (moveReady.send) {
+        const movedMail = await notifyCenterSeyaAction({
+          center,
+          seya,
+          conversation: next,
+          kind: "moved",
+          slot: wantedSlot,
+          previousSlot: booking?.previousSlot || existing.bookedSlot,
+          motive: knownMotive(incoming.text),
+          appointmentId: booking?.appointmentId,
+        }).catch((error) => {
+          console.error("[seya/whatsapp] center notify moved", error);
+          return { conversation: next };
+        });
+        if (movedMail?.conversation?.centerNotifyKey) {
+          next.centerNotifyKey = movedMail.conversation.centerNotifyKey;
+        }
+      }
+      if (booking?.moved === true) {
+        const shifted = rescheduleConfirmationReminder(
+          next,
+          booking.agenda,
+          seya?.confirmation,
+          timezoneForCenter(center) || "Europe/Paris",
+        );
+        next.confirmationDueAt = shifted.confirmationDueAt;
+        next.confirmationReminder = shifted.confirmationReminder;
+        next.confirmationNotices = shifted.confirmationNotices;
+        next.confirmationReceipts = shifted.confirmationReceipts;
+        next.v2Memory = shifted.v2Memory;
+        if (!shifted.confirmationDueAt) delete next.confirmationDueAt;
+        if (!shifted.confirmationReminder) delete next.confirmationReminder;
+        if (!shifted.confirmationNotices) delete next.confirmationNotices;
+        if (!shifted.confirmationReceipts) delete next.confirmationReceipts;
+        if (!shifted.v2Memory) delete next.v2Memory;
+      }
       if (confirmation === "sent" && result.depositNotice) {
         followUps.push(result.depositNotice);
       }
       }
+      await stampSeyaAutomation(supabase, center, seya, next, booking?.appointmentId, "booked");
     } catch (bookError) {
       console.error("[seya/whatsapp] book failed", bookError);
       if (bookError?.code === "crm_not_saved" || bookError?.message === "crm_not_saved") {
@@ -1402,6 +1474,17 @@ async function handleIncoming(
   }
 
   let presenceApplied = false;
+  const askedPresence = wantsConfirm(incoming.text) || Boolean(result?.via === "v2" && result.presence);
+  const presence = askedPresence && !wantedSlot
+    ? {
+      status: "RDV confirmé",
+      date: result?.presence?.date || existing.bookedSlot?.date || "",
+      time: result?.presence?.time || existing.bookedSlot?.time || "",
+      appointmentId: result?.presence?.appointmentId || existing.presencePending?.appointmentId || "",
+    }
+    : !wantedSlot && existing.presencePending
+      ? existing.presencePending
+      : null;
   if (result?.via === "v2" && result.cancelAppointment && !wantedSlot) {
     const outcome = await cancelOwnedAppointment(supabase, {
       centerId: center.id,
@@ -1420,28 +1503,100 @@ async function handleIncoming(
       next.messages[seyaIndex] = { ...next.messages[seyaIndex], text };
     }
     if (outcome.cancelled) {
-      next.status = "Annulation";
-      next.bookedSlot = undefined;
-      if (next.bookingState) {
-        next.bookingState.appointmentStatus = "none";
-        next.bookingState.pendingQuestion = null;
-        next.bookingState.lastOfferedSlots = [];
+      const cleared = dropConfirmationReminder(next, outcome.id);
+      next.confirmationDueAt = cleared.confirmationDueAt;
+      next.confirmationReminder = cleared.confirmationReminder;
+      next.confirmationNotices = cleared.confirmationNotices;
+      next.confirmationReceipts = cleared.confirmationReceipts;
+      next.v2Memory = cleared.v2Memory;
+      if (!cleared.confirmationDueAt) delete next.confirmationDueAt;
+      if (!cleared.confirmationReminder) delete next.confirmationReminder;
+      if (!cleared.confirmationNotices) delete next.confirmationNotices;
+      if (!cleared.confirmationReceipts) delete next.confirmationReceipts;
+      if (!cleared.v2Memory) delete next.v2Memory;
+      await stampSeyaAutomation(supabase, center, seya, next, outcome.id, "cancel");
+      const crm = await recordSeyaCancellation(supabase, center.id, context, {
+        date: outcome.date,
+        time: outcome.time,
+      }).catch((crmError) => {
+        console.error("[seya/whatsapp] cancel crm", crmError);
+        return { ok: false };
+      });
+      const cancelKey = scheduleNotifyKey("cancelled", outcome.id, { date: outcome.date, time: outcome.time });
+      const cancelReady = scheduleNotifyReady({
+        enabled: scheduleNotifyEnabled(seya?.confirmation, "cancel"),
+        agendaUpdated: true,
+        crmUpdated: crm?.ok === true,
+        already: existing.centerNotifyKey === cancelKey,
+      });
+      if (crm?.ok === true) {
+        next.status = "Annulation";
+        next.bookedSlot = undefined;
+        if (next.bookingState) {
+          next.bookingState.appointmentStatus = "none";
+          next.bookingState.pendingQuestion = null;
+          next.bookingState.lastOfferedSlots = [];
+        }
+      }
+      if (cancelReady.send) {
+        const cancelledMail = await notifyCenterSeyaAction({
+          center,
+          seya,
+          conversation: next,
+          kind: "cancelled",
+          slot: { date: outcome.date, time: outcome.time },
+          motive: knownMotive(incoming.text),
+          appointmentId: outcome.id,
+        }).catch((error) => {
+          console.error("[seya/whatsapp] center notify cancelled", error);
+          return { conversation: next };
+        });
+        if (cancelledMail?.conversation?.centerNotifyKey) {
+          next.centerNotifyKey = cancelledMail.conversation.centerNotifyKey;
+        }
       }
     }
-  } else if (result?.via === "v2" && result.presence && !wantedSlot) {
-    const noted = await notePresence(supabase, center.id, context, result.presence).catch((presenceError) => {
+  } else if (presence) {
+    const noted = await notePresence(supabase, center.id, context, presence, existing).catch((presenceError) => {
       console.error("[seya/whatsapp] presence", presenceError);
-      return { applied: false, reason: "write" };
+      return { applied: false, crm: false, agenda: false, reason: "partial" };
     });
-    presenceApplied = noted.applied === true || noted.reason === "already";
-    if (noted.applied) {
-      next.status = "RDV confirmé";
+    const recorded = applyPresenceResult(next, noted, presence);
+    Object.assign(next, recorded);
+    if (!Object.prototype.hasOwnProperty.call(recorded, "presencePending")) {
+      delete next.presencePending;
     }
-    if (noted.reason === "write") {
+    if (!Object.prototype.hasOwnProperty.call(recorded, "confirmationDueAt")) {
+      delete next.confirmationDueAt;
+    }
+    if (!Object.prototype.hasOwnProperty.call(recorded, "confirmationReminder")) {
+      delete next.confirmationReminder;
+    }
+    presenceApplied = noted.crm === true || noted.applied === true || noted.reason === "already";
+    if (noted.agenda === true || noted.applied === true || noted.reason === "already") {
+      await stampSeyaAutomation(
+        supabase,
+        center,
+        seya,
+        next,
+        noted.appointmentId || presence.appointmentId,
+        "presence",
+      );
+    }
+    const synced = noted.applied === true || noted.reason === "already" || (noted.crm === true && noted.agenda === true);
+    const bothFailed = noted.reason !== "locked" && !synced && noted.crm !== true && noted.agenda !== true;
+    const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
+    if (bothFailed) {
       draftedReply = "Je transmets votre confirmation à l'équipe du centre.";
-      const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
       if (seyaIndex >= 0) {
         next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
+      }
+    } else if (askedPresence && (synced || noted.crm === true || noted.agenda === true) && !/confirm/i.test(draftedReply)) {
+      draftedReply = "C'est noté, votre rendez-vous est confirmé.";
+      if (seyaIndex >= 0) {
+        next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
+      } else {
+        next.messages = [...(next.messages || []), message("seya", draftedReply)];
       }
     }
   }
@@ -1837,6 +1992,24 @@ async function deliverBookingConfirmation(supabase, centerId, conversation, text
   return "pending";
 }
 
+async function stampSeyaAutomation(supabase, center, seya, conversation, appointmentId, kind) {
+  if (!appointmentId) {
+    return conversation;
+  }
+  const { stampConversationAutomation } = require("./v2/automation-event");
+  return stampConversationAutomation(supabase, conversation, {
+    centerId: center.id,
+    seya,
+    appointmentId,
+    kind,
+    leadStatus: conversation?.status || "",
+    timeZone: timezoneForCenter(center) || "Europe/Paris",
+  }).catch((error) => {
+    console.error("[seya/whatsapp] automation", error instanceof Error ? error.message : error);
+    return conversation;
+  });
+}
+
 /** `previousSlot` : créneau déjà confirmé avant ce message (déplacement), jamais le créneau demandé. */
 async function bookSeyaAppointment(supabase, centerId, context, conversation, slot, seya, previousSlot) {
   const previous = previousSlot?.date && previousSlot?.time ? previousSlot : null;
@@ -1878,6 +2051,7 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
   const fromDate =
     bookedDate && bookedDate < today ? bookedDate : today;
 
+  let savedAgenda = null;
   const { data: existing } = await supabase
     .from("appointments")
     .select(
@@ -1886,6 +2060,10 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     .eq("center_id", centerId)
     .gte("appointment_date", fromDate);
   const own = findOwnSeyaAppointment(existing, context, { ...conversation, bookedSlot: previous });
+  const previousFromAgenda = own?.id
+    ? { date: slotDate(own.appointment_date), time: slotTime(own.starts_at) }
+    : null;
+  const movedFrom = previous?.date && previous?.time ? previous : previousFromAgenda;
   const durationMinutes = Number(own?.duration_minutes) > 0 ? Number(own.duration_minutes) : duration;
   const ownEndsAt =
     Number(own?.duration_minutes) > 0
@@ -1971,6 +2149,7 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     if (!data || slotTime(data.starts_at) !== start) {
       throw new Error("slot_update_empty");
     }
+    savedAgenda = data;
   } else if (previous) {
     throw new Error("slot_missing");
   } else {
@@ -2000,6 +2179,7 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     if (!data?.id || slotTime(data.starts_at) !== start) {
       throw new Error("slot_insert_empty");
     }
+    savedAgenda = data;
   }
   return true;
     },
@@ -2020,12 +2200,25 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
       return null;
     });
     crmPending = !leadStatus;
+  } else if (bookingLead?.id && own?.id && !alreadyThere) {
+    const noted = await recordSeyaMove(supabase, centerId, bookingLead, movedFrom, slot).catch((error) => {
+      console.error("[seya/whatsapp] move crm", error instanceof Error ? error.message : "crm");
+      return { ok: false };
+    });
+    crmPending = noted?.ok !== true;
+    leadStatus = String(bookingLead.status || "").trim() || null;
   } else if (bookingLead?.id) {
     leadStatus = String(bookingLead.status || "").trim() || null;
+  } else if (own?.id && !alreadyThere) {
+    crmPending = true;
   }
   return {
     saved: true,
     already: alreadyThere,
+    moved: Boolean(own?.id) && !alreadyThere,
+    appointmentId: own?.id || savedAgenda?.id || null,
+    agenda: savedAgenda,
+    previousSlot: movedFrom,
     leadId: bookingLead?.id || null,
     leadStatus,
     crmPending,
@@ -2443,6 +2636,8 @@ function templateParameters(template, vars) {
     firstName: sanitizeTemplateParameter(vars.firstName, "bonjour"),
     centerName: sanitizeTemplateParameter(vars.centerName, "notre centre"),
     treatment: sanitizeTemplateParameter(vars.treatment, "votre soin"),
+    date: sanitizeTemplateParameter(vars.date, ""),
+    time: sanitizeTemplateParameter(vars.time, ""),
   };
   const roles = templateSlotRoles(template);
   const used = new Set(roles.values());
@@ -2528,7 +2723,7 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
     };
   }
   text = prospectText(text);
-  const vars = Object.fromEntries(
+  let vars = Object.fromEntries(
     Object.entries(welcomeTemplateVars(extras)).map(([key, value]) => [
       key,
       typeof value === "string" ? prospectText(value) : value,
@@ -2597,6 +2792,22 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
         to: intl,
       };
     }
+  }
+
+  if (usesConfirmationAgenda(template, extras)) {
+    const agenda = await confirmationVarsAtSend(extras);
+    if (!agenda.ok) {
+      return {
+        sent: false,
+        permanent: true,
+        reason: "agenda",
+        cause: "agenda_slot",
+        template: template.name,
+        error: "La date du rendez-vous n'est pas lisible dans l'agenda.",
+        to: intl,
+      };
+    }
+    vars = { ...vars, date: agenda.vars.date, time: agenda.vars.time };
   }
 
   const blocked = unsupportedTemplateReason(template);

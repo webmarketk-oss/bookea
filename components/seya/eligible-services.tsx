@@ -83,8 +83,8 @@ export function EligibleServices({
         Sans coche, la confirmation WhatsApp, la récupération des annulations et la récupération
         des No show ne partent pas, quelle que soit l&apos;origine du rendez-vous. Le nom du soin
         ne suffit pas : seule la prestation cochée est autorisée. Les séances de soins, de cure
-        et d&apos;entretien restent sur l&apos;automatisation SMS tant qu&apos;elles ne sont pas cochées.
-        Une prestation cochée pour la confirmation n&apos;envoie plus le SMS automatique de rappel.
+        et d&apos;entretien restent uniquement sur l&apos;automatisation SMS. Une prestation cochée
+        reçoit aussi la confirmation WhatsApp. Les SMS habituels continuent de partir.
       </p>
       {loading ? (
         <p className="mt-4 text-sm font-medium text-slate-400">Chargement des prestations…</p>

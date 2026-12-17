@@ -163,10 +163,14 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
         ? {
             cancelEnabled: policy.recovery.cancelEnabled,
             noShowEnabled: policy.recovery.noShowEnabled,
-            maxCount: policy.recovery.maxCount,
+            cancelDelays: (policy.recovery.cancelFollowups || []).map((item) => item.afterDays),
+            noShowDelays: (policy.recovery.noShowFollowups || []).map((item) => item.afterDays),
+            cancelTemplates: (policy.recovery.cancelFollowups || []).map((item) => item.template || policy.recovery.cancelTemplate),
+            noShowTemplates: (policy.recovery.noShowFollowups || []).map((item) => item.template || policy.recovery.noShowTemplate),
+            cancelInstructions: policy.recovery.cancelInstructions,
+            noShowInstructions: policy.recovery.noShowInstructions,
             depositRequired: policy.recovery.depositRequired,
             advantagesAllowed: policy.recovery.advantagesAllowed,
-            instructions: policy.recovery.instructions,
           }
         : null,
       confirmation: policy.confirmation
@@ -259,6 +263,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       receipts: state.memory.confirmationReceipts,
       sms: policy?.sms,
       sentCount: Number(state.memory.confirmation?.sent || 0),
+      confirmationState: state.memory.confirmation?.state || "",
       now,
     };
     let plan = decideConfirmation({ ...shared, slotHeld: false });
@@ -316,14 +321,24 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       kind,
       sentCount: Number(state.memory.recoveryCount || 0),
       newAppointmentRecorded: state.memory.appointmentRecorded === true,
+      refused: state.memory.recoveryRefused === true,
       slots: offered,
       depositConfirmed: false,
       now,
       duplicate: state.memory.recoveryKey === `recovery:${kind}:${Number(state.memory.recoveryCount || 0) + 1}`,
     });
     state.recovery = plan;
-    if (plan.dueAt) {
-      state.memory = { ...state.memory, recoveryKey: plan.dedupeKey, recoveryCount: Number(state.memory.recoveryCount || 0) };
+    if (plan.reason === "stop") {
+      state.memory = { ...state.memory, recoveryRefused: true, recoveryOpen: false };
+    } else if (plan.reason === "rdv_pris") {
+      state.memory = { ...state.memory, appointmentRecorded: true, recoveryOpen: false };
+    } else if (plan.dueAt) {
+      state.memory = {
+        ...state.memory,
+        recoveryOpen: true,
+        recoveryKey: plan.dedupeKey,
+        recoveryCount: Number(state.memory.recoveryCount || 0),
+      };
     }
     return plan;
   }
