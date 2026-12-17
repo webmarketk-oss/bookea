@@ -24,7 +24,9 @@ function seyaFicheGaps(value) {
     gaps.push({
       code: "mission",
       message:
-        "Aucune mission n’est enregistrée pour ce centre. Seya reste sur le rappel expert jusqu’à ce qu’une mission soit choisie et enregistrée.",
+        record.whatsappAgentEnabled === false
+          ? "Aucune mission n’est enregistrée. Seya n’envoie rien tant que vous ne choisissez pas une mission."
+          : "Aucune mission n’est enregistrée pour ce centre. Seya reste sur le rappel expert jusqu’à ce qu’une mission soit choisie et enregistrée.",
     });
   }
   if (record.whatsappAgentEnabled === false) {

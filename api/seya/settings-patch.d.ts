@@ -17,3 +17,4 @@ export function displayedSeyaSettings(
   serverReadOk: boolean,
   remote?: Record<string, unknown> | null,
 ): Record<string, unknown>;
+export function recordedMissionChoice(stored?: Record<string, unknown> | null): string;

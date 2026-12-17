@@ -55,7 +55,17 @@ async function loadSeyaFicheColumns(supabase, centerId) {
   if (error) {
     throw new Error(error.message);
   }
-  return ficheFromRow(data);
+  if (!data) {
+    return null;
+  }
+  // Une ligne centre complète n'est pas la projection des colonnes de fiche.
+  if (data.settings && typeof data.settings === "object") {
+    const seya = asRecord(data.settings.seya);
+    delete seya.conversations;
+    return seya;
+  }
+  // La ligne existe. Aucune clé de fiche : l'absence est confirmée, pas un échec.
+  return ficheFromRow(data) || {};
 }
 
 module.exports = {

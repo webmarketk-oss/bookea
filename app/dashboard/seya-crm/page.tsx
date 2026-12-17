@@ -49,10 +49,13 @@ import {
 } from "@/api/seya/care-family";
 import { previewTemplateBody } from "@/api/seya/template-slots";
 import {
+  blankNewSeyaAgentSettings,
   changedSeyaSettingKeys,
   defaultSeyaAgentSettings,
   emptySeyaCenterProfile,
   loadSeyaAgentSettings,
+  NEW_SEYA_FICHE_KEYS,
+  recordedMissionChoice,
   loadSeyaConversationBody,
   mergeInboxRefresh,
   refreshSeyaConversations,
@@ -68,6 +71,7 @@ import {
   sortSeyaInbox,
   writeLocalSeyaConversations,
   type SeyaAgentSettings,
+  type SeyaMission,
   type SeyaCenterProfile,
   type SeyaConversation,
   type SeyaHealthSheet,
@@ -472,6 +476,11 @@ export default function SeyaCrmPage() {
   const settingsCenterIdRef = useRef("");
   const settingsReadableRef = useRef(false);
   const [settingsReadable, setSettingsReadable] = useState(false);
+  const settingsEmptyRef = useRef(false);
+  const [settingsEmpty, setSettingsEmpty] = useState(false);
+  const [configuringSeya, setConfiguringSeya] = useState(false);
+  const missionChoiceRef = useRef<SeyaMission | null>(null);
+  const [missionChoice, setMissionChoice] = useState<SeyaMission | null>(null);
   const [conversations, setConversations] = useState<SeyaConversation[]>([]);
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(
     null,
@@ -634,10 +643,28 @@ export default function SeyaCrmPage() {
         setCenterName(seya.centerName);
         settingsReadableRef.current = seya.settingsReadable !== false;
         setSettingsReadable(settingsReadableRef.current);
+        settingsEmptyRef.current = seya.settingsEmpty === true;
+        setSettingsEmpty(settingsEmptyRef.current);
+        setConfiguringSeya(false);
+        const storedMission = recordedMissionChoice(seya.storedSeya);
+        const nextMission =
+          storedMission === "implicit"
+            ? resolveSeyaMission(seya.settings)
+            : storedMission
+              ? (storedMission as SeyaMission)
+              : null;
+        missionChoiceRef.current = nextMission;
+        setMissionChoice(nextMission);
         setFicheGaps(Array.isArray(seya.gaps) ? seya.gaps : []);
-        if (settingsReadableRef.current) {
+        if (settingsReadableRef.current && !settingsEmptyRef.current) {
           savedAgentSettingsRef.current = seya.settings;
           setAgentSettings(seya.settings);
+          setAgentFeedback("");
+        } else if (settingsReadableRef.current && settingsEmptyRef.current) {
+          const blank = blankNewSeyaAgentSettings();
+          savedAgentSettingsRef.current = null;
+          setAgentSettings(blank);
+          agentSettingsRef.current = blank;
           setAgentFeedback("");
         } else {
           savedAgentSettingsRef.current = null;
@@ -675,6 +702,11 @@ export default function SeyaCrmPage() {
         if (!cancelled && loadSeq === loadSeqRef.current) {
           settingsReadableRef.current = false;
           setSettingsReadable(false);
+          settingsEmptyRef.current = false;
+          setSettingsEmpty(false);
+          setConfiguringSeya(false);
+          missionChoiceRef.current = null;
+          setMissionChoice(null);
           savedAgentSettingsRef.current = null;
           setSettingsReady(true);
           setAgentFeedback(
@@ -950,9 +982,20 @@ export default function SeyaCrmPage() {
         if (!baseline) {
           return;
         }
-        const changedKeys = changedSeyaSettingKeys(baseline, latest);
-        if (changedKeys.length === 0) {
+        const editedKeys = changedSeyaSettingKeys(baseline, latest);
+        if (editedKeys.length === 0) {
           return;
+        }
+        const changedKeys: (keyof SeyaAgentSettings)[] = [...editedKeys];
+        if (settingsEmptyRef.current) {
+          for (const key of NEW_SEYA_FICHE_KEYS) {
+            if (!changedKeys.includes(key)) {
+              changedKeys.push(key);
+            }
+          }
+          if (missionChoiceRef.current && !changedKeys.includes("seyaMission")) {
+            changedKeys.push("seyaMission");
+          }
         }
         setSavingAgent(true);
         setAgentFeedback("Enregistrement…");
@@ -974,6 +1017,10 @@ export default function SeyaCrmPage() {
             return;
           }
           savedAgentSettingsRef.current = result.settings;
+          if (settingsEmptyRef.current) {
+            settingsEmptyRef.current = false;
+            setSettingsEmpty(false);
+          }
           if (Array.isArray(result.gaps)) {
             setFicheGaps(result.gaps);
           }
@@ -1000,6 +1047,21 @@ export default function SeyaCrmPage() {
       });
     persistTailRef.current = job;
     await job;
+  }
+
+  function startSeyaConfiguration() {
+    const blank = blankNewSeyaAgentSettings();
+    settingsEmptyRef.current = true;
+    setConfiguringSeya(true);
+    missionChoiceRef.current = null;
+    setMissionChoice(null);
+    savedAgentSettingsRef.current = blank;
+    setAgentSettings(blank);
+    agentSettingsRef.current = blank;
+    setFicheGaps([]);
+    setAgentFeedback(
+      "Nouvelle configuration. Rien n’est enregistré tant que vous ne modifiez pas un réglage.",
+    );
   }
 
   function persistCurrentAgentSettings() {
@@ -1636,9 +1698,32 @@ export default function SeyaCrmPage() {
             Les réglages de {centerName} n’ont pas pu être chargés. Le formulaire est bloqué pour ne pas enregistrer une fiche vide à la place de celle du centre.
           </p>
         ) : null}
+        {settingsReady && settingsReadable && settingsEmpty && !configuringSeya ? (
+          <div className="mt-4 rounded-2xl border border-violet-200 bg-violet-50 px-4 py-4">
+            <p className="text-sm font-semibold text-violet-950">
+              Aucune configuration Seya n’est enregistrée pour {centerName}.
+            </p>
+            <p className="mt-1 text-sm font-medium text-violet-800">
+              La lecture a réussi : la fiche est vide. Aucun modèle, aucune mission et aucun envoi ne sont activés.
+            </p>
+            <button
+              type="button"
+              onClick={startSeyaConfiguration}
+              className="mt-3 h-11 cursor-pointer rounded-2xl bg-slate-950 px-4 text-sm font-semibold text-white"
+            >
+              Configurer Seya
+            </button>
+          </div>
+        ) : null}
         <fieldset
-          disabled={!settingsReady || !settingsReadable}
-          className={!settingsReadable ? "opacity-50" : undefined}
+          disabled={!settingsReady || !settingsReadable || (settingsEmpty && !configuringSeya)}
+          className={
+            !settingsReadable
+              ? "opacity-50"
+              : settingsEmpty && !configuringSeya
+                ? "hidden"
+                : undefined
+          }
         >
         <div className="mt-5 flex flex-wrap gap-2">
           <button
@@ -1843,12 +1928,14 @@ export default function SeyaCrmPage() {
           <ToggleRow
             title="Message dès qu’un lead arrive"
             hint={
-              resolveSeyaMission(agentSettings) === "book"
+              missionChoice === "book"
                 ? "Seya ouvre la conversation dès qu’un prospect avec téléphone entre dans le CRM."
-                : "Inclus dans la mission choisie."
+                : missionChoice
+                  ? "Inclus dans la mission choisie."
+                  : "Reste éteint tant qu’aucune mission n’est choisie."
             }
             enabled={agentSettings.autoMessageOnNewLead}
-            locked={resolveSeyaMission(agentSettings) !== "book"}
+            locked={missionChoice !== "book"}
             onToggle={() =>
               void persistAgentSettings({
                 ...agentSettings,
@@ -1864,18 +1951,19 @@ export default function SeyaCrmPage() {
             </p>
             <div className="mt-3 grid gap-2">
               {SEYA_MISSION_OPTIONS.map((option) => {
-                const selected =
-                  resolveSeyaMission(agentSettings) === option.id;
+                const selected = missionChoice === option.id;
                 return (
                   <button
                     key={option.id}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      missionChoiceRef.current = option.id;
+                      setMissionChoice(option.id);
                       void persistAgentSettings({
                         ...agentSettings,
                         seyaMission: option.id,
-                      })
-                    }
+                      });
+                    }}
                     className={`rounded-2xl border px-4 py-3 text-left ${
                       selected
                         ? "border-violet-300 bg-violet-50"
@@ -1898,8 +1986,8 @@ export default function SeyaCrmPage() {
             hint="Trois relances maximum, aux jours J+ saisis ci-dessous. Stop si refus, stop, ou RDV confirmé. Jamais entre 20 h et 7 h (heure de Paris). Le premier message peut partir la nuit."
             enabled={agentSettings.relanceEnabled}
             locked={
-              resolveSeyaMission(agentSettings) === "welcome_relance" ||
-              resolveSeyaMission(agentSettings) === "welcome_relance_book"
+              missionChoice === "welcome_relance" ||
+              missionChoice === "welcome_relance_book"
             }
             onToggle={() =>
               void persistAgentSettings({

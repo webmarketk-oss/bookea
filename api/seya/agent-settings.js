@@ -126,6 +126,19 @@ function applyCors(req, res) {
   res.setHeader("Vary", "Origin");
 }
 
+const SEYA_MISSIONS = new Set([
+  "book",
+  "welcome_relance",
+  "welcome_relance_book",
+  "qualify_callback",
+]);
+
+function ficheKeyCount(seya) {
+  const copy = { ...asRecord(seya) };
+  delete copy.conversations;
+  return Object.keys(copy).length;
+}
+
 function applyAgentSettings(currentSettings, payload, center) {
   const currentSeya = asRecord(currentSettings.seya);
   const settings = asRecord(payload.settings);
@@ -139,11 +152,39 @@ function applyAgentSettings(currentSettings, payload, center) {
   );
   const { lockCenterSettings } = require("./v2/modules");
   merged = lockCenterSettings(currentSeya, merged);
+  if (ficheKeyCount(currentSeya) === 0) {
+    const keys = Array.isArray(changedKeys) ? changedKeys.map(String) : [];
+    if (!keys.includes("whatsappAgentEnabled") || merged.whatsappAgentEnabled !== true) {
+      merged.whatsappAgentEnabled = false;
+    }
+    if (!keys.includes("autoMessageOnNewLead") || merged.autoMessageOnNewLead !== true) {
+      merged.autoMessageOnNewLead = false;
+    }
+    if (!keys.includes("relanceEnabled") || merged.relanceEnabled !== true) {
+      merged.relanceEnabled = false;
+    }
+    if (!keys.includes("treatmentBriefs")) {
+      delete merged.treatmentBriefs;
+    }
+    if (!keys.includes("offerMaps")) {
+      delete merged.offerMaps;
+    }
+    if (!keys.includes("brief")) {
+      delete merged.brief;
+    }
+    if (!keys.includes("seyaMission") || !SEYA_MISSIONS.has(String(merged.seyaMission || ""))) {
+      delete merged.seyaMission;
+      merged.qualifyOnSignup = false;
+      merged.askForAppointment = false;
+      merged.bookAppointment = false;
+    }
+  }
   const { conversations: _omit, ...seya } = keepFilledSeya(currentSeya, {
     ...currentSeya,
     ...merged,
   });
   void _omit;
+  void center;
   return { ...currentSettings, seya };
 }
 

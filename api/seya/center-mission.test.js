@@ -150,6 +150,9 @@ test("lecture des réglages : une fiche RPC indisponible garde la mission et le 
 test("alerte : mission ou modèle absent, fiche complète silencieuse", () => {
   const empty = seyaFicheGaps({});
   assert.deepEqual(empty.map((item) => item.code), ["mission", "template"]);
+  const inactive = seyaFicheGaps({ whatsappAgentEnabled: false });
+  assert.deepEqual(inactive.map((item) => item.code), ["mission"]);
+  assert.match(inactive[0].message, /n’envoie rien/);
   const clermont = seyaFicheGaps({
     seyaMission: "welcome_relance_book",
     bookAppointment: true,

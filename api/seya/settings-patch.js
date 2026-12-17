@@ -215,6 +215,27 @@ function keepFilledSeya(current, incoming) {
   return next;
 }
 
+const RECORDED_MISSIONS = [
+  "book",
+  "welcome_relance",
+  "welcome_relance_book",
+  "qualify_callback",
+];
+
+function recordedMissionChoice(stored) {
+  const record = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+  const raw = String(record.seyaMission || "").trim();
+  if (RECORDED_MISSIONS.includes(raw)) {
+    return raw;
+  }
+  const briefs = Array.isArray(record.treatmentBriefs)
+    && record.treatmentBriefs.some((item) => String(item?.name || "").trim());
+  const offers = Array.isArray(record.offerMaps)
+    && record.offerMaps.some((item) => String(item?.match || item?.template || "").trim());
+  const brief = String(record.brief || "").trim();
+  return briefs || offers || brief ? "implicit" : "";
+}
+
 function displayedSeyaSettings(serverReadOk, remote) {
   if (serverReadOk !== true) {
     return {};
@@ -268,6 +289,7 @@ function applySettingsPatch(base, settings, changedKeys, removedNames) {
 module.exports = {
   applySettingsPatch,
   displayedSeyaSettings,
+  recordedMissionChoice,
   keepFilledSeya,
   mergePricing,
   mergeTreatmentBriefLists,

@@ -23,7 +23,29 @@ function jsonRes() {
   };
 }
 
-function fakeDb({ settings, admin = true } = {}) {
+const FICHE_KEYS = [
+  "whatsappAgentEnabled",
+  "autoMessageOnNewLead",
+  "seyaMission",
+  "qualifyOnSignup",
+  "askForAppointment",
+  "bookAppointment",
+  "handoffToHuman",
+  "relanceEnabled",
+  "relanceDays",
+  "relances",
+  "brief",
+  "centerProfile",
+  "treatmentBriefs",
+  "offerMaps",
+  "automationServices",
+  "modules",
+  "confirmation",
+  "recovery",
+  "negotiation",
+];
+
+function fakeDb({ settings, admin = true, rpc = "missing", columnError = false } = {}) {
   const db = {
     center: { id: CENTER, name: "Institut Gaillard", public_slug: "gaillard", settings },
     settingsWrites: 0,
@@ -36,8 +58,9 @@ function fakeDb({ settings, admin = true } = {}) {
     let patch = null;
     let wantsSelect = false;
     const builder = {
-      select() {
+      select(query) {
         wantsSelect = true;
+        builder.query = String(query || "");
         return builder;
       },
       eq(column, value) {
@@ -77,6 +100,17 @@ function fakeDb({ settings, admin = true } = {}) {
           db.settingsWrites += 1;
           return { data: wantsSelect ? { id: CENTER } : null, error: null };
         }
+        if (name === "centers" && String(builder.query || "").includes("settings->seya")) {
+          if (columnError) {
+            return { data: null, error: { message: "column read failed" } };
+          }
+          const seya = (db.center.settings && db.center.settings.seya) || {};
+          const projected = {};
+          for (const key of FICHE_KEYS) {
+            projected[key] = seya[key] == null ? null : seya[key];
+          }
+          return { data: projected, error: null };
+        }
         if (name === "centers") {
           return { data: db.center, error: null };
         }
@@ -89,10 +123,20 @@ function fakeDb({ settings, admin = true } = {}) {
   return {
     db,
     from: table,
-    rpc: async (fn) => ({
-      data: null,
-      error: { message: `Could not find the function public.${fn}` },
-    }),
+    rpc: async (fn) => {
+      if (rpc === "fail") {
+        return { data: null, error: { message: "statement timeout" } };
+      }
+      if (rpc === "ok" && fn === "center_seya_fiche") {
+        const seya = { ...((settings && settings.seya) || {}) };
+        delete seya.conversations;
+        return { data: seya, error: null };
+      }
+      return {
+        data: null,
+        error: { message: `Could not find the function public.${fn}` },
+      };
+    },
     auth: {
       getUser: async (token) =>
         token === "good-token"
@@ -264,4 +308,220 @@ test("un admin Bookea enregistre un soin via le rôle service", async () => {
   assert.equal(supabase.db.center.settings.seya.treatmentBriefs[1].name, "Nouveau soin");
   assert.equal(supabase.db.center.settings.seya.brief, "Consignes");
   assert.equal(supabase.db.conversationReads, 0);
+});
+
+test("une fiche vide confirmée n’active ni mission, ni modèle, ni envoi", () => {
+  const next = applyAgentSettings(
+    {
+      agenda: { hours: ["lun"] },
+      sms: { remaining: 4 },
+      seya: {},
+    },
+    {
+      settings: {
+        seyaMission: "qualify_callback",
+        autoMessageOnNewLead: true,
+        relanceEnabled: true,
+        whatsappAgentEnabled: true,
+        brief: "Texte commun qui ne doit pas être écrit seul.",
+        treatmentBriefs: [
+          {
+            name: "Soin visage",
+            brief: "Tu t’intéresses à l’objectif pour la peau. Prix seulement si on te le demande.",
+          },
+        ],
+        offerMaps: [{ match: "visage", template: "seya_visage" }],
+        centerProfile: { activity: "Visage" },
+      },
+      changedKeys: ["centerProfile"],
+    },
+    { id: CENTER, name: "Saint-Just" },
+  );
+  assert.equal(next.seya.whatsappAgentEnabled, false);
+  assert.equal(next.seya.autoMessageOnNewLead, false);
+  assert.equal(next.seya.relanceEnabled, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(next.seya, "seyaMission"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(next.seya, "brief"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(next.seya, "treatmentBriefs"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(next.seya, "offerMaps"), false);
+  assert.equal(next.seya.centerProfile.activity, "Visage");
+  assert.equal(next.sms.remaining, 4);
+  assert.deepEqual(next.agenda.hours, ["lun"]);
+});
+
+test("une mission choisie pendant la création est la seule mission enregistrée", () => {
+  const next = applyAgentSettings(
+    { seya: {}, seyaQuota: { conversationLimit: 12 } },
+    {
+      settings: {
+        seyaMission: "welcome_relance",
+        whatsappAgentEnabled: false,
+        autoMessageOnNewLead: false,
+        relanceEnabled: false,
+        treatmentBriefs: [],
+        offerMaps: [],
+      },
+      changedKeys: [
+        "seyaMission",
+        "whatsappAgentEnabled",
+        "autoMessageOnNewLead",
+        "relanceEnabled",
+        "treatmentBriefs",
+        "offerMaps",
+      ],
+    },
+    { id: CENTER, name: "Sallanches" },
+  );
+  assert.equal(next.seya.seyaMission, "welcome_relance");
+  assert.equal(next.seya.whatsappAgentEnabled, false);
+  assert.equal(next.seya.autoMessageOnNewLead, false);
+  assert.equal(next.seya.relanceEnabled, false);
+  assert.deepEqual(next.seya.treatmentBriefs, []);
+  assert.deepEqual(next.seya.offerMaps, []);
+  assert.equal(next.seyaQuota.conversationLimit, 12);
+});
+
+test("une lecture vide confirmée ouvre la création, un échec de lecture non", async () => {
+  const empty = fakeDb({ settings: { seya: {}, agenda: { hours: ["mar"] } } });
+  const emptyRes = jsonRes();
+  await createAgentSettingsHandler({ createSupabase: () => empty })(
+    { method: "GET", headers: { authorization: "Bearer good-token" }, query: { centerId: CENTER } },
+    emptyRes,
+  );
+  assert.equal(emptyRes.statusCode, 200);
+  assert.equal(emptyRes.body.ok, true);
+  assert.equal(emptyRes.body.complete, true);
+  assert.equal(emptyRes.body.empty, true);
+  assert.deepEqual(emptyRes.body.settings, {});
+  assert.equal(empty.db.settingsWrites, 0);
+  assert.deepEqual(empty.db.center.settings.agenda.hours, ["mar"]);
+
+  const filled = fakeDb({
+    settings: {
+      seya: {
+        brief: "Consignes du centre",
+        seyaMission: "qualify_callback",
+        treatmentBriefs: [{ name: "Laser", brief: "Tarif du centre" }],
+      },
+    },
+  });
+  const filledRes = jsonRes();
+  await createAgentSettingsHandler({ createSupabase: () => filled })(
+    { method: "GET", headers: { authorization: "Bearer good-token" }, query: { centerId: CENTER } },
+    filledRes,
+  );
+  assert.equal(filledRes.statusCode, 200);
+  assert.equal(filledRes.body.empty, false);
+  assert.equal(filledRes.body.settings.brief, "Consignes du centre");
+  assert.equal(filledRes.body.settings.seyaMission, "qualify_callback");
+  assert.equal(filled.db.settingsWrites, 0);
+
+  const failed = fakeDb({ settings: { seya: { brief: "À préserver" } }, rpc: "fail" });
+  const failedRes = jsonRes();
+  await createAgentSettingsHandler({ createSupabase: () => failed })(
+    { method: "GET", headers: { authorization: "Bearer good-token" }, query: { centerId: CENTER } },
+    failedRes,
+  );
+  assert.equal(failedRes.statusCode, 503);
+  assert.equal(failedRes.body.complete, false);
+  assert.equal(failed.db.settingsWrites, 0);
+  assert.equal(failed.db.center.settings.seya.brief, "À préserver");
+
+  const columnsDown = fakeDb({
+    settings: { seya: { brief: "À préserver" } },
+    columnError: true,
+  });
+  const columnsRes = jsonRes();
+  await createAgentSettingsHandler({ createSupabase: () => columnsDown })(
+    { method: "GET", headers: { authorization: "Bearer good-token" }, query: { centerId: CENTER } },
+    columnsRes,
+  );
+  assert.equal(columnsRes.statusCode, 503);
+  assert.equal(columnsDown.db.settingsWrites, 0);
+});
+
+test("créer puis modifier une fiche vide conserve l’historique et les autres réglages", async () => {
+  const supabase = fakeDb({
+    settings: {
+      agenda: { hours: ["jeu"] },
+      sms: { remaining: 8 },
+      seyaQuota: { conversationLimit: 30 },
+      seya: {},
+    },
+  });
+  const handler = createAgentSettingsHandler({ createSupabase: () => supabase });
+  const created = jsonRes();
+  await handler(
+    {
+      method: "POST",
+      headers: { authorization: "Bearer good-token" },
+      body: {
+        centerId: CENTER,
+        settings: {
+          centerProfile: { activity: "Laser" },
+          whatsappAgentEnabled: false,
+          autoMessageOnNewLead: false,
+          relanceEnabled: false,
+          treatmentBriefs: [],
+          offerMaps: [],
+          seyaMission: "qualify_callback",
+        },
+        changedKeys: [
+          "centerProfile",
+          "whatsappAgentEnabled",
+          "autoMessageOnNewLead",
+          "relanceEnabled",
+          "treatmentBriefs",
+          "offerMaps",
+        ],
+      },
+    },
+    created,
+  );
+  assert.equal(created.statusCode, 200);
+  const stored = supabase.db.center.settings;
+  assert.equal(stored.seya.whatsappAgentEnabled, false);
+  assert.equal(stored.seya.autoMessageOnNewLead, false);
+  assert.equal(stored.seya.centerProfile.activity, "Laser");
+  assert.equal(stored.seya.seyaMission, undefined);
+  assert.equal(stored.seyaHistory, undefined);
+  assert.equal(stored.sms.remaining, 8);
+  assert.deepEqual(stored.agenda.hours, ["jeu"]);
+  assert.equal(stored.seyaQuota.conversationLimit, 30);
+
+  const reread = jsonRes();
+  await handler(
+    { method: "GET", headers: { authorization: "Bearer good-token" }, query: { centerId: CENTER } },
+    reread,
+  );
+  assert.equal(reread.statusCode, 200);
+  assert.equal(reread.body.empty, false);
+  assert.equal(reread.body.settings.centerProfile.activity, "Laser");
+  assert.equal(reread.body.settings.whatsappAgentEnabled, false);
+  assert.equal(reread.body.settings.seyaMission, undefined);
+
+  const edited = jsonRes();
+  await handler(
+    {
+      method: "POST",
+      headers: { authorization: "Bearer good-token" },
+      body: {
+        centerId: CENTER,
+        settings: { seyaMission: "book", whatsappAgentEnabled: true },
+        changedKeys: ["seyaMission", "whatsappAgentEnabled"],
+      },
+    },
+    edited,
+  );
+  assert.equal(edited.statusCode, 200);
+  const after = supabase.db.center.settings;
+  assert.equal(after.seya.seyaMission, "book");
+  assert.equal(after.seya.whatsappAgentEnabled, true);
+  assert.equal(after.seya.centerProfile.activity, "Laser");
+  assert.equal(after.seyaHistory.length, 1);
+  assert.equal(after.seyaHistory[0].seya.whatsappAgentEnabled, false);
+  assert.equal(after.seyaHistory[0].seya.centerProfile.activity, "Laser");
+  assert.equal(after.seyaHistory[0].seya.seyaMission, undefined);
+  assert.equal(after.sms.remaining, 8);
+  assert.equal(after.seyaQuota.conversationLimit, 30);
 });

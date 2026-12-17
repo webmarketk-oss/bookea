@@ -44,6 +44,29 @@ test("une écriture inchangée n'ajoute pas de ligne", () => {
   assert.equal(next.seyaHistory[0].at, "2026-12-01T00:00:00.000Z");
 });
 
+test("la création depuis une fiche vide n’archive rien, la modification suivante si", () => {
+  const created = rememberSeyaChange(
+    { seya: {}, sms: { remaining: 4 } },
+    {
+      seya: { whatsappAgentEnabled: false, centerProfile: { activity: "Laser" } },
+      sms: { remaining: 4 },
+    },
+    "2026-12-17T18:00:00.000Z",
+  );
+  assert.equal(created.seyaHistory, undefined);
+  assert.equal(created.sms.remaining, 4);
+  const edited = rememberSeyaChange(
+    created,
+    { seya: { ...created.seya, seyaMission: "welcome_relance" }, sms: { remaining: 4 } },
+    "2026-12-17T18:05:00.000Z",
+  );
+  assert.equal(edited.seyaHistory.length, 1);
+  assert.equal(edited.seyaHistory[0].at, "2026-12-17T18:05:00.000Z");
+  assert.equal(edited.seyaHistory[0].seya.whatsappAgentEnabled, false);
+  assert.equal(edited.seya.seyaMission, "welcome_relance");
+  assert.equal(edited.sms.remaining, 4);
+});
+
 test("deux changements successifs gardent les deux versions", () => {
   const first = rememberSeyaChange(
     { seya: fiche },

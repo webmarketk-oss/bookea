@@ -23,7 +23,10 @@ import {
 import {
   displayedSeyaSettings,
   mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch,
+  recordedMissionChoice,
 } from "@/api/seya/settings-patch";
+
+export { recordedMissionChoice };
 import { normalizeAutomationServices } from "@/api/seya/v2/automation-services";
 import { normalizeConfirmation } from "@/api/seya/v2/confirmation";
 import { normalizeNegotiation } from "@/api/seya/v2/negotiation";
@@ -479,6 +482,45 @@ const treatmentAliases: Array<{ keys: string[]; name: string }> = [
 ];
 
 export const defaultSeyaOfferMaps: SeyaOfferMap[] = [];
+
+export function blankNewSeyaAgentSettings(): SeyaAgentSettings {
+  const settings = normalizeSeyaAgentSettings({
+    whatsappAgentEnabled: false,
+    autoMessageOnNewLead: false,
+    relanceEnabled: false,
+    qualifyOnSignup: false,
+    askForAppointment: false,
+    bookAppointment: false,
+    handoffToHuman: false,
+    treatmentBriefs: [],
+    offerMaps: [],
+    relances: [
+      { afterDays: 1, message: "" },
+      { afterDays: 5, message: "" },
+      { afterDays: 14, message: "" },
+    ],
+  });
+  return {
+    ...settings,
+    brief: "",
+    treatmentBriefs: [],
+    offerMaps: [],
+    autoMessageOnNewLead: false,
+    relanceEnabled: false,
+    whatsappAgentEnabled: false,
+    qualifyOnSignup: false,
+    askForAppointment: false,
+    bookAppointment: false,
+  };
+}
+
+export const NEW_SEYA_FICHE_KEYS = [
+  "whatsappAgentEnabled",
+  "autoMessageOnNewLead",
+  "relanceEnabled",
+  "treatmentBriefs",
+  "offerMaps",
+] as const;
 
 export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   whatsappAgentEnabled: true,
@@ -1167,6 +1209,8 @@ export async function loadSeyaAgentSettings(options?: {
   const supabase = createClient();
 
   let remote: Record<string, unknown> | null = null;
+  let storedSeya: Record<string, unknown> = {};
+  let settingsEmpty = false;
   let serverReadOk = false;
   let serverAnswered = false;
   try {
@@ -1193,12 +1237,15 @@ export async function loadSeyaAgentSettings(options?: {
     >;
     if (response.ok && payload.ok === true && payload.complete !== false) {
       serverReadOk = true;
-      if (
-        payload.empty !== true &&
+      if (payload.empty === true) {
+        settingsEmpty = true;
+        storedSeya = {};
+      } else if (
         payload.settings &&
         Object.keys(asRecord(payload.settings)).length > 0
       ) {
         remote = asRecord(payload.settings);
+        storedSeya = remote;
       }
     }
   } catch {
@@ -1219,13 +1266,25 @@ export async function loadSeyaAgentSettings(options?: {
   }
 
   const settingsReadable = serverReadOk;
-  const gaps = settingsReadable
-    ? seyaFicheGaps(remote || {})
-    : [UNREAD_GAP];
-  const settings = normalizeSeyaAgentSettings(
-    displayedSeyaSettings(settingsReadable, remote) as Partial<SeyaAgentSettings>,
-  );
-  if (settingsReadable && remote) {
+  const gaps = settingsEmpty
+    ? []
+    : settingsReadable
+      ? seyaFicheGaps(remote || {})
+      : [UNREAD_GAP];
+  const settings = settingsEmpty
+    ? blankNewSeyaAgentSettings()
+    : normalizeSeyaAgentSettings(
+        displayedSeyaSettings(settingsReadable, remote) as Partial<SeyaAgentSettings>,
+      );
+  if (
+    !settingsEmpty &&
+    remote &&
+    !String(remote.brief || "").trim() &&
+    recordedMissionChoice(remote) === ""
+  ) {
+    settings.brief = "";
+  }
+  if (settingsReadable && remote && !settingsEmpty) {
     writeLocalSeyaSettings(context.centerId, settings);
   }
 
@@ -1235,6 +1294,8 @@ export async function loadSeyaAgentSettings(options?: {
       centerName: context.centerName,
       settings,
       settingsReadable,
+      settingsEmpty,
+      storedSeya,
       gaps,
       conversations: localConversations,
     };
@@ -1271,6 +1332,8 @@ export async function loadSeyaAgentSettings(options?: {
     centerName: context.centerName,
     settings,
     settingsReadable,
+    settingsEmpty,
+    storedSeya,
     gaps,
     conversations,
   };
@@ -1660,6 +1723,9 @@ export async function saveSeyaAgentSettings(
 
   const savedRaw = (payload.settings || {}) as Partial<SeyaAgentSettings>;
   const nextSettings = normalizeSeyaAgentSettings(savedRaw);
+  if (!String(savedRaw.brief || "").trim() && recordedMissionChoice(savedRaw) === "") {
+    nextSettings.brief = "";
+  }
   writeLocalSeyaSettings(centerId, nextSettings);
 
   return {
