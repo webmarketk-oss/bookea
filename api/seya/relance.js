@@ -199,6 +199,7 @@ module.exports = async function handler(req, res) {
                   treatment: item.care,
                   purpose: "quote",
                   exactBody: true,
+                  quoteTemplate: true,
                   templateName: item.template,
                 }),
             }),

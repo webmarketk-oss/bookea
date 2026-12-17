@@ -212,7 +212,27 @@ function keepFilledSeya(current, incoming) {
       next.relanceDays = currentSeya.relanceDays;
     }
   }
+  const currentFollowups = negotiationFollowups(currentSeya);
+  if (followupsCarryText(currentFollowups) && !followupsCarryText(negotiationFollowups(next))) {
+    next.negotiation = {
+      ...(next.negotiation && typeof next.negotiation === "object" && !Array.isArray(next.negotiation)
+        ? next.negotiation
+        : {}),
+      followups: currentFollowups,
+    };
+  }
   return next;
+}
+
+function negotiationFollowups(seya) {
+  const rows = seya?.negotiation?.followups;
+  return Array.isArray(rows) ? rows : [];
+}
+
+function followupsCarryText(rows) {
+  return rows.some(
+    (item) => String(item?.message || "").trim() || String(item?.template || "").trim(),
+  );
 }
 
 const RECORDED_MISSIONS = [

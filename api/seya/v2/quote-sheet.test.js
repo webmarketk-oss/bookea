@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { quoteSendBlock, selectQuoteSends, sendDueQuoteFollowUps } = require("./quote-due");
+const { quoteSendBlock, selectQuoteSends, sendDueQuoteFollowUps, sendOneQuoteFollowUp } = require("./quote-due");
 const {
   advanceQuoteSheet,
   buildQuoteSheet,
@@ -206,7 +206,7 @@ test("l'échéance envoie le message du centre puis passe au palier suivant", as
     isQuiet: (center) => center.id === "closed",
     deliver: async (item) => {
       calls.push(item);
-      return { sent: true };
+      return { sent: true, id: "wamid.test" };
     },
   });
   assert.equal(calls.length, 1);
@@ -222,6 +222,157 @@ test("l'échéance envoie le message du centre puis passe au palier suivant", as
   assert.equal(next.sentCount, 1);
   assert.equal(next.nextDueOn, "2026-12-22");
   assert.equal(next.nextMessage, "");
+  assert.equal(next.lastProviderId, "wamid.test");
+});
+
+test("une relance sans identifiant Meta n'est pas comptée comme envoyée", async () => {
+  const rights = quoteRights(grantedSeya({ negotiation: true, commercial: true }));
+  const sheet = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", sessions: "6", seyaFollow: true, firstFollowOn: "2026-12-16" },
+    rights,
+    now: new Date("2026-12-12T09:00:00.000Z"),
+  });
+  const calls = [];
+  const updates = [];
+  const supabase = fakeDb({
+    centers: [
+      {
+        id: "open",
+        name: "Ouvert",
+        modules: grantedSeya({ negotiation: true, commercial: true }).modules,
+        negotiation: grantedSeya({ negotiation: true, commercial: true }).negotiation,
+      },
+    ],
+    events: [
+      {
+        id: "event-unproven",
+        center_id: "open",
+        lead_id: "lead-1",
+        to_value: sheet.nextDueOn,
+        note: serializeQuoteSheet(sheet),
+        created_at: "2026-12-12T10:00:00Z",
+      },
+    ],
+    leads: [{ id: "lead-1", center_id: "open", clients: { first_name: "Camille", phone: "+33600000000" } }],
+    tables: [],
+    updates,
+  });
+  const sent = await sendDueQuoteFollowUps({
+    supabase,
+    now: NOW,
+    isQuiet: () => false,
+    deliver: async (item) => {
+      calls.push(item);
+      return { sent: true };
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(sent.length, 0);
+  assert.equal(updates.length, 0);
+});
+
+test("l'envoi explicite ne concerne que le prospect demandé et exige un identifiant Meta", async () => {
+  const rights = quoteRights(grantedSeya({ negotiation: true, commercial: true }));
+  const sheet = buildQuoteSheet({
+    draft: { care: "Laser", amount: "1900", seyaFollow: true, firstFollowOn: "2026-12-17" },
+    rights,
+    now: new Date("2026-12-17T08:00:00.000Z"),
+  });
+  sheet.sentCount = 1;
+  sheet.nextDueOn = "2026-12-24";
+  const calls = [];
+  const updates = [];
+  const supabase = fakeDb({
+    centers: [
+      {
+        id: "clermont",
+        name: "Clermont",
+        modules: grantedSeya({ negotiation: true, commercial: true }).modules,
+        negotiation: grantedSeya({ negotiation: true, commercial: true }).negotiation,
+      },
+    ],
+    events: [
+      {
+        id: "event-test",
+        event_type: "seya_quote",
+        center_id: "clermont",
+        lead_id: "lead-test",
+        to_value: "2026-12-24",
+        note: serializeQuoteSheet(sheet),
+        created_at: "2026-12-17T15:00:00Z",
+      },
+      {
+        id: "event-other",
+        event_type: "seya_quote",
+        center_id: "clermont",
+        lead_id: "lead-other",
+        to_value: "2026-12-17",
+        note: serializeQuoteSheet({ ...sheet, care: "Autre" }),
+        created_at: "2026-12-17T15:00:00Z",
+      },
+    ],
+    leads: [{ id: "lead-test", center_id: "clermont", status: "Devis", clients: { first_name: "test", phone: "+33600000000" } }],
+    tables: [],
+    updates,
+  });
+  const refused = await sendOneQuoteFollowUp({
+    supabase,
+    centerId: "clermont",
+    leadId: "lead-test",
+    now: new Date("2026-12-17T16:00:00.000Z"),
+    deliver: async (item) => {
+      calls.push(item);
+      return { sent: true };
+    },
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].leadId, "lead-test");
+  assert.equal(updates.length, 0);
+  const accepted = await sendOneQuoteFollowUp({
+    supabase,
+    centerId: "clermont",
+    leadId: "lead-test",
+    now: new Date("2026-12-17T16:00:00.000Z"),
+    deliver: async () => ({ sent: true, id: "wamid.quote" }),
+  });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.providerId, "wamid.quote");
+  assert.equal(updates.length, 1);
+  const next = JSON.parse(updates[0].patch.note);
+  assert.equal(next.sentCount, 1);
+  assert.equal(next.lastProviderId, "wamid.quote");
+  assert.equal(updates[0].filters.some((item) => item[0] === "id" && item[1] === "event-test"), true);
+});
+
+test("un devis recompté sans preuve reprend la date choisie", () => {
+  const rights = quoteRights(grantedSeya({ negotiation: true, commercial: true }));
+  const previous = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", seyaFollow: true, firstFollowOn: "2026-12-17" },
+    rights,
+    now: new Date("2026-12-17T08:00:00.000Z"),
+  });
+  previous.sentCount = 1;
+  previous.nextDueOn = "2026-12-24";
+  const again = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", seyaFollow: true, firstFollowOn: "2026-12-17" },
+    rights,
+    previous,
+    now: new Date("2026-12-17T16:00:00.000Z"),
+  });
+  assert.equal(again.sentCount, 0);
+  assert.equal(again.nextDueOn, "2026-12-17");
+  assert.equal(again.lastProviderId, "");
+  previous.lastProviderId = "wamid.kept";
+  const kept = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", seyaFollow: true, firstFollowOn: "2026-12-17" },
+    rights,
+    previous,
+    now: new Date("2026-12-17T16:00:00.000Z"),
+  });
+  assert.equal(kept.sentCount, 1);
+  assert.equal(kept.lastProviderId, "wamid.kept");
+  assert.notEqual(kept.nextDueOn, "2026-12-17");
 });
 
 test("un palier sans texte n'envoie rien et reste à échéance", async () => {
@@ -267,7 +418,7 @@ test("un palier sans texte n'envoie rien et reste à échéance", async () => {
     isQuiet: () => false,
     deliver: async (item) => {
       calls.push(item);
-      return { sent: true };
+      return { sent: true, id: "wamid.test" };
     },
   });
   assert.equal(calls.length, 0);
@@ -315,7 +466,7 @@ test("sans modèle approuvé, la relance devis n'appelle pas WhatsApp", async ()
     isQuiet: () => false,
     deliver: async (item) => {
       calls.push(item);
-      return { sent: true };
+      return { sent: true, id: "wamid.test" };
     },
   });
   assert.equal(calls.length, 0);
@@ -361,7 +512,7 @@ test("sans plafond, un devis échu avant aujourd'hui part encore", async () => {
     isQuiet: () => false,
     deliver: async (item) => {
       calls.push(item);
-      return { sent: true };
+      return { sent: true, id: "wamid.test" };
     },
   });
   assert.equal(calls.length, 1);
@@ -424,7 +575,7 @@ test("un devis déjà vendu ou un arrêt ne partent pas", async () => {
       isQuiet: () => false,
       deliver: async (item) => {
         calls.push(item);
-        return { sent: true };
+        return { sent: true, id: "wamid.test" };
       },
     });
     assert.equal(calls.length, 0);

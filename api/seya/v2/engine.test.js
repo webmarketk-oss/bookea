@@ -45,6 +45,48 @@ test("un enregistrement de fiche ne retire pas le moteur choisi", () => {
   assert.equal(kept.brief, "Ouvert le jeudi soir.");
 });
 
+test("un changement de moteur ou une fiche incomplète laisse les relances devis du centre", () => {
+  const before = {
+    seyaQuota: { conversationLimit: 80 },
+    sms: { quota: 10 },
+    seya: {
+      engine: "v2",
+      seyaMission: "welcome_relance_book",
+      brief: "Consignes du centre.",
+      whatsappAgentEnabled: true,
+      treatmentBriefs: [{ name: "Cryo", brief: "Tarif enregistré." }],
+      offerMaps: [{ match: "minceur", template: "offre_minceur" }],
+      relances: [{ day: 2, message: "Relance du centre." }],
+      negotiation: {
+        enabled: true,
+        commercialEnabled: true,
+        followups: [{ afterDays: 2, message: "Bonjour {{1}}", template: "devis_relance" }],
+      },
+    },
+  };
+  const switched = admin.settingsAfterAdminAccess(before, { engine: "v1" });
+  assert.equal(switched.seya.engine, "v1");
+  assert.equal(switched.seya.brief, "Consignes du centre.");
+  assert.equal(switched.seya.negotiation.followups[0].template, "devis_relance");
+  assert.equal(switched.seya.offerMaps[0].template, "offre_minceur");
+  assert.deepEqual(switched.seyaQuota, before.seyaQuota);
+  assert.deepEqual(switched.sms, before.sms);
+  const wiped = keepFilledSeya(before.seya, {
+    ...before.seya,
+    negotiation: { enabled: true, followups: [] },
+    offerMaps: [],
+    treatmentBriefs: [],
+    relances: [],
+    brief: "",
+  });
+  assert.equal(wiped.negotiation.followups[0].template, "devis_relance");
+  assert.equal(wiped.offerMaps[0].template, "offre_minceur");
+  assert.equal(wiped.treatmentBriefs[0].name, "Cryo");
+  assert.equal(wiped.relances[0].message, "Relance du centre.");
+  assert.equal(wiped.brief, "Consignes du centre.");
+  assert.equal(wiped.engine, "v2");
+});
+
 test("V2 répond sans réserver, et un échec laisse la main à V1", async () => {
   const center = {
     id: "centre-essai",

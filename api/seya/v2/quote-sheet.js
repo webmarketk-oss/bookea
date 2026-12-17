@@ -81,7 +81,10 @@ function buildQuoteSheet({ draft, rights, now, previous }) {
   const keptDate = String(previous?.date || "");
   const date = /^\d{4}-\d{2}-\d{2}$/.test(keptDate) ? keptDate : parisDate(now);
   const seyaFollow = draft?.seyaFollow === true && rules.followEnabled === true;
-  const sentCount = seyaFollow ? Math.max(0, Math.floor(Number(previous?.sentCount) || 0)) : 0;
+  const previousCount = Math.max(0, Math.floor(Number(previous?.sentCount) || 0));
+  const provenId = String(previous?.lastProviderId || "").trim();
+  // Un palier sans identifiant Meta n'a pas été envoyé : la date choisie redevient l'échéance.
+  const sentCount = seyaFollow && provenId ? previousCount : 0;
   const followups = seyaFollow
     ? followupsFor({ date }, { enabled: true, followups: rules.followups })
     : [];
@@ -104,6 +107,7 @@ function buildQuoteSheet({ draft, rights, now, previous }) {
     followups,
     nextDueOn: seyaFollow ? nextDueOn : "",
     nextMessage: String(next?.message || ""),
+    lastProviderId: sentCount > 0 ? provenId : "",
     maxDiscountPercent: rules.maxDiscountPercent || 0,
     freeSessions: rules.freeSessions || 0,
     commercial: rules.commercial === true,
@@ -185,15 +189,17 @@ function serializeQuoteSheet(sheet) {
   return JSON.stringify(sheet);
 }
 
-function advanceQuoteSheet(sheet) {
+function advanceQuoteSheet(sheet, providerId = "") {
   const sentCount = Math.max(0, Math.floor(Number(sheet?.sentCount) || 0)) + 1;
   const followups = Array.isArray(sheet?.followups) ? sheet.followups : [];
   const next = followups[sentCount] || null;
+  const accepted = String(providerId || "").trim();
   return {
     ...sheet,
     sentCount,
     nextDueOn: next?.date || "",
     nextMessage: String(next?.message || ""),
+    lastProviderId: accepted || String(sheet?.lastProviderId || ""),
   };
 }
 

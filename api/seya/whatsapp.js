@@ -2803,6 +2803,64 @@ async function previewWelcomeTemplateText(extras = {}) {
   return template ? renderTemplateText(template, welcomeTemplateVars(extras)).trim() : "";
 }
 
+async function sendQuoteTemplate(phoneNumberId, token, intl, extras, vars) {
+  const asked = String(extras.templateName || "").trim();
+  const named = await templateByName(asked);
+  if (!named || String(named.status || "").toUpperCase() !== "APPROVED") {
+    return {
+      sent: false,
+      permanent: true,
+      reason: "template_required",
+      code: 131009,
+      cause: "template_missing",
+      template: asked,
+      error: `Le modèle ${asked} n'est pas approuvé chez Meta. Aucun autre modèle n'est envoyé à sa place.`,
+    };
+  }
+  const blocked = unsupportedTemplateReason(named);
+  if (blocked) {
+    return {
+      sent: false,
+      permanent: true,
+      reason: "template_unsupported",
+      code: 131009,
+      cause: blocked,
+      template: named.name,
+      error: "Le modèle configuré par le centre est incomplet. Aucun autre modèle n'est envoyé à sa place.",
+    };
+  }
+  const quoteResult = await sendTemplateMessage(phoneNumberId, token, intl, named, vars);
+  if (!quoteResult.ok) {
+    const quoteFailure = graphFailure(quoteResult.data?.error);
+    return {
+      sent: false,
+      permanent: quoteFailure.kind === "permanent",
+      reason: "template_failed",
+      code: quoteFailure.code,
+      cause: quoteFailure.cause,
+      template: named.name,
+      error: frenchSendError(quoteResult.data?.error),
+    };
+  }
+  const id = String(quoteResult.data?.messages?.[0]?.id || "").trim();
+  if (!id) {
+    return {
+      sent: false,
+      reason: "no_id",
+      template: named.name,
+      error: "Meta n'a pas renvoyé d'identifiant de message. La relance n'est pas comptée.",
+    };
+  }
+  return {
+    sent: true,
+    id,
+    providerId: id,
+    via: "template",
+    template: named.name,
+    text: renderTemplateText(named, vars),
+  };
+}
+
 async function sendSharedWhatsApp(phone, text, extras = {}) {
   const token = process.env.WHATSAPP_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
@@ -2828,6 +2886,10 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
       typeof value === "string" ? prospectText(value) : value,
     ]),
   );
+
+  if (extras.quoteTemplate) {
+    return sendQuoteTemplate(phoneNumberId, token, intl, extras, vars);
+  }
 
   let textError = {};
   if (!extras.preferTemplate) {

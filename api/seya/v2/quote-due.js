@@ -2,6 +2,7 @@ const {
   QUOTE_EVENT,
   advanceQuoteSheet,
   latestDueQuotes,
+  parseQuoteNote,
   quoteRights,
   serializeQuoteSheet,
 } = require("./quote-sheet");
@@ -44,6 +45,13 @@ function quoteSendBlock(status) {
     return "arret";
   }
   return "";
+}
+
+function quoteProviderId(result) {
+  if (!result || (result.sent !== true && result.alreadyStored !== true)) {
+    return "";
+  }
+  return String(result.providerId || result.id || "").trim();
 }
 
 function shareQuoteSends(items, budget = {}) {
@@ -129,11 +137,6 @@ async function sendDueQuoteFollowUps({ supabase, now, isQuiet, deliver, budget }
       if (!message || !templateName) {
         continue;
       }
-      const next = advanceQuoteSheet({ ...sheet, nextMessage: message });
-      const patch = {
-        to_value: next.nextDueOn || null,
-        note: serializeQuoteSheet(next),
-      };
       const leadId = item.leadId || item.item?.leadId;
       const eventId = item.id || item.item?.id;
       const { data: lead, error: leadError } = await supabase
@@ -167,20 +170,152 @@ async function sendDueQuoteFollowUps({ supabase, now, isQuiet, deliver, budget }
         template: templateName,
         step: sheet.sentCount || 0,
         dueOn: sheet.nextDueOn,
+        quoteTemplate: true,
       });
-      if (result?.sent || result?.alreadyStored) {
-        await supabase.from("lead_events").update(patch).eq("id", eventId).eq("center_id", center.id);
-        sent.push({ centerId: center.id, leadId, kind: "quote" });
+      const acceptedId = quoteProviderId(result);
+      if (!acceptedId) {
+        continue;
       }
+      const next = advanceQuoteSheet({ ...sheet, nextMessage: message }, acceptedId);
+      await supabase
+        .from("lead_events")
+        .update({
+          to_value: next.nextDueOn || null,
+          note: serializeQuoteSheet(next),
+        })
+        .eq("id", eventId)
+        .eq("center_id", center.id);
+      sent.push({ centerId: center.id, leadId, kind: "quote", providerId: acceptedId });
     }
   }
   return sent;
 }
 
+function dated(value) {
+  const text = String(value || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+}
+
+/**
+ * Envoie la relance devis d'un seul prospect.
+ * Un palier sans identifiant Meta est considéré comme non envoyé.
+ * Les autres prospects ne sont pas lus pour envoi.
+ */
+async function sendOneQuoteFollowUp({ supabase, centerId, leadId, now = new Date(), deliver } = {}) {
+  const { data: centers, error } = await supabase
+    .from("centers")
+    .select("id,name,modules:settings->seya->modules,negotiation:settings->seya->negotiation")
+    .eq("id", centerId);
+  if (error) {
+    throw new Error(error.message);
+  }
+  const center = (centers || []).find((row) => row.id === centerId);
+  if (!center) {
+    return { ok: false, reason: "center" };
+  }
+  const rights = quoteRights({ modules: center.modules, negotiation: center.negotiation });
+  if (rights.quotes !== true || rights.followEnabled !== true) {
+    return { ok: false, reason: "rights" };
+  }
+  const { data: rows, error: readError } = await supabase
+    .from("lead_events")
+    .select("id,center_id,lead_id,note,to_value,created_at")
+    .eq("center_id", centerId)
+    .eq("lead_id", leadId)
+    .eq("event_type", QUOTE_EVENT)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (readError) {
+    throw new Error(readError.message);
+  }
+  const row = Array.isArray(rows) ? rows[0] : null;
+  const sheet = row ? parseQuoteNote(row.note) : null;
+  if (!row || !sheet || sheet.seyaFollow !== true) {
+    return { ok: false, reason: "no_follow" };
+  }
+  const today = parisToday(now);
+  const proven = String(sheet.lastProviderId || "").trim();
+  const step = proven ? Math.max(0, Math.floor(Number(sheet.sentCount) || 0)) : 0;
+  const storedStep = Array.isArray(sheet.followups) ? sheet.followups[step] || {} : {};
+  const live = rights.followups[step] || {};
+  const templateName = String(storedStep.template || live.template || "").trim();
+  const message = String(storedStep.message || live.message || (step === 0 ? "" : sheet.nextMessage) || "").trim();
+  const dueOn = step === 0 ? dated(sheet.firstFollowOn) || dated(sheet.nextDueOn) || dated(storedStep.date) : dated(sheet.nextDueOn);
+  if (!dueOn || dueOn > today) {
+    return { ok: false, reason: "not_due", nextDueOn: dueOn || sheet.nextDueOn || "" };
+  }
+  if (!message || !templateName) {
+    return { ok: false, reason: "template" };
+  }
+  const { data: lead, error: leadError } = await supabase
+    .from("leads")
+    .select("id,status,clients(first_name,phone)")
+    .eq("id", leadId)
+    .eq("center_id", centerId)
+    .maybeSingle();
+  const person = clientOf(lead);
+  if (leadError || !person.phone) {
+    return { ok: false, reason: "phone" };
+  }
+  const blocked = quoteSendBlock(lead?.status);
+  if (blocked) {
+    return { ok: false, reason: blocked };
+  }
+  const result = await deliver({
+    centerId,
+    centerName: center.name || "",
+    leadId,
+    phone: person.phone,
+    firstName: person.firstName,
+    care: sheet.care || "",
+    message,
+    template: templateName,
+    step,
+    dueOn,
+    quoteTemplate: true,
+  });
+  const acceptedId = quoteProviderId(result);
+  if (!acceptedId) {
+    return {
+      ok: false,
+      reason: result?.reason || "not_sent",
+      code: result?.code || null,
+      error: result?.error || "",
+      template: result?.template || templateName,
+    };
+  }
+  const base = proven ? sheet : { ...sheet, sentCount: 0, nextMessage: message };
+  const next = advanceQuoteSheet({ ...base, nextMessage: message }, acceptedId);
+  const { error: writeError } = await supabase
+    .from("lead_events")
+    .update({
+      to_value: next.nextDueOn || null,
+      note: serializeQuoteSheet(next),
+    })
+    .eq("id", row.id)
+    .eq("center_id", centerId);
+  if (writeError) {
+    throw new Error(writeError.message);
+  }
+  return {
+    ok: true,
+    providerId: acceptedId,
+    template: result.template || templateName,
+    via: result.via || "template",
+    text: String(result.text || message),
+    nextDueOn: next.nextDueOn || "",
+    step,
+    phone: person.phone,
+    firstName: person.firstName,
+  };
+}
+
 module.exports = {
   QUOTE_PASS_LIMIT,
   QUOTE_PER_CENTER,
+  quoteProviderId,
   quoteSendBlock,
   selectQuoteSends,
   sendDueQuoteFollowUps,
+  sendOneQuoteFollowUp,
 };
