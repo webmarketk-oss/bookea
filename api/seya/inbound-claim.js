@@ -3,7 +3,7 @@
 const { asRecord, mutateCenterSettings } = require("./settings-write");
 
 const RECEIPTS = "seya_inbound_receipts";
-const PROCESSING_MS = 10 * 60 * 1000;
+const PROCESSING_MS = 35 * 1000;
 const CLAIM_KEEP_MS = 24 * 60 * 60 * 1000;
 const CLAIM_KEEP_COUNT = 80;
 
@@ -57,7 +57,7 @@ async function claimInboundInSettings(supabase, { messageId, centerId }) {
       const seya = asRecord(settings.seya);
       const claims = pruneClaims(seya.inboundClaims);
       if (claims[id] && !canTakeOver(claims[id])) {
-        decision = "duplicate";
+        decision = claims[id].status === "processing" ? "in_progress" : "duplicate";
         return settings;
       }
       decision = "claimed";
@@ -75,7 +75,11 @@ async function claimInboundInSettings(supabase, { messageId, centerId }) {
     if (decision === "claimed" && result?.changed) {
       return { state: "claimed", via: "settings" };
     }
-    return { state: "duplicate", via: "settings" };
+    return {
+      state: "duplicate",
+      via: "settings",
+      inProgress: decision === "in_progress",
+    };
   } catch (error) {
     console.error(
       "[seya/inbound] claim",
@@ -155,7 +159,11 @@ async function claimInboundMessage(supabase, { messageId, centerId } = {}) {
       Number.isFinite(updatedAt) &&
       Date.now() - updatedAt >= PROCESSING_MS);
   if (!stale) {
-    return { state: "duplicate", via: "table" };
+    return {
+      state: "duplicate",
+      via: "table",
+      inProgress: status === "processing",
+    };
   }
 
   const taken = await supabase

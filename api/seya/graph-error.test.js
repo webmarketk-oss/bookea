@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
+  graphAlertNote,
   graphFailure,
   headerTextParameter,
   isGraphRecipient,
@@ -39,6 +40,13 @@ test("un numéro français avec le zéro du 33 est corrigé avant Meta", () => {
   assert.equal(toGraphPhone("0612345678"), "33612345678");
   assert.equal(isGraphRecipient(toGraphPhone("+33 06 12 34 56 78")), true);
   assert.equal(sanitizeTemplateParameter("Isa\u200Bbelle", "bonjour"), "Isabelle");
+});
+
+test("l'alerte nomme le modèle incomplet sans le remplacer", () => {
+  assert.equal(
+    graphAlertNote({ code: 131009, cause: "template_media", template: "seya_accueil_laser" }),
+    "graph=131009 cause=template_media template=seya_accueil_laser",
+  );
 });
 
 test("un modèle image ou à bouton variable n'est pas envoyé incomplet", () => {

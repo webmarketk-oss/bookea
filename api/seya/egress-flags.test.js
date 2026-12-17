@@ -1,6 +1,12 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { centersOnLegacy, flagsFromSettings, pilotIdsForAxis } = require("./egress-flags");
+const {
+  ACTIVE_EGRESS_TIER,
+  EGRESS_TIERS,
+  centersOnLegacy,
+  flagsFromSettings,
+  pilotIdsForAxis,
+} = require("./egress-flags");
 
 function center(id, egress) {
   return { id, settings: { seya: { egress } } };
@@ -50,5 +56,22 @@ describe("interrupteurs d'économie", () => {
       ["c"],
     );
     assert.deepEqual(pilotIdsForAxis(centers, "crmPage").ids, ["b"]);
+  });
+
+  it("reste au palier 2 tant que le suivant n'est pas publié", () => {
+    assert.deepEqual(EGRESS_TIERS, [2, 5, 10, 20]);
+    assert.equal(ACTIVE_EGRESS_TIER, 2);
+    const centers = ["a", "b", "c", "d", "e"].map((id) => center(id, { dueQueue: true }));
+    assert.equal(pilotIdsForAxis(centers, "dueQueue").refused, true);
+    assert.equal(pilotIdsForAxis(centers, "dueQueue", 5).refused, false);
+    assert.equal(pilotIdsForAxis(centers, "dueQueue", 5).ids.length, 5);
+    const sixth = [...centers, center("f", { dueQueue: true })];
+    assert.equal(pilotIdsForAxis(sixth, "dueQueue", 5).refused, true);
+    assert.deepEqual(pilotIdsForAxis(sixth, "dueQueue", 5).ids, []);
+    const many = Array.from({ length: 21 }, (_, index) => center(`c${index}`, { dueQueue: true }));
+    assert.equal(pilotIdsForAxis(many, "dueQueue", 10).refused, true);
+    assert.equal(pilotIdsForAxis(many.slice(0, 10), "dueQueue", 10).ids.length, 10);
+    assert.equal(pilotIdsForAxis(many.slice(0, 20), "dueQueue", 20).ids.length, 20);
+    assert.equal(pilotIdsForAxis(many, "dueQueue", "all").ids.length, 21);
   });
 });

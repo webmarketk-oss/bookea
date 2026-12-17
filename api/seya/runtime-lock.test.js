@@ -127,7 +127,6 @@ test("un cron interrompu libère les relances au bout du bail court, sans les ef
   const during = await acquireRuntimeLock(db, "seya_relance");
   assert.equal(during.acquired, false);
 });
-
 test("les fonctions restent prévues à Francfort, à côté de la base", () => {
   const config = JSON.parse(
     fs.readFileSync(path.join(__dirname, "../../vercel.json"), "utf8"),

@@ -348,7 +348,8 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
   const seenCalls = new Map();
 
   function execute(name, args = {}) {
-    const replayKey = name === "commit" ? "" : `${name}:${JSON.stringify(args || {})}`;
+    const replayable = name === "read_facts" || name === "search_slots";
+    const replayKey = replayable ? `${name}:${JSON.stringify(args || {})}` : "";
     if (replayKey && seenCalls.has(replayKey)) {
       return seenCalls.get(replayKey);
     }

@@ -12,6 +12,7 @@
 --     --file=seya-runtime-backup.sql
 -- Les conversations, les reçus et les réglages des centres ne sont pas touchés.
 -- Sans ces tables, le verrou et la file restent inactifs et le parcours actuel continue.
+-- Si les tables n'existent pas encore, les deux suppressions ci-dessous ne font rien.
 
 do $guard$
 begin

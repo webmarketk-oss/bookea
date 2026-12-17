@@ -9,6 +9,7 @@ const {
   writeSeyaConversations,
 } = require("./store");
 const { previewWelcomeTemplateText, sendSharedWhatsApp } = require("./whatsapp");
+const { graphAlertNote } = require("./graph-error");
 const {
   conversationOnRelanceHold,
   loadRelanceHoldKeys,
@@ -256,6 +257,11 @@ async function sendDueWelcomes(
         updated.correctionHoldUntil = null;
         changed = true;
         failed += 1;
+        if (result.code && !sent.graph) {
+          Object.defineProperty(sent, "graph", {
+            value: graphAlertNote(result),
+          });
+        }
         console.error("[seya/whatsapp] refus", {
           centerId: center.id,
           purpose: "welcome",
@@ -318,7 +324,7 @@ async function sendDueWelcomes(
       failed += 1;
       if (result?.code && !sent.graph) {
         Object.defineProperty(sent, "graph", {
-          value: `graph=${result.code} cause=${result.cause || "meta"}`,
+          value: graphAlertNote(result),
         });
       }
       console.error("[seya/whatsapp] refus", {

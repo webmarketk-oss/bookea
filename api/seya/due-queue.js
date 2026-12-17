@@ -28,6 +28,14 @@ function isMissingColumn(error) {
   );
 }
 
+function utf8Bytes(value) {
+  try {
+    return Buffer.byteLength(JSON.stringify(value ?? null), "utf8");
+  } catch {
+    return 0;
+  }
+}
+
 function passVolume(rows, dueRows) {
   return {
     legacyRows: Array.isArray(rows) ? rows.length : 0,
@@ -263,6 +271,7 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
   const sent = [];
   let failed = 0;
   let graph = "";
+  let bytesRead = utf8Bytes(loaded.rows);
   let uncertain = 0;
   let pending = 0;
   for (const center of centers || []) {
@@ -281,6 +290,7 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
     }
     try {
       const head = await readHead(supabase, center.id);
+      bytesRead += utf8Bytes(head.settings);
       const conversations = claimed.map((row) => ({
         ...(row.data && typeof row.data === "object" ? row.data : {}),
         centerId: String(center.id),
@@ -323,7 +333,17 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
       await releaseClaims(supabase, claimed);
     }
   }
-  return { handled: true, sent, failed, rowsRead: loaded.rows.length, fullPass, uncertain, pending, graph };
+  return {
+    handled: true,
+    sent,
+    failed,
+    rowsRead: loaded.rows.length,
+    bytesRead,
+    fullPass,
+    uncertain,
+    pending,
+    graph,
+  };
 }
 
 function anomalyOf(row) {
@@ -396,6 +416,7 @@ module.exports = {
   preparePilotCenters,
   anomalyOf,
   recordJobMetric,
+  utf8Bytes,
   releaseClaims,
   resetMetricsBackoff,
   runPilotDuePass,

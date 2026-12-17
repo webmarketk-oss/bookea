@@ -121,6 +121,12 @@ function createFakeDb(seed) {
     }
 
     function run() {
+      if (table === "seya_inbound_queue" || table === "seya_runtime_locks") {
+        return {
+          data: null,
+          error: { code: "PGRST205", message: "Could not find the table" },
+        };
+      }
       if (state.mode === "select") {
         const byId = state.filters.some((filter) => filter.op === "eq" && filter.column === "id");
         if (table === "centers" && byId && failures.centersSelect > 0) {
@@ -137,12 +143,14 @@ function createFakeDb(seed) {
       const rows = (db[table] = db[table] || []);
       if (state.mode === "insert") {
         const list = Array.isArray(state.payload) ? state.payload : [state.payload];
-        rows.push(...list.map((item) => ({ id: `${table}-${rows.length + 1}`, ...item })));
-        return { data: null, error: null };
+        const stored = list.map((item) => ({ id: `${table}-${rows.length + 1}`, ...item }));
+        rows.push(...stored);
+        return { data: stored, error: null };
       }
       if (state.mode === "update") {
-        for (const row of rows.filter(matches)) Object.assign(row, JSON.parse(JSON.stringify(state.payload)));
-        return { data: null, error: null };
+        const matched = rows.filter(matches);
+        for (const row of matched) Object.assign(row, JSON.parse(JSON.stringify(state.payload)));
+        return { data: matched.map((row) => ({ ...row })), error: null };
       }
       let found = rows.filter(matches).map(withJoins);
       if (state.limit != null) found = found.slice(0, state.limit);

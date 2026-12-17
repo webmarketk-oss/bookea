@@ -346,16 +346,16 @@ test("Seya V2 passe par l'enregistrement V1 et ne confirme qu'après le CRM", as
   });
   assert.match(confirmation, /18h00|18:00/);
   const missed = database({ crmFail: true });
-  await assert.rejects(
-    () => handler.bookSeyaAppointment(
-      missed,
-      center.id,
-      { leadId: "lead-1" },
-      replied.conversation,
-      replied.shouldBook,
-      center.settings.seya,
-      null,
-    ),
-    /crm_not_saved/,
+  const held = await handler.bookSeyaAppointment(
+    missed,
+    center.id,
+    { leadId: "lead-1" },
+    replied.conversation,
+    replied.shouldBook,
+    center.settings.seya,
+    null,
   );
+  assert.equal(held.saved, true);
+  assert.equal(held.crmPending, true);
+  assert.equal(held.leadStatus, null);
 });

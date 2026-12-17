@@ -9,7 +9,8 @@ const {
 } = require("./agent");
 const { isWelcomeDue, sendDueWelcomes } = require("./welcome");
 const { backfillCenterConversations } = require("./conversation-mirror");
-const { sendSharedWhatsApp } = require("./whatsapp");
+const { recoverPendingCrm, sendSharedWhatsApp } = require("./whatsapp");
+const { graphAlertNote } = require("./graph-error");
 const { isNearDuplicate } = require("./price");
 const {
   closeConversationForCrmStatus,
@@ -33,6 +34,7 @@ const {
 const { isSeyaOff, readCenterSeya, writeSeyaConversations } = require("./store");
 const { ensureSeyaQuotaProtection } = require("./protect-quota-install");
 const { acquireRuntimeLock, releaseRuntimeLock, startLockHeartbeat } = require("./runtime-lock");
+const { utf8Bytes } = require("./due-queue");
 const { clockHour, timezoneForCenter } = require("../../lib/center-timezone");
 const { isSameSeyaConversation } = require("./conversation-key");
 const { activeLeadPause, withLeadPause } = require("./lead-pause");
@@ -85,6 +87,7 @@ module.exports = async function handler(req, res) {
 
     const now = new Date();
     const fullPass = isFullRelancePass(now, req);
+    let bytesRead = utf8Bytes(centers);
     const startedAt = Date.now();
     const sent = [];
     let uncertain = 0;
@@ -100,6 +103,7 @@ module.exports = async function handler(req, res) {
     let pilotRows = 0;
     let pilotFailed = 0;
     let pilotGraph = "";
+    let pilotBytes = 0;
     let pilotNote = duePilots.refused ? "refused_too_many_pilots" : "";
     if (!duePilots.refused && duePilots.ids.length) {
       const pilotCenters = flagged.filter((row) => duePilots.ids.includes(String(row.id)));
@@ -122,6 +126,7 @@ module.exports = async function handler(req, res) {
               pilotRows = dueResult.rowsRead;
               pilotFailed = dueResult.failed;
               pilotGraph = dueResult.graph || "";
+              pilotBytes = Number(dueResult.bytesRead) || 0;
             }
           } catch (pilotError) {
             pilotFailed += 1;
@@ -137,6 +142,7 @@ module.exports = async function handler(req, res) {
     let legacyRows = 0;
     let graphFailed = pilotFailed;
     let graphNote = pilotGraph;
+    bytesRead += pilotBytes;
     const absorbSend = (batch) => {
       graphFailed += Number(batch?.failed) || 0;
       if (!graphNote && batch?.graph) graphNote = batch.graph;
@@ -144,6 +150,11 @@ module.exports = async function handler(req, res) {
     const legacyCenters = centersOnLegacy(centers || [], pilotIds);
     for (const row of legacyCenters) {
       const latest = await readCenterSeya(supabase, row.id);
+      bytesRead += utf8Bytes(latest.settings);
+      const embedded = latest.settings?.seya?.conversations;
+      if (Array.isArray(latest.seya?.conversations) && latest.seya.conversations !== embedded) {
+        bytesRead += utf8Bytes(latest.seya.conversations);
+      }
       const conversations = Array.isArray(latest.seya.conversations)
         ? latest.seya.conversations
         : [];
@@ -209,6 +220,7 @@ module.exports = async function handler(req, res) {
       path: pilotIds.length ? "pilot+legacy" : "legacy",
       centers: (centers || []).length,
       rowsRead: legacyRows + pilotRows,
+      bytesRead,
       sent: sent.length,
       failed: graphFailed,
       note: [
@@ -220,6 +232,7 @@ module.exports = async function handler(req, res) {
         `uncertain=${uncertain}`,
         `pending=${pending}`,
         `errors=${graphFailed}`,
+        `bytes=${bytesRead}`,
         `ms=${Date.now() - startedAt}`,
       ]
         .filter(Boolean)
@@ -319,6 +332,13 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
     now,
   );
   const conversations = recovered.conversations;
+  await recoverPendingCrm(
+    supabase,
+    { ...center, settings: latest.settings },
+    seya,
+    conversations,
+    now,
+  );
   const { moduleAllowed } = require("./v2/modules");
   if (!agent.relanceEnabled || !moduleAllowed(seya, "relance") || isSeyaOff(seya, center?.name, latest.settings)) {
     await syncCrmStatusOnly(supabase, center.id, conversations, now, retried.changed || recovered.changed);
@@ -433,6 +453,11 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
         updated.correctionHoldUntil = null;
         closed = true;
         failed += 1;
+        if (result.code && !sent.graph) {
+          Object.defineProperty(sent, "graph", {
+            value: graphAlertNote(result),
+          });
+        }
         console.error("[seya/whatsapp] refus", {
           centerId: center.id,
           purpose: "relance",
@@ -490,7 +515,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
       failed += 1;
       if (result.code && !sent.graph) {
         Object.defineProperty(sent, "graph", {
-          value: `graph=${result.code} cause=${result.cause || "meta"}`,
+          value: graphAlertNote(result),
         });
       }
       console.error("[seya/whatsapp] refus", {

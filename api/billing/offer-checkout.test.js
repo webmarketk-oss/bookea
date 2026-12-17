@@ -153,8 +153,13 @@ test("un renouvellement au même plafond n’ajoute pas de trace d’accès", ()
 });
 
 test("un pack SMS payé crédite le solde du centre", () => {
+  const month = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Paris",
+    year: "numeric",
+    month: "2-digit",
+  }).format(new Date());
   const { settings, alert } = applyPaidOffer(
-    { sms: { quota: { remaining: 12, lastGrantMonth: "2026-10", monthlyGrant: 0, usedThisMonth: 3 } } },
+    { sms: { quota: { remaining: 12, lastGrantMonth: month, monthlyGrant: 0, usedThisMonth: 3 } } },
     {
       centerName: "Clermont",
       offer: { type: "sms", kind: "sms_pack", quantity: 50, price: 2.25 },
