@@ -6,6 +6,7 @@ const {
 const { mergeSeyaConversationLists } = require("./conversation-key");
 const { loadTableConversationRows, readsFromTable } = require("./conversation-source");
 const { keepFilledSeya } = require("./settings-patch");
+const { rememberSeyaChange } = require("./settings-history");
 const { applySeyaBlockProtection } = require("./protect-quota");
 const { foldCenterUsage } = require("./openai-usage");
 
@@ -58,6 +59,8 @@ async function mutateTableModeSettings(supabase, id, mutate, attempts) {
       }
       const nextStored = withoutConversations(next);
       nextStored.seya = keepFilledSeya(stored.seya, nextStored.seya);
+      const remembered = rememberSeyaChange(stored, nextStored);
+      Object.assign(nextStored, remembered);
       if (stableStringify(nextStored) === stableStringify(stored)) {
         return {
           settings: isolated,
@@ -116,6 +119,8 @@ async function mutateTableModeSettings(supabase, id, mutate, attempts) {
     const nextStored = withoutConversations(next);
     const keptSeya = keepFilledSeya(stored.seya, nextStored.seya);
     nextStored.seya = keptSeya;
+    const rememberedSettings = rememberSeyaChange(stored, nextStored);
+    Object.assign(nextStored, rememberedSettings);
     const liveConversations = asRecord(next.seya).conversations;
     next.seya = Array.isArray(liveConversations)
       ? { ...keptSeya, conversations: liveConversations }
@@ -199,12 +204,12 @@ async function mutateSettingsOnly(supabase, id, mutate, attempts) {
       asRecord(mutate(cloneJson(isolated), cloneJson(isolated))),
     );
     const nextSeya = keepFilledSeya(isolated.seya, mutated.seya);
-    const next = {
+    const next = rememberSeyaChange(stored, {
       ...mutated,
       seya: Array.isArray(conversations)
         ? { ...nextSeya, conversations }
         : nextSeya,
-    };
+    });
     const comparable = withoutConversations(next);
 
     if (stableStringify(comparable) === stableStringify(isolated)) {
@@ -288,8 +293,9 @@ async function mutateCenterSettings(supabase, centerId, mutate, options = {}) {
       keptSeya.conversations = asRecord(currentSettings.seya).conversations;
     }
     nextSettings.seya = keptSeya;
+    const remembered = rememberSeyaChange(currentSettings, nextSettings);
 
-    if (stableStringify(nextSettings) === stableStringify(currentSettings)) {
+    if (stableStringify(remembered) === stableStringify(currentSettings)) {
       return {
         settings: currentSettings,
         changed: false,
@@ -301,7 +307,7 @@ async function mutateCenterSettings(supabase, centerId, mutate, options = {}) {
     const wrote = await writeSettingsCas(
       supabase,
       id,
-      nextSettings,
+      remembered,
       currentSettings,
     );
     if (wrote.error) {
@@ -312,9 +318,9 @@ async function mutateCenterSettings(supabase, centerId, mutate, options = {}) {
       continue;
     }
     if (wrote.ok) {
-      await mirrorAfterWrite(supabase, id, currentSettings, nextSettings);
+      await mirrorAfterWrite(supabase, id, currentSettings, remembered);
       return {
-        settings: nextSettings,
+        settings: remembered,
         changed: true,
         attempts: attempt + 1,
         cas: wrote.cas,

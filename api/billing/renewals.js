@@ -119,7 +119,10 @@ async function processCenter(supabase, center, now) {
   if (error) {
     throw new Error(error.message);
   }
-  const latest = asRecord(data?.settings);
+  if (!data) {
+    throw new Error("center_not_found");
+  }
+  const latest = asRecord(data.settings);
   const currentAlerts = Array.isArray(latest.adminAlerts) ? latest.adminAlerts : [];
   const { data: written, error: updateError } = await supabase
     .from("centers")

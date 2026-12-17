@@ -3,7 +3,8 @@
  * sans toucher aux conversations WhatsApp.
  */
 const { createClient } = require("@supabase/supabase-js");
-const { loadSeyaFicheColumns, SEYA_FICHE_KEYS } = require("../seya/fiche-select");
+const { rememberSeyaChange } = require("../seya/settings-history");
+const { SEYA_FICHE_KEYS } = require("../seya/fiche-select");
 
 module.exports.config = { maxDuration: 30 };
 
@@ -228,7 +229,10 @@ async function copyFiche(supabase, source, dest, seya) {
   if (error) {
     throw new Error(error.message);
   }
-  const stored = asRecord(data?.settings);
+  if (!data) {
+    throw new Error("dest_unreadable");
+  }
+  const stored = asRecord(data.settings);
   const currentSeya = asRecord(stored.seya);
   const conversations = currentSeya.conversations;
   const nextSeya = { ...currentSeya, ...seya };
@@ -238,7 +242,7 @@ async function copyFiche(supabase, source, dest, seya) {
   }
   const { error: writeError } = await supabase
     .from("centers")
-    .update({ settings: { ...stored, seya: nextSeya } })
+    .update({ settings: rememberSeyaChange(stored, { ...stored, seya: nextSeya }) })
     .eq("id", dest.id);
   if (writeError) {
     throw new Error(writeError.message);
@@ -274,8 +278,20 @@ async function handler(req, res) {
     if (!source?.id || !dest?.id) {
       return res.status(404).json({ error: "center_not_found" });
     }
-    const sourceFiche = await loadSeyaFicheColumns(supabase, source.id);
-    if (!Array.isArray(sourceFiche?.treatmentBriefs) || sourceFiche.treatmentBriefs.length === 0) {
+    if (firstQuery(req.query?.confirm) !== "copy-fiche" && body.confirm !== "copy-fiche") {
+      return res.status(409).json({ error: "copy_not_confirmed" });
+    }
+    const { data: sourceRow, error: sourceError } = await supabase
+      .from("centers")
+      .select("settings")
+      .eq("id", source.id)
+      .maybeSingle();
+    if (sourceError || !sourceRow) {
+      return res.status(409).json({ error: "source_fiche_unreadable" });
+    }
+    const sourceFiche = asRecord(asRecord(sourceRow.settings).seya);
+    delete sourceFiche.conversations;
+    if (!Array.isArray(sourceFiche.treatmentBriefs) || sourceFiche.treatmentBriefs.length === 0) {
       return res.status(409).json({ error: "source_fiche_empty" });
     }
     const seya = retargetSeyaFiche(sourceFiche, source, dest);

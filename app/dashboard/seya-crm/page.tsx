@@ -470,7 +470,8 @@ export default function SeyaCrmPage() {
   const persistConversationsSeqRef = useRef(0);
   const loadSeqRef = useRef(0);
   const settingsCenterIdRef = useRef("");
-  const settingsReadableRef = useRef(true);
+  const settingsReadableRef = useRef(false);
+  const [settingsReadable, setSettingsReadable] = useState(false);
   const [conversations, setConversations] = useState<SeyaConversation[]>([]);
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(
     null,
@@ -631,10 +632,19 @@ export default function SeyaCrmPage() {
         setCenterId(seya.centerId);
         settingsCenterIdRef.current = seya.centerId;
         setCenterName(seya.centerName);
-        savedAgentSettingsRef.current = seya.settings;
-        setAgentSettings(seya.settings);
         settingsReadableRef.current = seya.settingsReadable !== false;
+        setSettingsReadable(settingsReadableRef.current);
         setFicheGaps(Array.isArray(seya.gaps) ? seya.gaps : []);
+        if (settingsReadableRef.current) {
+          savedAgentSettingsRef.current = seya.settings;
+          setAgentSettings(seya.settings);
+          setAgentFeedback("");
+        } else {
+          savedAgentSettingsRef.current = null;
+          setAgentFeedback(
+            "Les réglages de ce centre n’ont pas pu être chargés. Le formulaire est bloqué : rien ne sera enregistré.",
+          );
+        }
         setSettingsReady(true);
         setConversations(storedConversations);
         // Lien « Voir dans Seya CRM » depuis la fiche prospect : ?lead=… ou ?phone=…
@@ -663,7 +673,13 @@ export default function SeyaCrmPage() {
         loaded = true;
       } catch {
         if (!cancelled && loadSeq === loadSeqRef.current) {
+          settingsReadableRef.current = false;
+          setSettingsReadable(false);
+          savedAgentSettingsRef.current = null;
           setSettingsReady(true);
+          setAgentFeedback(
+            "Les réglages de ce centre n’ont pas pu être chargés. Le formulaire est bloqué : rien ne sera enregistré.",
+          );
           setSummary(
             openSettings
               ? "Impossible de charger les réglages Seya de ce centre."
@@ -1610,6 +1626,20 @@ export default function SeyaCrmPage() {
           </div>
         </div>
 
+        {!settingsReady ? (
+          <p className="mt-4 rounded-2xl border border-violet-100 bg-violet-50 px-4 py-3 text-sm font-medium text-violet-800">
+            Chargement des réglages de {centerName}…
+          </p>
+        ) : null}
+        {settingsReady && !settingsReadable ? (
+          <p className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-900">
+            Les réglages de {centerName} n’ont pas pu être chargés. Le formulaire est bloqué pour ne pas enregistrer une fiche vide à la place de celle du centre.
+          </p>
+        ) : null}
+        <fieldset
+          disabled={!settingsReady || !settingsReadable}
+          className={!settingsReadable ? "opacity-50" : undefined}
+        >
         <div className="mt-5 flex flex-wrap gap-2">
           <button
             type="button"
@@ -2532,8 +2562,9 @@ export default function SeyaCrmPage() {
         </div>
         </>
         ) : null}
+        </fieldset>
         <p className="mt-2 text-xs font-semibold text-violet-600">
-          Enregistrement Seya 15 nov — ce centre uniquement
+          Enregistrement protégé — ce centre uniquement
         </p>
         <p className="mt-1 text-xs font-medium text-slate-400">
           {savingAgent ? "Enregistrement…" : agentFeedback || `Centre : ${centerName}`}

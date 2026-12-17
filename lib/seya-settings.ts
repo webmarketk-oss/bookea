@@ -1168,6 +1168,7 @@ export async function loadSeyaAgentSettings(options?: {
 
   let remote: Record<string, unknown> | null = null;
   let serverReadOk = false;
+  let serverAnswered = false;
   try {
     const {
       data: { session },
@@ -1185,11 +1186,12 @@ export async function loadSeyaAgentSettings(options?: {
         ? { Authorization: `Bearer ${session.access_token}` }
         : {},
     });
+    serverAnswered = true;
     const payload = (await response.json().catch(() => ({}))) as Record<
       string,
       unknown
     >;
-    if (response.ok && payload.ok === true) {
+    if (response.ok && payload.ok === true && payload.complete !== false) {
       serverReadOk = true;
       if (
         payload.empty !== true &&
@@ -1201,18 +1203,19 @@ export async function loadSeyaAgentSettings(options?: {
     }
   } catch {
     remote = null;
+    serverAnswered = false;
   }
 
-  if (!remote) {
+  if (!serverAnswered) {
     const { data, error } = await supabase
       .from("centers")
       .select(SEYA_FICHE_SELECT)
       .eq("id", context.centerId)
       .maybeSingle();
     if (!error) {
-      serverReadOk = true;
       remote = ficheFromRow(data);
     }
+    serverReadOk = false;
   }
 
   const settingsReadable = serverReadOk;

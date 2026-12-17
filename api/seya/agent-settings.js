@@ -255,17 +255,6 @@ async function saveSeyaFiche(supabase, centerId, seya) {
 
 async function persistAgentFiche(supabase, center, payload) {
   await ensureSchema();
-  const remoteSeya = await loadSeyaFiche(supabase, center.id);
-  const next = applyAgentSettings(
-    remoteSeya ? { seya: remoteSeya } : { seya: {} },
-    payload,
-    center,
-  );
-  const saved = await saveSeyaFiche(supabase, center.id, next.seya);
-  if (saved) {
-    await dropCenterSchedule(supabase, center.id);
-    return saved;
-  }
   const result = await mutateCenterSettings(
     supabase,
     center.id,
@@ -325,15 +314,31 @@ function createAgentSettingsHandler({
         if (!center?.id) {
           return res.status(404).json({ ok: false, error: "Centre introuvable." });
         }
-        const seya =
-          (await loadSeyaFicheColumns(supabase, center.id)) ||
-          (await loadSeyaFiche(supabase, center.id));
+        let seya = null;
+        try {
+          seya = await loadSeyaFiche(supabase, center.id);
+        } catch (error) {
+          console.error(
+            "[seya/agent-settings] fiche",
+            error instanceof Error ? error.message : error,
+          );
+          seya = null;
+        }
+        if (!seya) {
+          return res.status(503).json({
+            ok: false,
+            complete: false,
+            error: "Impossible de lire la fiche complète de ce centre.",
+          });
+        }
+        const empty = Object.keys(seya).length === 0;
         return res.status(200).json({
           ok: true,
+          complete: true,
           centerId: center.id,
           centerName: center.name || "",
-          settings: seya || {},
-          empty: !seya,
+          settings: seya,
+          empty,
         });
       } catch (error) {
         console.error("[seya/agent-settings] get", error instanceof Error ? error.message : error);
@@ -355,6 +360,12 @@ function createAgentSettingsHandler({
     }
     if (!payload.settings || typeof payload.settings !== "object") {
       return res.status(400).json({ ok: false, error: "Réglages manquants." });
+    }
+    if (!Array.isArray(payload.changedKeys) || payload.changedKeys.length === 0) {
+      return res.status(400).json({
+        ok: false,
+        error: "Aucune modification précise : la fiche n’a pas été enregistrée.",
+      });
     }
 
     try {
@@ -388,6 +399,12 @@ function createAgentSettingsHandler({
     } catch (error) {
       console.error("[seya/agent-settings]", error instanceof Error ? error.message : error);
       const message = error instanceof Error ? error.message : "";
+      if (message === "seya_fiche_unreadable") {
+        return res.status(409).json({
+          ok: false,
+          error: "La fiche de ce centre n’a pas pu être lue. Rien n’a été enregistré.",
+        });
+      }
       if (message === "settings_write_conflict") {
         return res.status(409).json({
           ok: false,

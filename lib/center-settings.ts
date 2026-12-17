@@ -634,13 +634,19 @@ export async function savePublicCenterProfile(
   }
   writeCenterSettingsSafe(nextSettings, true, context.centerId);
   const supabase = createClient();
-  const { data } = await supabase
+  const { data, error: readError } = await supabase
     .from("centers")
     .select("settings, slug")
     .eq("id", context.centerId)
     .maybeSingle();
+  if (readError) {
+    throw new Error(readError.message);
+  }
+  if (!data) {
+    throw new Error("Centre introuvable : rien n'a été enregistré.");
+  }
 
-  const currentSettings = asRecord(data?.settings);
+  const currentSettings = asRecord(data.settings);
   const currentSlug = asString(data?.slug, context.centerSlug);
   const nextSlug = sanitizeCenterSlug(nextSettings.center?.slug ?? "", currentSlug);
   const publicSettings = retainPublicMedia(

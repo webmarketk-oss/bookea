@@ -360,7 +360,10 @@ test("renouvellement, quota, option premium, réglage, egress et conflit préser
   expectUntouched(before, stored(db, "center-a"), [
     "seyaQuota",
     "seya.modules",
+    "seyaHistory",
   ]);
+  assert.equal(stored(db, "center-a").seyaHistory.length >= 1, true);
+  assert.equal(stored(db, "center-a").seyaHistory[0].seya.brief, BRIEF);
   expectCenterB(db);
 
   const sameQuota = await commitCenterQuota(db, "center-a", 150, {

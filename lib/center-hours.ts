@@ -175,8 +175,11 @@ export async function saveCenterHours(hours: CenterDayHours[]) {
   if (error) {
     throw new Error(error.message);
   }
+  if (!data) {
+    throw new Error("Centre introuvable : les horaires n'ont pas été enregistrés.");
+  }
 
-  const currentSettings = asRecord(data?.settings);
+  const currentSettings = asRecord(data.settings);
   const currentAgenda = asRecord(currentSettings.agenda);
   const { data: updated, error: updateError } = await supabase
     .from("centers")

@@ -1,3 +1,45 @@
+const { COMMON_SEYA_GENERAL_BRIEF } = require("./general-brief");
+
+const STOCK_TREATMENT_BRIEFS = new Set([
+  "Tu accueilles pour l’épilation, comme au standard. Prix seulement si on te le demande. Pacemaker, grossesse ou doute santé : tu transmets à l’équipe, tu ne poses pas de rendez-vous.",
+  "Tu commences par la zone, comme tu le ferais au téléphone. Prix seulement si on te le demande. Si on te demande le tarif, tu le dis en une ou deux phrases, tu n’enchaînes pas avec des créneaux.",
+  "Tu t’intéresses à l’objectif pour la peau. Prix seulement si on te le demande.",
+  "Tu demandes la zone, simplement. Prix seulement si on te le demande. Doute santé : tu transmets à l’équipe.",
+]);
+
+const STOCK_TREATMENT_NAMES = new Set([
+  "epilation definitive",
+  "soin minceur",
+  "soin visage",
+  "cryolipolyse",
+  "hydrafacial",
+]);
+
+function relanceMessages(value) {
+  return (Array.isArray(value) ? value : [])
+    .map((item) => String(item?.message || "").trim())
+    .filter(Boolean);
+}
+
+function hasCustomTreatmentBriefs(value) {
+  return (Array.isArray(value) ? value : []).some((item) => {
+    const brief = String(item?.brief || "").trim();
+    return brief && !STOCK_TREATMENT_BRIEFS.has(brief);
+  });
+}
+
+function isStockTreatmentBriefs(value) {
+  const list = Array.isArray(value) ? value : [];
+  if (list.length === 0) {
+    return false;
+  }
+  return list.every((item) => {
+    const name = normalizeTreatmentName(item?.name);
+    const brief = String(item?.brief || "").trim();
+    return STOCK_TREATMENT_NAMES.has(name) && (!brief || STOCK_TREATMENT_BRIEFS.has(brief));
+  });
+}
+
 function normalizeTreatmentName(value) {
   return String(value || "")
     .trim()
@@ -148,6 +190,27 @@ function keepFilledSeya(current, incoming) {
   }
   if (String(currentSeya.brief || "").trim() && !String(next.brief || "").trim()) {
     next.brief = currentSeya.brief;
+  }
+  const storedBrief = String(currentSeya.brief || "").trim();
+  const incomingBrief = String(next.brief || "").trim();
+  if (
+    storedBrief &&
+    storedBrief !== incomingBrief &&
+    (!incomingBrief || incomingBrief === COMMON_SEYA_GENERAL_BRIEF)
+  ) {
+    next.brief = currentSeya.brief;
+  }
+  if (
+    hasCustomTreatmentBriefs(currentSeya.treatmentBriefs) &&
+    isStockTreatmentBriefs(next.treatmentBriefs)
+  ) {
+    next.treatmentBriefs = currentSeya.treatmentBriefs;
+  }
+  if (relanceMessages(currentSeya.relances).length > 0 && relanceMessages(next.relances).length === 0) {
+    next.relances = currentSeya.relances;
+    if (currentSeya.relanceDays != null) {
+      next.relanceDays = currentSeya.relanceDays;
+    }
   }
   return next;
 }

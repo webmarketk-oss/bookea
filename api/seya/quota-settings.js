@@ -3,6 +3,8 @@
  * Seuls le quota et l'interrupteur WhatsApp lié au plafond changent.
  */
 
+const { rememberSeyaChange } = require("./settings-history");
+
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -97,10 +99,11 @@ async function commitCenterQuota(supabase, centerId, conversationLimit, details 
         ? await details.resolveAuthor()
         : String(details.author || "super_admin");
     const applied = settingsAfterQuotaChange(data.settings, conversationLimit, { at, author });
+    const remembered = rememberSeyaChange(data.settings, applied.settings);
     const stamp = new Date().toISOString();
     let query = supabase
       .from("centers")
-      .update({ settings: applied.settings, updated_at: stamp })
+      .update({ settings: remembered, updated_at: stamp })
       .eq("id", id);
     if (data.updated_at) {
       query = query.eq("updated_at", data.updated_at);
@@ -114,7 +117,7 @@ async function commitCenterQuota(supabase, centerId, conversationLimit, details 
       return {
         changed: true,
         centerId: String(data.id),
-        settings: applied.settings,
+        settings: remembered,
         quota: applied.quota,
       };
     }

@@ -315,8 +315,11 @@ export async function loadSmsQuota() {
   if (error) {
     throw new Error(error.message);
   }
+  if (!data) {
+    throw new Error("Centre introuvable : le quota SMS n'a pas été enregistré.");
+  }
 
-  const currentSettings = readSettingsObject(data?.settings);
+  const currentSettings = readSettingsObject(data.settings);
   const quota = normalizeSmsQuota(
     readSettingsObject(currentSettings.sms).quota as SmsQuotaRecord | undefined,
   );
@@ -685,14 +688,20 @@ export async function saveCenterSmsSettings(settings: CenterSmsSettings) {
   writeLocalSmsSettings(context.centerId, nextSettings);
 
   const supabase = createClient();
-  const { data } = await supabase
+  const { data, error: readError } = await supabase
     .from("centers")
     .select("settings")
     .eq("id", context.centerId)
     .maybeSingle();
+  if (readError) {
+    throw new Error(readError.message);
+  }
+  if (!data) {
+    throw new Error("Centre introuvable : les SMS n'ont pas été enregistrés.");
+  }
 
   const currentSettings =
-    data?.settings && typeof data.settings === "object"
+    data.settings && typeof data.settings === "object"
       ? (data.settings as Record<string, unknown>)
       : {};
   const currentSms =
@@ -821,14 +830,20 @@ export async function saveSmsHistory(
   writeLocalSmsHistory(context.centerId, history);
 
   const supabase = createClient();
-  const { data } = await supabase
+  const { data, error: readError } = await supabase
     .from("centers")
     .select("settings")
     .eq("id", context.centerId)
     .maybeSingle();
+  if (readError) {
+    throw new Error(readError.message);
+  }
+  if (!data) {
+    throw new Error("Centre introuvable : l'historique SMS n'a pas été enregistré.");
+  }
 
   const currentSettings =
-    data?.settings && typeof data.settings === "object"
+    data.settings && typeof data.settings === "object"
       ? (data.settings as Record<string, unknown>)
       : {};
   const currentSms =

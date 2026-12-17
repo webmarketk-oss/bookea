@@ -554,9 +554,12 @@ export default function AdminCentresPage() {
       if (error) {
         throw new Error(error.message);
       }
+      if (!data) {
+        throw new Error("Centre introuvable : rien n'a été enregistré.");
+      }
 
       const currentSettings =
-        data?.settings && typeof data.settings === "object"
+        data.settings && typeof data.settings === "object"
           ? (data.settings as Record<string, unknown>)
           : {};
       const currentAdmin =
@@ -784,8 +787,11 @@ export default function AdminCentresPage() {
       if (error) {
         throw new Error(error.message);
       }
+      if (!data) {
+        throw new Error("Centre introuvable : rien n'a été enregistré.");
+      }
 
-      const currentSettings = asObject(data?.settings);
+      const currentSettings = asObject(data.settings);
       const currentLegal = asObject(currentSettings.legal);
       const currentPublic = asObject(currentSettings.public);
       const currentPublicCenter = asObject(currentPublic.center);

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   applySettingsPatch,
+  keepFilledSeya,
   mergeTreatmentBriefLists,
 } = require("./settings-patch");
 const { writeSeyaConversations } = require("./store");
@@ -216,4 +217,58 @@ test("writeSeyaConversations préserve les fiches soin du centre", async () => {
   assert.equal(seya.treatmentBriefs[0].brief, "Visage Clermont");
   assert.equal(seya.treatmentBriefs[1].brief, "Minceur Clermont");
   assert.equal(seya.conversations.length, 2);
+});
+
+test("les textes par défaut du logiciel ne remplacent pas une fiche déjà remplie", () => {
+  const current = {
+    seyaMission: "qualify_callback",
+    brief: "Consignes propres à Gaillard, beaucoup plus longues que le texte standard.",
+    relanceDays: [1, 15, 30],
+    relances: [
+      { afterDays: 1, message: "Relance propre au centre, jour 1." },
+      { afterDays: 15, message: "Relance propre au centre, jour 15." },
+      { afterDays: 30, message: "Relance propre au centre, jour 30." },
+    ],
+    treatmentBriefs: [
+      { name: "Laser", brief: "Grille tarifaire propre au centre, avec les zones et les remises." },
+    ],
+    offerMaps: [{ match: "Laser", template: "seya_laser_jerome", label: "bilan laser + test offerts" }],
+  };
+  const stock = {
+    seyaMission: "qualify_callback",
+    brief: "",
+    relanceDays: [1, 5, 14],
+    relances: [
+      { afterDays: 1, message: "" },
+      { afterDays: 5, message: "" },
+      { afterDays: 14, message: "" },
+    ],
+    treatmentBriefs: [
+      {
+        name: "Épilation définitive",
+        brief: "Tu accueilles pour l’épilation, comme au standard. Prix seulement si on te le demande. Pacemaker, grossesse ou doute santé : tu transmets à l’équipe, tu ne poses pas de rendez-vous.",
+      },
+      {
+        name: "Soin minceur",
+        brief: "Tu commences par la zone, comme tu le ferais au téléphone. Prix seulement si on te le demande. Si on te demande le tarif, tu le dis en une ou deux phrases, tu n’enchaînes pas avec des créneaux.",
+      },
+    ],
+    offerMaps: [],
+  };
+  const kept = keepFilledSeya(current, stock);
+  assert.equal(kept.treatmentBriefs[0].name, "Laser");
+  assert.match(kept.brief, /Gaillard/);
+  assert.equal(kept.relances[1].afterDays, 15);
+  assert.equal(kept.offerMaps[0].template, "seya_laser_jerome");
+});
+
+test("une modification réelle d’un soin reste enregistrée", () => {
+  const current = {
+    treatmentBriefs: [{ name: "Laser", brief: "Ancien tarif du centre." }],
+  };
+  const edited = {
+    treatmentBriefs: [{ name: "Laser", brief: "Nouveau tarif du centre, toujours propre à ce centre." }],
+  };
+  const kept = keepFilledSeya(current, edited);
+  assert.match(kept.treatmentBriefs[0].brief, /Nouveau tarif/);
 });

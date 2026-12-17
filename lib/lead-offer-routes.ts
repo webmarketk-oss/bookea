@@ -26,8 +26,11 @@ async function readCenterSettingsRow() {
   if (error) {
     throw new Error(error.message);
   }
+  if (!data) {
+    throw new Error("Centre introuvable : rien n'a été enregistré.");
+  }
   const settings =
-    data?.settings && typeof data.settings === "object"
+    data.settings && typeof data.settings === "object"
       ? (data.settings as Record<string, unknown>)
       : {};
   return { supabase, centerId: context.centerId, settings };
