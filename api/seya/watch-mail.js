@@ -14,7 +14,13 @@ const {
   loadBookeaSenderMailbox,
 } = require("../mailing/mailbox-lib");
 
+const { PARK_RETRY_ATTEMPTS } = require("./outbound-receipt");
 const AVG_CONVERSATION_BYTES = 2920;
+
+function excessiveAttempts(attempts) {
+  const count = Number(attempts) || 0;
+  return count > 2 && count < PARK_RETRY_ATTEMPTS;
+}
 const ALERT_COOLDOWN_MS = 30 * 60 * 1000;
 const LATE_MS = 30 * 60 * 1000;
 const WATCH_START = "2026-12-16T09:01:00.000Z";
@@ -268,7 +274,7 @@ function summarizeReceipts(rows) {
     if (row.status === "calling") summary.calling += 1;
     const attempts = Number(row.attempts) || 0;
     if (attempts === 2) summary.retries += 1;
-    if (attempts > 2) summary.extra += 1;
+    if (excessiveAttempts(attempts)) summary.extra += 1;
   }
   return summary;
 }
@@ -892,7 +898,11 @@ async function countExtraAttempts(supabase, pilots, now) {
   if (!ids.length) return 0;
   const since = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
   const count = await headCount(supabase, "seya_outbound_receipts", (query) =>
-    query.in("center_id", ids).gt("attempts", 2).gte("started_at", since),
+    query
+      .in("center_id", ids)
+      .gt("attempts", 2)
+      .lt("attempts", PARK_RETRY_ATTEMPTS)
+      .gte("started_at", since),
   );
   return count || 0;
 }
@@ -1011,5 +1021,6 @@ module.exports = {
   publicNote,
   shouldSendDaily,
   summarizePasses,
+  excessiveAttempts,
   summarizeReceipts,
 };

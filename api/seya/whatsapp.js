@@ -2744,6 +2744,68 @@ async function sendSharedWhatsApp(phone, text, extras = {}) {
 
     textError = textResult.data?.error || {};
     const textFailure = graphFailure(textError);
+    if (extras.exactBody && isTemplateRequired(textError)) {
+      const asked = String(extras.templateName || "").trim();
+      if (!asked) {
+        return {
+          sent: false,
+          permanent: true,
+          reason: "template_required",
+          cause: "template_missing",
+          code: textFailure.code,
+          error: "La relance devis n'a pas de modèle Meta approuvé. Le modèle d'accueil n'est pas utilisé.",
+          to: intl,
+        };
+      }
+      const named = await templateByName(asked);
+      if (!named || String(named.status || "").toUpperCase() !== "APPROVED") {
+        return {
+          sent: false,
+          permanent: true,
+          reason: "template_required",
+          code: 131009,
+          cause: "template_missing",
+          template: asked,
+          error: `Le modèle ${asked} n'est pas approuvé chez Meta. Aucun modèle d'accueil n'est envoyé à sa place.`,
+          to: intl,
+        };
+      }
+      const quoteBlocked = unsupportedTemplateReason(named);
+      if (quoteBlocked) {
+        return {
+          sent: false,
+          permanent: true,
+          reason: "template_unsupported",
+          code: 131009,
+          cause: quoteBlocked,
+          template: named.name,
+          error: "Le modèle configuré par le centre est incomplet. Aucun autre modèle n'est envoyé à sa place.",
+          to: intl,
+        };
+      }
+      const quoteResult = await sendTemplateMessage(phoneNumberId, token, intl, named, vars);
+      if (quoteResult.ok) {
+        return {
+          sent: true,
+          id: quoteResult.data?.messages?.[0]?.id || null,
+          via: "template",
+          template: named.name,
+          text: renderTemplateText(named, vars),
+          to: intl,
+        };
+      }
+      const quoteFailure = graphFailure(quoteResult.data?.error);
+      return {
+        sent: false,
+        permanent: quoteFailure.kind === "permanent",
+        reason: "template_failed",
+        code: quoteFailure.code,
+        cause: quoteFailure.cause,
+        template: named.name,
+        error: frenchSendError(quoteResult.data?.error, textError.message),
+        to: intl,
+      };
+    }
     if (!isTemplateRequired(textError)) {
       return {
         sent: false,

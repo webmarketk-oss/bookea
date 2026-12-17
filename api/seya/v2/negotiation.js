@@ -24,6 +24,7 @@ function normalizeNegotiation(raw) {
       return {
         afterDays: clampInt(row.afterDays, 1, 365, fallback),
         message: String(row.message || "").trim().slice(0, 500),
+        template: String(row.template || "").trim().slice(0, 80),
       };
     }),
     maxDiscountPercent: clampInt(source.maxDiscountPercent, 0, 100, 0),
@@ -133,7 +134,12 @@ function followupsFor(quote, negotiation) {
   }
   return rules.followups.map((item) => {
     const due = new Date(start.getTime() + item.afterDays * 24 * 60 * 60 * 1000);
-    return { afterDays: item.afterDays, date: due.toISOString().slice(0, 10), message: item.message };
+    return {
+      afterDays: item.afterDays,
+      date: due.toISOString().slice(0, 10),
+      message: item.message,
+      template: item.template || "",
+    };
   });
 }
 

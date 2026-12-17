@@ -23,6 +23,7 @@ function quoteRights(seya) {
     followups: negotiation.followups.map((item) => ({
       afterDays: item.afterDays,
       message: item.message,
+      template: String(item.template || "").trim(),
     })),
     paymentOptions: negotiation.paymentOptions,
     maxDiscountPercent: commercial ? negotiation.maxDiscountPercent : 0,

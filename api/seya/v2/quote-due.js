@@ -51,17 +51,23 @@ async function sendDueQuoteFollowUps({ supabase, now, isQuiet, deliver }) {
     if (readError || !Array.isArray(rows) || rows.length === 0) {
       continue;
     }
+    const rights = quoteRights({ modules: center.modules, negotiation: center.negotiation });
     for (const item of latestDueQuotes(rows, today)) {
-      const message = String(item.sheet.nextMessage || "").trim();
-      const next = advanceQuoteSheet(item.sheet);
+      const step = Math.max(0, Math.floor(Number(item.sheet.sentCount) || 0));
+      const live = rights.followups[step] || {};
+      const templateName = String(live.template || "").trim();
+      const liveMessage = String(live.message || "").trim();
+      const message = String(item.sheet.nextMessage || liveMessage).trim();
+      // Hors fenêtre de 24 h, Meta n'accepte qu'un modèle approuvé choisi pour CE palier.
+      // Sans ce modèle, on n'appelle pas WhatsApp : la fiche reste à échéance.
+      if (!message || !templateName) {
+        continue;
+      }
+      const next = advanceQuoteSheet({ ...item.sheet, nextMessage: message });
       const patch = {
         to_value: next.nextDueOn || null,
         note: serializeQuoteSheet(next),
       };
-      if (!message) {
-        await supabase.from("lead_events").update(patch).eq("id", item.id).eq("center_id", center.id);
-        continue;
-      }
       const { data: lead, error: leadError } = await supabase
         .from("leads")
         .select("id,clients(first_name,phone)")
@@ -80,6 +86,7 @@ async function sendDueQuoteFollowUps({ supabase, now, isQuiet, deliver }) {
         firstName: person.firstName,
         care: item.sheet.care || "",
         message,
+        template: templateName,
         step: item.sheet.sentCount || 0,
         dueOn: item.sheet.nextDueOn,
       });

@@ -26,7 +26,7 @@ function grantedSeya(extra = {}) {
       freeSessions: extra.freeSessions ?? 2,
       paymentOptions: "Règlement en 4 fois.",
       followups: [
-        { afterDays: 4, message: "Votre devis est toujours disponible." },
+        { afterDays: 4, message: "Votre devis est toujours disponible.", template: "devis_relance_centre" },
         { afterDays: 10, message: "" },
         { afterDays: 18, message: "Dernier message du centre." },
       ],
@@ -212,6 +212,7 @@ test("l'échéance envoie le message du centre puis passe au palier suivant", as
   assert.equal(calls.length, 1);
   assert.equal(calls[0].centerId, "open");
   assert.equal(calls[0].message, "Votre devis est toujours disponible.");
+  assert.equal(calls[0].template, "devis_relance_centre");
   assert.equal(calls[0].leadId, "lead-1");
   assert.equal(sent.length, 1);
   assert.equal(sent[0].kind, "quote");
@@ -223,7 +224,7 @@ test("l'échéance envoie le message du centre puis passe au palier suivant", as
   assert.equal(next.nextMessage, "");
 });
 
-test("un palier sans texte n'envoie rien et avance", async () => {
+test("un palier sans texte n'envoie rien et reste à échéance", async () => {
   const sheet = {
     care: "Laser",
     seyaFollow: true,
@@ -271,8 +272,55 @@ test("un palier sans texte n'envoie rien et avance", async () => {
   });
   assert.equal(calls.length, 0);
   assert.equal(sent.length, 0);
-  assert.equal(updates.length, 1);
-  assert.equal(JSON.parse(updates[0].patch.note).sentCount, 2);
+  assert.equal(updates.length, 0);
+});
+
+test("sans modèle approuvé, la relance devis n'appelle pas WhatsApp", async () => {
+  const source = grantedSeya({ negotiation: true });
+  source.negotiation.followups[0].template = "";
+  const rights = quoteRights(source);
+  const sheet = buildQuoteSheet({
+    draft: { care: "Laser", amount: "890", seyaFollow: true },
+    rights,
+    now: new Date("2026-12-12T09:00:00.000Z"),
+  });
+  const calls = [];
+  const updates = [];
+  const supabase = fakeDb({
+    centers: [
+      {
+        id: "open",
+        name: "Ouvert",
+        modules: source.modules,
+        negotiation: source.negotiation,
+      },
+    ],
+    events: [
+      {
+        id: "event-3",
+        center_id: "open",
+        lead_id: "lead-1",
+        to_value: sheet.nextDueOn,
+        note: serializeQuoteSheet(sheet),
+        created_at: "2026-12-12T10:00:00Z",
+      },
+    ],
+    leads: [{ id: "lead-1", center_id: "open", clients: { first_name: "Camille", phone: "+33600000000" } }],
+    tables: [],
+    updates,
+  });
+  const sent = await sendDueQuoteFollowUps({
+    supabase,
+    now: NOW,
+    isQuiet: () => false,
+    deliver: async (item) => {
+      calls.push(item);
+      return { sent: true };
+    },
+  });
+  assert.equal(calls.length, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(updates.length, 0);
 });
 
 function fakeDb({ centers, events, leads, tables, updates }) {

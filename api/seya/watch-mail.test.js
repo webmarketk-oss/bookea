@@ -186,7 +186,9 @@ describe("rapport quotidien Seya", () => {
       { status: "sent", attempts: 1 },
       { status: "sent", attempts: 2 },
       { status: "calling", attempts: 3 },
-    ]), { sent: 2, retries: 1, extra: 1, calling: 1 });
+      { status: "parked", attempts: 9 },
+      { status: "calling", attempts: 10 },
+    ]), { sent: 2, retries: 1, extra: 1, calling: 2 });
   });
 
   it("écrit les cinq parties demandées, sans le numéro collé dans la note", () => {

@@ -19,21 +19,24 @@ import { getActiveCenterContext, readActiveCenterId, saveActiveCenterId } from "
 import { timezoneForCenter } from "@/lib/center-timezone";
 import { loadCenterStats } from "@/lib/center-egress";
 import {
+  applyCrmImportShift,
+  applyCrmStatusShift,
   createdFloorForStatus,
   crmPilotNeedsFull,
   expandCrmStatuses,
+  leadMatchesStatusFilter,
+  leadStaysOnStatusPage,
   quickCreatedRange,
   quickRdvRange,
 } from "@/lib/crm-pilot";
 import { importPelissanneOctoberLeads } from "@/lib/pelissanne-october-import";
 import { importSaintGillesLeads } from "@/lib/saint-gilles-import";
-import { followUpLeadStatuses, gaillardOnlyLeadStatuses, inactiveLeadStatuses, leadStatuses, leadStatusesForCenter, sallanchesOnlyLeadStatuses } from "@/lib/lead-statuses";
+import { gaillardOnlyLeadStatuses, leadStatuses, leadStatusesForCenter, sallanchesOnlyLeadStatuses } from "@/lib/lead-statuses";
 import { matchesPersonSearch, matchesPhoneSearch } from "@/lib/person-search";
 import {
   addDaysIso,
   isLeadCreatedSince,
   matchesCrmQuickFilter,
-  rdvBookedStatusList,
   reminderDateAfterStatusChange,
   statusAfterDeletedStatus,
   threeMonthStartIso,
@@ -230,19 +233,6 @@ function measureFicheBox(column: HTMLElement, row: Element | null): FicheBox {
   };
 }
 type QuickDateFilter = CrmQuickFilter;
-
-const statusGroups: Partial<Record<LeadStatus, LeadStatus[]>> = {
-  "À relancer": followUpLeadStatuses,
-  "Acompte envoyé": ["Acompte envoyé", "Acompte en attente"],
-  "RDV pris": rdvBookedStatusList,
-  "Client converti": ["Client converti", "Vendu"],
-  "Prospect perdu": [...inactiveLeadStatuses, "Annulation"],
-};
-
-function leadMatchesStatusFilter(leadStatus: LeadStatus, filter: LeadStatus) {
-  const group = statusGroups[filter];
-  return group ? group.includes(leadStatus) : leadStatus === filter;
-}
 
 function readCrmPageSize() {
   if (typeof window === "undefined") {
@@ -1095,8 +1085,20 @@ export default function CRMLeadsPage() {
     );
   });
   const remoteProspects = Boolean(remoteCrm) && activeTab === "prospects";
+  const statusPageToday = todayIso();
   const tableLeads = remoteProspects
-    ? leadList.filter((lead) => !lead.imported)
+    ? leadList.filter(
+        (lead) =>
+          !lead.imported &&
+          leadStaysOnStatusPage({
+            status: lead.status,
+            filterStatus: filters.status,
+            filterStatuses: filters.statuses,
+            createdDate: lead.createdDate,
+            createdAt: lead.createdAt,
+            today: statusPageToday,
+          }),
+      )
     : filteredLeads;
   const listIsEmpty = remoteProspects
     ? (remoteCrm?.total || 0) === 0
@@ -1306,6 +1308,41 @@ export default function CRMLeadsPage() {
     setQuoteLead({ ...lead, status: "Devis" });
   }
 
+  function restoreLead(lead: Lead | undefined) {
+    if (!lead) {
+      return;
+    }
+    setLeadList((currentLeads) =>
+      currentLeads.map((item) => (item.id === lead.id ? lead : item)),
+    );
+  }
+
+  function shiftRemoteStatus(
+    lead: Pick<Lead, "imported" | "createdDate" | "createdAt">,
+    from: string,
+    to: string,
+    presence?: { fromPresent?: boolean; toPresent?: boolean },
+  ) {
+    if (activeTab !== "prospects" || lead.imported || from === to) {
+      return;
+    }
+    setRemoteCrm((current) =>
+      current
+        ? applyCrmStatusShift(current, {
+            from,
+            to,
+            createdDate: lead.createdDate,
+            createdAt: lead.createdAt,
+            today: todayIso(),
+            filterStatus: filters.status,
+            filterStatuses: filters.statuses,
+            fromPresent: presence?.fromPresent,
+            toPresent: presence?.toPresent,
+          })
+        : current,
+    );
+  }
+
   async function handleStatusChange(leadId: string, status: LeadStatus) {
     const leadBeforeUpdate = leadList.find((lead) => lead.id === leadId);
 
@@ -1354,6 +1391,8 @@ export default function CRMLeadsPage() {
       return;
     }
 
+    shiftRemoteStatus(leadBeforeUpdate, leadBeforeUpdate.status, status);
+
     try {
       await trackSave(() => updateCrmLeadStatus(leadBeforeUpdate, status));
       openQuoteAfterStatus(leadBeforeUpdate, status);
@@ -1368,6 +1407,8 @@ export default function CRMLeadsPage() {
         error instanceof Error
           ? error.message
           : "Le statut n'a pas pu être enregistré.";
+      restoreLead(leadBeforeUpdate);
+      shiftRemoteStatus(leadBeforeUpdate, status, leadBeforeUpdate.status);
       setCrmNotice(null);
       // Le rechargement efface crmError : l’erreur est posée après.
       await refreshCrmLeads();
@@ -1381,6 +1422,7 @@ export default function CRMLeadsPage() {
 
   async function handleAddActivity(leadId: string, text: string) {
     const eventId = crypto.randomUUID();
+    const leadBefore = leadList.find((lead) => lead.id === leadId);
     setLeadList((currentLeads) =>
       currentLeads.map((lead) =>
         lead.id === leadId
@@ -1412,6 +1454,7 @@ export default function CRMLeadsPage() {
         error instanceof Error
           ? error.message
           : "Le commentaire n'a pas pu être enregistré.";
+      restoreLead(leadBefore);
       setCrmNotice(null);
       await refreshCrmLeads();
       setCrmError(message);
@@ -1422,6 +1465,11 @@ export default function CRMLeadsPage() {
 
   async function handleImportOrigin(leadIds: string[], imported: boolean) {
     const ids = new Set(leadIds);
+    const changed = leadList.filter(
+      (lead) => ids.has(lead.id) && Boolean(lead.imported) !== imported,
+    );
+    const leadsBefore = leadList;
+    const remoteBefore = remoteCrm;
     setLeadList((currentLeads) =>
       currentLeads.map((lead) =>
         ids.has(lead.id)
@@ -1429,6 +1477,27 @@ export default function CRMLeadsPage() {
           : lead
       )
     );
+    if (changed.length) {
+      const today = todayIso();
+      setRemoteCrm((current) => {
+        if (!current) {
+          return current;
+        }
+        return changed.reduce(
+          (snapshot, lead) =>
+            applyCrmImportShift(snapshot, {
+              status: lead.status,
+              imported,
+              createdDate: lead.createdDate,
+              createdAt: lead.createdAt,
+              today,
+              filterStatus: filters.status,
+              filterStatuses: filters.statuses,
+            }),
+          current,
+        );
+      });
+    }
 
     try {
       await trackSave(async () => {
@@ -1442,12 +1511,14 @@ export default function CRMLeadsPage() {
           : `${leadIds.length} prospect${leadIds.length > 1 ? "s" : ""} laissé${leadIds.length > 1 ? "s" : ""} dans CRM Leads.`
       );
     } catch (error) {
-      setCrmError(
+      const message =
         error instanceof Error
           ? error.message
-          : "Le classement n'a pas pu être enregistré."
-      );
+          : "Le classement n'a pas pu être enregistré.";
+      setLeadList(leadsBefore);
+      setRemoteCrm(remoteBefore);
       await refreshCrmLeads();
+      setCrmError(message);
     }
   }
 
@@ -1478,6 +1549,7 @@ export default function CRMLeadsPage() {
       );
     }
 
+    const paintedStatus = nextStatus || leadBefore?.status || "";
     setLeadList((currentLeads) =>
       currentLeads.map((lead) => {
         if (lead.id !== leadId) {
@@ -1490,15 +1562,19 @@ export default function CRMLeadsPage() {
         };
       }),
     );
+    if (leadBefore && paintedStatus && paintedStatus !== leadBefore.status) {
+      shiftRemoteStatus(leadBefore, leadBefore.status, paintedStatus);
+    }
 
     try {
       const saved = await trackSave(() => deleteCrmLeadStatus(leadId, activityId));
-      if (saved.status !== (nextStatus || leadBefore?.status)) {
+      if (saved.status !== paintedStatus && leadBefore) {
         setLeadList((currentLeads) =>
           currentLeads.map((lead) =>
             lead.id === leadId ? { ...lead, status: saved.status } : lead,
           ),
         );
+        shiftRemoteStatus(leadBefore, paintedStatus || leadBefore.status, saved.status);
       }
       setCrmNotice("Statut retiré. Il ne compte plus dans les KPI.");
       setStatusSaveError(null);
@@ -1506,6 +1582,15 @@ export default function CRMLeadsPage() {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Le statut n'a pas pu être retiré.";
+      if (storedHistory) {
+        fullHistoryRef.current.set(leadId, storedHistory);
+      }
+      if (leadBefore) {
+        restoreLead(leadBefore);
+        if (paintedStatus && paintedStatus !== leadBefore.status) {
+          shiftRemoteStatus(leadBefore, paintedStatus, leadBefore.status);
+        }
+      }
       setCrmNotice(null);
       await refreshCrmLeads();
       setCrmError(message);
@@ -1515,6 +1600,7 @@ export default function CRMLeadsPage() {
   }
 
   async function handleDeleteActivity(leadId: string, activityId: string) {
+    const leadBefore = leadList.find((lead) => lead.id === leadId);
     setLeadList((currentLeads) =>
       currentLeads.map((lead) => {
         if (lead.id !== leadId) {
@@ -1544,6 +1630,7 @@ export default function CRMLeadsPage() {
         error instanceof Error
           ? error.message
           : "L'activité n'a pas pu être supprimée.";
+      restoreLead(leadBefore);
       setCrmNotice(null);
       await refreshCrmLeads();
       setCrmError(message);
@@ -1553,6 +1640,7 @@ export default function CRMLeadsPage() {
   }
 
   async function handleDealAmountChange(leadId: string, amount: number) {
+    const leadBefore = leadList.find((lead) => lead.id === leadId);
     setLeadList((currentLeads) =>
       currentLeads.map((lead) =>
         lead.id === leadId
@@ -1565,6 +1653,7 @@ export default function CRMLeadsPage() {
       await trackSave(() => updateCrmLeadAmount(leadId, amount));
       setCrmNotice("Montant enregistré.");
     } catch (error) {
+      restoreLead(leadBefore);
       setCrmError(
         error instanceof Error
           ? error.message
@@ -1657,6 +1746,17 @@ export default function CRMLeadsPage() {
       );
       setCrmNotice("Date du rendez-vous enregistrée.");
     } catch (error) {
+      restoreLead(current);
+      if (current) {
+        setBookedLeads((list) =>
+          list
+            ? list
+                .map((item) => (item.id === current.id ? current : item))
+                .filter(isEverBookedLead)
+                .sort(compareBookedLeads)
+            : list,
+        );
+      }
       setCrmError(
         error instanceof Error
           ? error.message
@@ -1691,6 +1791,17 @@ export default function CRMLeadsPage() {
       );
       setCrmNotice("Heure du rendez-vous enregistrée.");
     } catch (error) {
+      restoreLead(current);
+      if (current) {
+        setBookedLeads((list) =>
+          list
+            ? list
+                .map((item) => (item.id === current.id ? current : item))
+                .filter(isEverBookedLead)
+                .sort(compareBookedLeads)
+            : list,
+        );
+      }
       setCrmError(
         error instanceof Error
           ? error.message
@@ -1704,6 +1815,7 @@ export default function CRMLeadsPage() {
   }
 
   async function handleReminderDateChange(leadId: string, reminderDate: string) {
+    const leadBefore = leadList.find((lead) => lead.id === leadId);
     setLeadList((currentLeads) =>
       currentLeads.map((lead) =>
         lead.id === leadId
@@ -1721,6 +1833,7 @@ export default function CRMLeadsPage() {
       await trackSave(() => updateCrmLeadReminder(leadId, reminderDate));
       setCrmNotice("Rappel enregistré.");
     } catch (error) {
+      restoreLead(leadBefore);
       setCrmError(
         error instanceof Error
           ? error.message
@@ -1731,6 +1844,7 @@ export default function CRMLeadsPage() {
   }
 
   async function handleReminderTimeChange(leadId: string, reminderTime: string) {
+    const leadBefore = leadList.find((lead) => lead.id === leadId);
     setLeadList((currentLeads) =>
       currentLeads.map((lead) =>
         lead.id === leadId
@@ -1746,6 +1860,7 @@ export default function CRMLeadsPage() {
       await trackSave(() => updateCrmLeadReminderTime(leadId, reminderTime));
       setCrmNotice("Heure de relance enregistrée.");
     } catch (error) {
+      restoreLead(leadBefore);
       setCrmError(
         error instanceof Error
           ? error.message
@@ -1763,6 +1878,7 @@ export default function CRMLeadsPage() {
   ) {
     const isoDatetime = fromDatetimeLocalValue(datetimeLocal);
     const note = comment.trim().slice(0, 500);
+    const leadBefore = leadList.find((lead) => lead.id === leadId);
     setLeadList((currentLeads) =>
       currentLeads.map((lead) =>
         lead.id === leadId
@@ -1789,6 +1905,7 @@ export default function CRMLeadsPage() {
       );
       setCrmNotice(`Relance acompte ${index} enregistrée.`);
     } catch (error) {
+      restoreLead(leadBefore);
       setCrmError(
         error instanceof Error
           ? error.message
@@ -1829,6 +1946,7 @@ export default function CRMLeadsPage() {
       return;
     }
     void trackSave(() => updateCrmLeadCommercial(lead, commercial)).catch((error) => {
+      restoreLead(lead);
       setCrmError(
         error instanceof Error
           ? error.message
@@ -1883,6 +2001,10 @@ export default function CRMLeadsPage() {
           patch.reminderDate,
         )
       : patch.reminderDate || undefined;
+
+    if (statusChanged) {
+      shiftRemoteStatus(leadBeforeUpdate, leadBeforeUpdate.status, nextStatus);
+    }
 
     setLeadList((currentLeads) =>
       currentLeads.map((lead) => {
@@ -1968,6 +2090,10 @@ export default function CRMLeadsPage() {
         error instanceof Error
           ? error.message
           : "La fiche n'a pas pu être enregistrée.";
+      restoreLead(leadBeforeUpdate);
+      if (statusChanged) {
+        shiftRemoteStatus(leadBeforeUpdate, nextStatus, leadBeforeUpdate.status);
+      }
       setCrmNotice(null);
       await refreshCrmLeads();
       setCrmError(message);
@@ -2097,9 +2223,13 @@ export default function CRMLeadsPage() {
       ],
     };
 
+    const remoteBefore = remoteCrm;
     setLeadList((currentLeads) => [optimisticLead, ...currentLeads]);
     setSelectedLeadId(optimisticLead.id);
     setIsNewLeadOpen(false);
+    shiftRemoteStatus(optimisticLead, "", optimisticLead.status, {
+      fromPresent: false,
+    });
 
     try {
       const createdLead = await createCrmLead({
@@ -2135,6 +2265,7 @@ export default function CRMLeadsPage() {
       setLeadList((currentLeads) =>
         currentLeads.filter((lead) => lead.id !== optimisticLead.id)
       );
+      setRemoteCrm(remoteBefore);
     }
   }
 

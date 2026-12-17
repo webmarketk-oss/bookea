@@ -132,6 +132,12 @@ test("seules les offres du catalogue peuvent être payées, au prix Bookea", () 
   );
   assert.equal(resolveOffer({}, { type: "renew_crm" }), null);
   assert.equal(resolveOffer({}, { type: "gratuit" }), null);
+  assert.equal(resolveOffer({}, { type: "performance", leads: 200 }), null);
+  assert.equal(resolveOffer({}, { type: "business", leads: 200 }), null);
+  assert.equal(resolveOffer({}, { type: "quotes" }), null);
+  assert.equal(resolveOffer({}, { type: "negotiation" }), null);
+  assert.equal(resolveOffer({}, { type: "recovery_cancel" }), null);
+  assert.equal(resolveOffer({}, { type: "recovery_noshow" }), null);
 });
 
 test("un renouvellement au même plafond n’ajoute pas de trace d’accès", () => {

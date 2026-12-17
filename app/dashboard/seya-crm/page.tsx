@@ -1675,6 +1675,7 @@ export default function SeyaCrmPage() {
         {settingsPane === "negotiation" ? (
           <NegotiationSettings
             settings={agentSettings}
+            templates={waTemplates}
             onChange={(negotiation) => {
               setAgentSettings((current) => ({ ...current, negotiation }));
               agentSettingsRef.current = { ...agentSettingsRef.current, negotiation };
@@ -2545,10 +2546,12 @@ export default function SeyaCrmPage() {
 
 function NegotiationSettings({
   settings,
+  templates,
   onChange,
   onSave,
 }: {
   settings: SeyaAgentSettings;
+  templates: WaTemplate[] | null;
   onChange: (negotiation: SeyaAgentSettings["negotiation"]) => void;
   onSave: () => void;
 }) {
@@ -2583,7 +2586,14 @@ function NegotiationSettings({
       />
       <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
         <p className="text-xs font-semibold text-slate-600">Relances du devis</p>
-        {negotiation.followups.map((item, index) => (
+        <p className="text-xs font-medium text-slate-500">
+          Dans la fenêtre de 24 h, le texte part tel quel. Au-delà, seul le modèle approuvé choisi pour cette relance part, avec le prénom, le centre et le soin. Le modèle d&apos;accueil n&apos;est jamais utilisé à la place. Sans modèle, aucune tentative n&apos;est lancée.
+        </p>
+        {negotiation.followups.map((item, index) => {
+          const approved = (templates || []).filter((entry) => String(entry.status || "").toUpperCase() === "APPROVED");
+          const selected = String(item.template || "");
+          const known = !selected || approved.some((entry) => entry.name === selected);
+          return (
           <div key={`devis-relance-${index}`} className="grid gap-3 md:grid-cols-[88px_1fr]">
             <label className="grid gap-1">
               <span className="text-[11px] font-semibold text-slate-500">J+</span>
@@ -2620,8 +2630,53 @@ function NegotiationSettings({
                 className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-violet-500"
               />
             </label>
+            <label className="grid gap-1 md:col-start-2">
+              <span className="text-[11px] font-semibold text-slate-500">Modèle WhatsApp approuvé</span>
+              {approved.length > 0 ? (
+              <select
+                value={selected}
+                onChange={(event) =>
+                  patch({
+                    followups: negotiation.followups.map((row, rowIndex) =>
+                      rowIndex === index ? { ...row, template: event.target.value } : row,
+                    ),
+                  })
+                }
+                onBlur={onSave}
+                className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-violet-500"
+              >
+                <option value="">Choisir un modèle approuvé</option>
+                {!known ? <option value={selected}>{selected} — à vérifier chez Meta</option> : null}
+                {approved.map((entry) => (
+                  <option key={entry.name} value={entry.name}>
+                    {entry.name}
+                  </option>
+                ))}
+              </select>
+              ) : (
+              <input
+                value={selected}
+                placeholder="Nom exact du modèle Meta"
+                onChange={(event) =>
+                  patch({
+                    followups: negotiation.followups.map((row, rowIndex) =>
+                      rowIndex === index ? { ...row, template: event.target.value.trim() } : row,
+                    ),
+                  })
+                }
+                onBlur={onSave}
+                className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-violet-500"
+              />
+              )}
+              {item.message.trim() && !selected ? (
+                <span className="text-[11px] font-semibold text-amber-700">
+                  Configuration incomplète : cette relance ne part pas tant qu&apos;un modèle approuvé n&apos;est pas choisi.
+                </span>
+              ) : null}
+            </label>
           </div>
-        ))}
+          );
+        })}
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="grid gap-1 text-sm">
