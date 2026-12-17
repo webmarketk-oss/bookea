@@ -1,8 +1,10 @@
 /**
- * Ancien plafond par centre. Le cron des échéances, la boîte Seya, la page
- * prospects et les statistiques ne le consultent plus : le chemin court
- * s'applique dès que l'index ou le calcul SQL répond, sinon l'ancien chemin.
- * Le palier reste à 2 pour les interrupteurs encore lus, comme la réservation.
+ * Ancien plafond par centre. Le cron des échéances, la boîte Seya et la page
+ * prospects ne le consultent plus : le chemin court s'applique dès que l'index
+ * répond, sinon l'ancien chemin. Les statistiques gardent l'interrupteur,
+ * parce que leur résumé SQL ne couvre pas encore les rappels ni le détail
+ * praticien. Le palier reste à 2 pour les interrupteurs encore lus, comme
+ * la réservation.
  */
 const EGRESS_TIERS = [2, 5, 10, 20];
 const ACTIVE_EGRESS_TIER = 2;

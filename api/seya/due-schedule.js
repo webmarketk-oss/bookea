@@ -7,7 +7,7 @@ const { conversationStartedAt } = require("../billing/_renewal");
 const { quietEndIso } = require("./quiet-hours");
 
 function relanceRules() {
-  return require("./relance");
+  return require("./relance-rules");
 }
 
 function messageList(conversation) {
@@ -73,8 +73,7 @@ function nextWelcomeDueAt(conversation, now = new Date(), extras = {}) {
 }
 
 function originMs(conversation) {
-  const { lastLeadAt, lastSeyaAt } = require("./agent");
-  const { firstSeyaAt } = relanceRules();
+  const { firstSeyaAt, lastLeadAt, lastSeyaAt } = relanceRules();
   const origin = lastLeadAt(conversation) || firstSeyaAt(conversation) || lastSeyaAt(conversation);
   const ms = Date.parse(origin || "");
   return Number.isFinite(ms) ? ms : null;
