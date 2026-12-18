@@ -7,7 +7,7 @@ export async function createClient() {
   const cookieStore = await cookies();
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-  return wrapCenterSettingsClient(createServerClient(
+  const client = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     key,
     {
@@ -27,5 +27,6 @@ export async function createClient() {
         },
       },
     }
-  ));
+  );
+  return wrapCenterSettingsClient(client) as typeof client;
 }
