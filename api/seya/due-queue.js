@@ -16,9 +16,19 @@ const UNCHECKED_SCAN = 2000;
 const DUE_IN_LIMIT = 100;
 const DUE_LIMIT = 100;
 const DUE_CANDIDATES = 400;
+const BURST_LIMIT = 160;
 const CLAIM_MS = 2 * 60 * 1000;
 
 let metricsDownUntil = 0;
+
+function dueTake(candidateCount, steady = DUE_LIMIT) {
+  const seen = Number(candidateCount) || 0;
+  const base = Number(steady) || DUE_LIMIT;
+  if (seen >= DUE_CANDIDATES) {
+    return Math.max(base, Math.min(BURST_LIMIT, DUE_CANDIDATES));
+  }
+  return base;
+}
 
 function isMissingColumn(error) {
   const code = String(error?.code || "");
@@ -380,9 +390,8 @@ async function loadDueRows(supabase, centerIds, now, fullPass) {
     if (loaded.missing) {
       return { rows: [], missing: true };
     }
-    chosen = shareDueRows(selectDue(loaded.rows, now, allowed), DUE_LIMIT);
+    chosen = shareDueRows(selectDue(loaded.rows, now, allowed), dueTake(loaded.rows.length));
   } else {
-    const half = Math.floor(DUE_LIMIT / 2);
     const [welcomes, relances] = await Promise.all([
       readDueColumn(supabase, centerIds, now, "welcome_due_at", DUE_CANDIDATES),
       readDueColumn(supabase, centerIds, now, "relance_due_at", DUE_CANDIDATES),
@@ -390,6 +399,10 @@ async function loadDueRows(supabase, centerIds, now, fullPass) {
     if (welcomes.missing || relances.missing) {
       return { rows: [], missing: true };
     }
+    const piled =
+      welcomes.rows.length >= DUE_CANDIDATES || relances.rows.length >= DUE_CANDIDATES;
+    const cap = piled ? BURST_LIMIT : DUE_LIMIT;
+    const half = Math.floor(cap / 2);
     const seen = new Set();
     for (const row of [
       ...shareDueRows(selectDue(welcomes.rows, now, allowed), half),
@@ -596,7 +609,10 @@ function resetMetricsBackoff() {
 }
 
 module.exports = {
+  BURST_LIMIT,
+  DUE_CANDIDATES,
   DUE_LIMIT,
+  dueTake,
   INDEX_BUDGET,
   centerIndexReady,
   claimRow,

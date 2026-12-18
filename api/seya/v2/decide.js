@@ -1,6 +1,22 @@
 const { createToolbelt } = require("./tools");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 
+function compactFacts(facts) {
+  const source = facts && typeof facts === "object" ? facts : {};
+  return {
+    missionCanBook: source.missionCanBook === true,
+    stopped: source.stopped === true,
+    prices: Array.isArray(source.prices) ? source.prices : [],
+    nextQuestion: source.nextQuestion || "",
+    saturdayOpen: source.saturdayOpen === true,
+    known: source.known || "",
+    health: source.health || {},
+    address: source.address || "",
+    hours: source.hours || "",
+    brief: source.brief || "",
+  };
+}
+
 async function decideTurn({
   policy,
   memory,
@@ -19,14 +35,30 @@ async function decideTurn({
   belt.sync();
   belt.setOffer(offer || "");
   const health = belt.noteHealth(text);
+  const preparedFacts = belt.execute("read_facts", { offer: offer || "" });
+  const preparedCrm = belt.crm() || {};
   const tools = belt.definitions();
+  const asked = turnInput({ policy, memory, text, history, offer, quote });
+  const marker = "Dernier message :";
+  const at = asked.lastIndexOf(marker);
+  const prepared = [
+    `Lecture déjà faite : ${JSON.stringify(compactFacts(preparedFacts))}`,
+    `Statut CRM déjà décidé : ${JSON.stringify({
+      status: preparedCrm.status || "",
+      reason: preparedCrm.reason || "",
+      applied: preparedCrm.applied === true,
+    })}`,
+  ].join("\n");
   const input = [
     {
       role: "user",
-      content: turnInput({ policy, memory, text, history, offer, quote }),
+      content: at === -1 ? `${asked}\n${prepared}` : `${asked.slice(0, at)}${prepared}\n\n${asked.slice(at)}`,
     },
   ];
-  const trace = [];
+  const trace = [
+    { name: "read_facts", arguments: { offer: offer || "" }, output: preparedFacts },
+    { name: "sync_crm", arguments: { status: "" }, output: preparedCrm },
+  ];
   const started = Date.now();
   let calls = 0;
   const usage = { calls: 0, input: 0, output: 0, cached: 0, reasoning: 0 };

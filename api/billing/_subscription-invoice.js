@@ -15,7 +15,13 @@ const { buildAgencyInvoicePdf } = require("./_agency-invoice-pdf");
 const { defaultInvoiceMailCopy } = require("./invoice-mail-lib");
 
 const COMPANY = "bookea";
-const INVOICEABLE_KINDS = new Set(["seya_pack", "sms_pack", "crm_pack"]);
+const INVOICEABLE_KINDS = new Set([
+  "seya_pack",
+  "sms_pack",
+  "crm_pack",
+  "seya_formula",
+  "seya_option",
+]);
 const AUTO_INVOICE_DELAY_MS = 10 * 60 * 1000;
 
 function asRecord(value) {

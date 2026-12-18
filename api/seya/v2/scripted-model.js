@@ -74,18 +74,41 @@ function constraintsFrom(text) {
   };
 }
 
+function seededFacts(input) {
+  const blob = (input || [])
+    .filter((item) => item.role === "user")
+    .map((item) => String(item.content || ""))
+    .join("\n");
+  const line = blob.split("\n").find((item) => item.startsWith("Lecture déjà faite : "));
+  if (!line) {
+    return null;
+  }
+  try {
+    return JSON.parse(line.slice("Lecture déjà faite : ".length));
+  } catch {
+    return null;
+  }
+}
+
+function crmAlreadyDecided(input) {
+  return (input || []).some(
+    (item) => item.role === "user" && String(item.content || "").includes("Statut CRM déjà décidé :"),
+  );
+}
+
 function scriptedComplete({ input }) {
   const text = latestProspect(input);
   const value = plain(text);
   const done = outputsOf(input);
   const call = (name, args) => ({ calls: [{ name, arguments: args, callId: name }] });
-  if (!done.read_facts) {
+  const seeded = seededFacts(input);
+  if (!done.read_facts && !seeded) {
     return call("read_facts", { offer: "" });
   }
-  if (!done.sync_crm) {
+  if (!done.sync_crm && !crmAlreadyDecided(input)) {
     return call("sync_crm", { status: "" });
   }
-  const facts = done.read_facts;
+  const facts = done.read_facts || seeded;
   const confirmCue = /confirme ma presence|je confirme(?! que)\b|je serai la|oui je viens|je viendrai|deplacer mon rendez|decaler mon rendez|annuler mon rendez|annuler le rendez/;
   if (confirmCue.test(value) && !done.confirm_appointment) {
     if (/deplacer|decaler/.test(value) && facts.missionCanBook && !done.search_slots) {

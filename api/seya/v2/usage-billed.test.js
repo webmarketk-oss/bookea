@@ -255,6 +255,7 @@ test("les conversations de 6, 15 et 30 messages mesurent la charge réelle, sans
   assert.equal(report.billedByProvider, false);
   assert.equal(report.reasoningTokens, null);
   assert.ok(essential[30].tokens.input > essential[6].tokens.input);
-  assert.ok(essential[30].modelCalls > 30);
+  assert.ok(essential[30].modelCalls >= 30);
+  assert.ok(essential[30].modelCalls < 60);
   assert.equal(rows.every((row) => row.providerBilled === false), true);
 });

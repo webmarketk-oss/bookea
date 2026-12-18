@@ -1,6 +1,6 @@
 import type { Lead } from "@/types/lead";
 
-export type WhatsAppDelivery = "sent" | "failed" | "pending" | "received";
+export type WhatsAppDelivery = "sent" | "delivered" | "read" | "failed" | "pending" | "received";
 
 export type LeadWhatsAppMessage = {
   id: string;
@@ -61,6 +61,10 @@ export function threadWhatsAppMessages(thread: WhatsAppThread): LeadWhatsAppMess
     if (outgoing) {
       if (item.delivery === "failed") {
         delivery = "failed";
+      } else if (item.delivery === "read") {
+        delivery = "read";
+      } else if (item.delivery === "delivered") {
+        delivery = "delivered";
       } else if (item.delivery === "sent") {
         delivery = "sent";
       } else if (thread.sendError && index === lastUnflaggedReply) {
@@ -118,7 +122,10 @@ export function leadWhatsAppSummaries(
     const outgoing = messages.filter((item) => item.delivery !== "received");
     summaries.set(lead.id, {
       messages,
-      lastSent: [...outgoing].reverse().find((item) => item.delivery === "sent") ?? null,
+      lastSent:
+        [...outgoing].reverse().find((item) =>
+          item.delivery === "sent" || item.delivery === "delivered" || item.delivery === "read",
+        ) ?? null,
       lastAttempt: outgoing.at(-1) ?? null,
     });
   }

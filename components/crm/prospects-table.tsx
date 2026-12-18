@@ -916,7 +916,9 @@ function WhatsAppCell({
   const lastSent = summary?.lastSent ?? null;
   const lastAttempt = summary?.lastAttempt ?? null;
   const problem =
-    lastAttempt && lastAttempt.delivery !== "sent" ? lastAttempt : null;
+    lastAttempt && (lastAttempt.delivery === "failed" || lastAttempt.delivery === "pending")
+      ? lastAttempt
+      : null;
 
   if (!lastSent && !problem) {
     return <p className="text-xs font-semibold text-slate-400">Aucun message envoyé</p>;

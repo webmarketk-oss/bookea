@@ -1343,6 +1343,8 @@ function CommentCard({
 
 const whatsAppDeliveryLabels: Record<LeadWhatsAppMessage["delivery"], string> = {
   sent: "Envoyé",
+  delivered: "Distribué",
+  read: "Lu",
   failed: "Échec d'envoi",
   pending: "En attente d'envoi",
   received: "Reçu",
@@ -1350,6 +1352,8 @@ const whatsAppDeliveryLabels: Record<LeadWhatsAppMessage["delivery"], string> = 
 
 const whatsAppDeliveryClasses: Record<LeadWhatsAppMessage["delivery"], string> = {
   sent: "bg-emerald-100 text-emerald-700",
+  delivered: "bg-emerald-100 text-emerald-700",
+  read: "bg-sky-100 text-sky-700",
   failed: "bg-rose-100 text-rose-700",
   pending: "bg-amber-100 text-amber-700",
   received: "bg-slate-200 text-slate-700",

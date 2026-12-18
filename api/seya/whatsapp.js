@@ -192,12 +192,23 @@ async function handler(req, res) {
       return res.status(result.sent ? 200 : 409).json(result);
     }
 
+    const deliveries = extractDeliveryStatuses(payload);
     const incoming = coalesceIncoming(extractIncomingMessages(payload));
-    if (incoming.length === 0) {
-      return res.status(200).json({ received: true, handled: 0 });
+    if (!deliveries.length && !incoming.length) {
+      return res.status(200).json({ received: true, handled: 0, deliveries: 0 });
     }
-
     const supabase = createServiceClient();
+    if (deliveries.length) {
+      await applyDeliveryReceipts(supabase, deliveries).catch((error) => {
+        console.error(
+          "[seya/inbound] accusé",
+          error instanceof Error ? error.message : "accusé",
+        );
+      });
+    }
+    if (!incoming.length) {
+      return res.status(200).json({ received: true, handled: 0, deliveries: deliveries.length });
+    }
     const { acceptInboundBatch } = require("./inbound-queue");
     const accepted = await acceptInboundBatch(supabase, incoming, (message) =>
       handleIncomingQueued(supabase, message),
@@ -594,6 +605,102 @@ function inboundTextFromWhatsApp(message) {
     return { text: "[localisation]", kind: "location" };
   }
   return { text: "", kind: "" };
+}
+
+const DELIVERY_RANK = { failed: 1, sent: 2, delivered: 3, read: 4 };
+
+function canonicalDelivery(status) {
+  const value = String(status || "").toLowerCase();
+  return value === "sent" || value === "delivered" || value === "read" || value === "failed"
+    ? value
+    : "";
+}
+
+function deliveryAdvances(current, next) {
+  if (next === "failed") {
+    return !current || current === "sent";
+  }
+  return (DELIVERY_RANK[next] || 0) > (DELIVERY_RANK[current] || 0);
+}
+
+function deliveryStamp(timestamp) {
+  const seconds = Number(timestamp);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return new Date(seconds * 1000).toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function extractDeliveryStatuses(body) {
+  const entries = Array.isArray(body?.entry) ? body.entry : [];
+  return entries.flatMap((entry) =>
+    (Array.isArray(entry?.changes) ? entry.changes : []).flatMap((change) =>
+      (Array.isArray(change?.value?.statuses) ? change.value.statuses : [])
+        .map((item) => ({
+          id: String(item?.id || "").trim(),
+          status: canonicalDelivery(item?.status),
+          timestamp: item?.timestamp,
+          recipientId: String(item?.recipient_id || ""),
+        }))
+        .filter((item) => item.id && item.status),
+    ),
+  );
+}
+
+async function applyDeliveryReceipts(supabase, statuses) {
+  const results = [];
+  for (const status of statuses || []) {
+    try {
+      results.push(await applyOneDelivery(supabase, status));
+    } catch (error) {
+      results.push({
+        updated: false,
+        error: error instanceof Error ? error.message : "accusé",
+      });
+    }
+  }
+  return results;
+}
+
+async function applyOneDelivery(supabase, status) {
+  const waId = String(status?.id || "").trim();
+  const next = canonicalDelivery(status?.status);
+  const phoneKey = last9Phone(status?.recipientId);
+  if (!waId || !next || phoneKey.length < 9 || typeof supabase?.from !== "function") {
+    return { updated: false };
+  }
+  let query = supabase
+    .from("seya_conversations")
+    .select("id,data")
+    .eq("phone_last9", phoneKey)
+    .order("last_activity_at", { ascending: false })
+    .limit(1);
+  const loaded = await query;
+  if (loaded?.error || !loaded?.data?.[0]?.data) {
+    return { updated: false };
+  }
+  const row = loaded.data[0];
+  const conversation = row.data;
+  const messages = Array.isArray(conversation.messages) ? conversation.messages : [];
+  const index = messages.findIndex((item) => String(item?.waId || "") === waId);
+  if (index < 0) {
+    return { updated: false, reason: "unknown" };
+  }
+  if (!deliveryAdvances(messages[index].delivery, next)) {
+    return { updated: false, reason: "stale" };
+  }
+  const patched = messages.slice();
+  patched[index] = {
+    ...patched[index],
+    delivery: next,
+    deliveryAt: deliveryStamp(status.timestamp),
+  };
+  const saved = await supabase
+    .from("seya_conversations")
+    .update({ data: { ...conversation, messages: patched } })
+    .eq("id", row.id)
+    .select("id");
+  return { updated: !saved?.error && Array.isArray(saved?.data) && saved.data.length > 0, delivery: next };
 }
 
 function extractIncomingMessages(body) {
@@ -3393,6 +3500,9 @@ handler.welcomeTemplateVars = welcomeTemplateVars;
 handler.templateParameters = templateParameters;
 handler.renderTemplateText = renderTemplateText;
 handler.extractIncomingMessages = extractIncomingMessages;
+handler.extractDeliveryStatuses = extractDeliveryStatuses;
+handler.applyDeliveryReceipts = applyDeliveryReceipts;
+handler.deliveryAdvances = deliveryAdvances;
 handler.coalesceIncoming = coalesceIncoming;
 handler.alreadyHandledInbound = alreadyHandledInbound;
 handler.inboundTextFromWhatsApp = inboundTextFromWhatsApp;

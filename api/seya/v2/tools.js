@@ -9,6 +9,7 @@ const { applyMemoryPatch, knownSummary } = require("./memory");
 const { selectPriceLines } = require("./price-talk");
 const { coverageSentence, practicalInfo } = require("../center-facts");
 const { briefForOffer, hoursLine, serviceForOffer } = require("./policy");
+const { normalizeAutomationServices } = require("./automation-services");
 
 function slotId(slot) {
   return `${String(slot?.date || "").slice(0, 10)}|${String(slot?.time || "").slice(0, 5)}`;
@@ -260,12 +261,36 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     return serviceId ? { ...remembered, serviceId } : remembered;
   }
 
+  const SCENE_SERVICE = "00000000-0000-4000-8000-000000000001";
+
+  // Le simulateur n’a pas de prestation réelle. Cet identifiant d’aperçu
+  // ne sert qu’au tour en cours et n’est jamais enregistré.
+  function sceneServices() {
+    if (simulator !== true) {
+      return null;
+    }
+    const lists = normalizeAutomationServices(policy?.automationServices);
+    const configured = Object.values(lists).some((ids) => ids.length > 0);
+    if (configured) {
+      return null;
+    }
+    return {
+      confirmation: [SCENE_SERVICE],
+      recoveryCancel: [SCENE_SERVICE],
+      recoveryNoShow: [SCENE_SERVICE],
+    };
+  }
+
   function confirmAppointment() {
-    const appointment = rememberedAppointment();
+    const scene = sceneServices();
+    let appointment = rememberedAppointment();
+    if (scene && appointment && !appointment.serviceId) {
+      appointment = { ...appointment, serviceId: SCENE_SERVICE };
+    }
     const shared = {
       confirmation: policy?.confirmation,
       granted: policy?.confirmation?.granted === true,
-      automationServices: policy?.automationServices,
+      automationServices: scene || policy?.automationServices,
       text: turnText,
       history: thread,
       appointment,
@@ -319,11 +344,12 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
 
   function recover(args = {}) {
     const kind = args.kind === "no_show" || /no show|no-show|pas venue|absente|absent/.test(turnText) ? "no_show" : "cancel";
+    const scene = sceneServices();
     const appointment = rememberedAppointment();
     const plan = decideRecovery({
       recovery: policy?.recovery,
-      automationServices: policy?.automationServices,
-      serviceId: appointment?.serviceId || "",
+      automationServices: scene || policy?.automationServices,
+      serviceId: appointment?.serviceId || (scene ? SCENE_SERVICE : ""),
       text: turnText,
       history: [
         ...thread,

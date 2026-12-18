@@ -3,6 +3,7 @@ const { describe, it } = require("node:test");
 const { CRM_LEAD_STATUSES } = require("../booking-close");
 const { crmStatusFromLeadMessage } = require("../conversation");
 const { decideTurn } = require("./decide");
+const { createToolbelt } = require("./tools");
 const { crmCatalog, planCrmChange } = require("./crm-plan");
 const { policyFromCenter } = require("./policy");
 const { scriptedComplete } = require("./scripted-model");
@@ -214,9 +215,23 @@ describe("synchronisation CRM de Seya V2", () => {
     assert.equal(turn.crm.status, "À relancer");
     assert.equal(turn.crm.recallTime, "15:00");
     assert.equal(turn.crm.notification.deliver, true);
-    const replay = turn.trace.find((item) => item.name === "sync_crm");
-    assert.equal(replay.output.notification.duplicate, true);
-    assert.equal(replay.output.wrote, false);
+    const synced = turn.trace.filter((item) => item.name === "sync_crm");
+    assert.equal(synced.length, 1);
+    assert.equal(synced[0].output.notification.deliver, true);
+    assert.equal(synced[0].output.wrote, false);
+    const belt = createToolbelt({
+      policy,
+      memory: {},
+      agenda: { appointments: [] },
+      now: NOW,
+      simulator: true,
+      text: "Pas avant le 20 mai, rappelez-moi à 15h",
+      history: [],
+    });
+    belt.sync();
+    const replay = belt.execute("sync_crm", { status: "" });
+    assert.equal(replay.notification.duplicate, true);
+    assert.equal(replay.wrote, false);
     const payment = await decideTurn({
       policy,
       memory: null,

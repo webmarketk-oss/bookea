@@ -271,6 +271,75 @@ describe("alerte de suivi", () => {
     const shared = shareDueRows(rows, 3);
     assert.deepEqual(shared.map((row) => row.id), ["a1", "b1", "a2"]);
   });
+
+  it("une page pleine hydrate 160 fils déjà listés, une page courte reste sous le plafond actuel", async () => {
+    const { loadDueRows, DUE_LIMIT, BURST_LIMIT } = require("./due-queue");
+    function supabaseFor(count) {
+      const light = Array.from({ length: count }, (_, index) => ({
+        id: `r${index}`,
+        center_id: `c${index % 20}`,
+        welcome_due_at: "2020-01-01T00:00:00.000Z",
+        claimed_until: null,
+      }));
+      const hydrated = [];
+      return {
+        hydrated,
+        from() {
+          return {
+            select(columns) {
+              const full = String(columns).includes("data");
+              const chain = {
+                lte() {
+                  return chain;
+                },
+                or() {
+                  return chain;
+                },
+                order() {
+                  return chain;
+                },
+                in(_column, ids) {
+                  if (full) hydrated.push(...ids);
+                  return chain;
+                },
+                limit() {
+                  return chain;
+                },
+                then(resolve) {
+                  const rows = full
+                    ? hydrated.map((id) => ({ id, center_id: "c0", data: { phone: "x" } }))
+                    : light;
+                  return Promise.resolve({ data: rows, error: null }).then(resolve);
+                },
+              };
+              return chain;
+            },
+          };
+        },
+      };
+    }
+    const centers = Array.from({ length: 20 }, (_, index) => `c${index}`);
+    const now = new Date("2026-06-10T08:00:00.000Z");
+    const quiet = supabaseFor(80);
+    const quietLoaded = await loadDueRows(quiet, centers, now, false);
+    assert.equal(quietLoaded.rows.length, 80);
+    assert.equal(quietLoaded.rows.length <= DUE_LIMIT, true);
+
+    const busy = supabaseFor(400);
+    const busyLoaded = await loadDueRows(busy, centers, now, false);
+    assert.equal(busyLoaded.rows.length, BURST_LIMIT);
+    assert.equal(busy.hydrated.length, BURST_LIMIT);
+    assert.equal(busyLoaded.rows.every((row) => row.data.phone === "x"), true);
+  });
+
+  it("une file courte reste au rythme actuel et une file pleine accélère sans nouvelle lecture", () => {
+    const { dueTake, DUE_LIMIT, DUE_CANDIDATES, BURST_LIMIT } = require("./due-queue");
+    assert.equal(dueTake(65), DUE_LIMIT);
+    assert.equal(dueTake(100), DUE_LIMIT);
+    assert.equal(dueTake(DUE_CANDIDATES), BURST_LIMIT);
+    assert.equal(BURST_LIMIT > DUE_LIMIT, true);
+    assert.equal(BURST_LIMIT <= DUE_CANDIDATES, true);
+  });
 });
 
 const DAY = "2026-06-10T08:00:00.000Z";

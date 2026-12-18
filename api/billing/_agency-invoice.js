@@ -112,6 +112,22 @@ function invoiceTotal(invoice) {
 }
 
 function subscriptionInvoiceLine(alert) {
+  if (alert.kind === "seya_formula" || alert.kind === "seya_option") {
+    const title = String(alert.title || "");
+    const marker = " a souscrit ";
+    const label = title.includes(marker)
+      ? title.slice(title.indexOf(marker) + marker.length)
+      : title || "Seya";
+    return {
+      id: createId(),
+      label,
+      kind: "whatsapp",
+      quantity: 1,
+      unitPrice: Number(alert.amountEuros) || 0,
+      discountType: "Aucune",
+      discountValue: 0,
+    };
+  }
   const seya =
     alert.kind === "seya_pack" ||
     (alert.kind === "pack_expired" && alert.offer === "seya");

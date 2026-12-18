@@ -58,6 +58,28 @@ test("échec de génération : l’ancien message envoyé reste envoyé", () => 
   assert.equal(messages[0].delivery, "sent");
 });
 
+test("un accusé distribué ou lu reste un envoi réussi", () => {
+  const summary = leadWhatsAppSummaries([lead], [
+    {
+      leadId: "lead-1",
+      messages: [
+        { id: "1", author: "seya", text: "Bonjour", at: "2026-10-14T08:00:00Z", delivery: "delivered" },
+        { id: "2", author: "seya", text: "À jeudi", at: "2026-10-14T08:06:00Z", delivery: "read" },
+      ],
+    },
+  ]).get("lead-1");
+  assert.equal(summary?.lastSent?.delivery, "read");
+  assert.equal(summary?.lastAttempt?.delivery, "read");
+  assert.deepEqual(
+    threadWhatsAppMessages({
+      messages: [
+        { id: "1", author: "seya", text: "Bonjour", at: "2026-10-14T08:00:00Z", delivery: "delivered" },
+      ],
+    }).map((item) => item.delivery),
+    ["delivered"],
+  );
+});
+
 test("premier message programmé : en attente, pas envoyé", () => {
   const messages = threadWhatsAppMessages({
     status: "À envoyer",

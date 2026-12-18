@@ -268,6 +268,88 @@ test("une clé Stripe live n'ouvre pas de session pour une formule", async () =>
   }
 });
 
+test("Performance, Business et une option se préparent en test et ne s'activent qu'une fois payées", async (t) => {
+  const cases = [
+    { type: "performance", cents: "3990", formula: "performance" },
+    { type: "business", cents: "8990", formula: "business" },
+    { type: "quotes", cents: "4990", moduleId: "quotes" },
+    { type: "negotiation", cents: "3990", moduleId: "negotiation" },
+    { type: "recovery_cancel", cents: "2990", moduleId: "recovery_cancel" },
+    { type: "recovery_noshow", cents: "2990", moduleId: "recovery_noshow" },
+  ];
+  for (const item of cases) {
+    const calls = mockStripe(t, () => ({
+      id: `cs_${item.type}`,
+      url: `https://checkout.stripe.com/c/pay/cs_${item.type}`,
+    }));
+    const supabase = fakeSupabase({
+      seyaQuota: { conversationLimit: 200, packLeads: 200, price: 129.95 },
+      seya: { modules: { gifted: { quotes: true }, subscription: { formula: "essential", status: "active" } } },
+    });
+    const url = await startOfferCheckout(supabase, {
+      centerId: "center-1",
+      request: { type: item.type },
+      baseUrl: "https://www.bookeai.fr",
+    });
+    assert.equal(url, `https://checkout.stripe.com/c/pay/cs_${item.type}`);
+    const body = new URLSearchParams(calls.at(-1).body);
+    assert.equal(body.get("line_items[0][price_data][unit_amount]"), item.cents);
+    assert.equal(supabase.centers[0].settings.seyaQuota.price, 129.95);
+    assert.equal(supabase.centers[0].settings.seya.modules.subscription.formula, "essential");
+    assert.equal(supabase.centers[0].settings.seya.modules.gifted.quotes, true);
+
+    const paid = await activatePaidCheckout(supabase, {
+      id: `cs_${item.type}`,
+      payment_status: "paid",
+      status: "complete",
+      amount_total: Number(item.cents),
+      metadata: {
+        bookea_center_id: "center-1",
+        bookea_offer_type: item.formula ? item.type : "option",
+        bookea_offer_quantity: "1",
+        ...(item.formula ? { bookea_offer_formula: item.formula } : {}),
+        ...(item.moduleId ? { bookea_offer_module: item.moduleId } : {}),
+      },
+    });
+    assert.equal(paid.invoice.created, true);
+    assert.equal(supabase.centers[0].settings.seyaQuota.price, 129.95);
+    assert.equal(supabase.centers[0].settings.seya.modules.gifted.quotes, true);
+    if (item.formula) {
+      assert.equal(supabase.centers[0].settings.seya.modules.subscription.formula, item.formula);
+      assert.equal(supabase.centers[0].settings.seya.modules.subscription.status, "active");
+    } else {
+      assert.equal(supabase.centers[0].settings.seya.modules.addons.includes(item.moduleId), true);
+      assert.equal(supabase.centers[0].settings.seya.modules.subscription.formula, "essential");
+    }
+  }
+
+  const original = process.env.STRIPE_SECRET_KEY;
+  process.env.STRIPE_SECRET_KEY = "sk_live_fake";
+  const liveCalls = [];
+  const originalFetch = global.fetch;
+  global.fetch = async () => {
+    liveCalls.push(true);
+    return { ok: true, json: async () => ({}) };
+  };
+  try {
+    for (const type of ["business", "quotes", "negotiation", "recovery_cancel", "recovery_noshow"]) {
+      await assert.rejects(
+        () => startOfferCheckout(fakeSupabase(), {
+          centerId: "center-1",
+          request: { type },
+          baseUrl: "https://www.bookeai.fr",
+        }),
+        /clé Stripe de test/,
+      );
+    }
+    assert.equal(liveCalls.length, 0);
+  } finally {
+    global.fetch = originalFetch;
+    if (original == null) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = original;
+  }
+});
+
 test("Souscrire ouvre une session Stripe au prix du pack, sans rien activer", async (t) => {
   const calls = mockStripe(t, () => ({
     id: "cs_test_1",
