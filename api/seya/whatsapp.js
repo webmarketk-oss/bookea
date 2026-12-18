@@ -733,6 +733,66 @@ function inboundLogFields(incoming) {
   };
 }
 
+function readableCenterSettings(center, readError) {
+  if (readError || !center?.id) {
+    return false;
+  }
+  const settings = center.settings;
+  return Boolean(settings) && typeof settings === "object" && !Array.isArray(settings);
+}
+
+function inboundShouldAlert(result) {
+  if (!result) {
+    return false;
+  }
+  if (result.error === "inbound_failed" || result.skipped === "settings_unreadable") {
+    return true;
+  }
+  if (result.sent) {
+    return false;
+  }
+  const skip = String(result.skipped || "");
+  if (
+    skip === "duplicate" ||
+    skip === "in_progress" ||
+    skip === "agent_disabled" ||
+    skip === "conversation_cap" ||
+    skip === "lead_pause" ||
+    skip === "unknown_contact" ||
+    skip === "retried_send"
+  ) {
+    return false;
+  }
+  return Boolean(result.error || skip === "send_failed");
+}
+
+function inboundAlertNote(result) {
+  const stage = String(result?.stage || result?.skipped || "reponse");
+  const detail = String(result?.errorDetail || result?.error || "")
+    .replace(/\d{6,}/g, "")
+    .slice(0, 120);
+  return `entrant ${stage} ${detail}`.trim().slice(0, 180);
+}
+
+async function alertInboundFailure(supabase, result) {
+  if (!inboundShouldAlert(result)) {
+    return;
+  }
+  try {
+    const { sendCritical } = require("./watch-mail");
+    await sendCritical(supabase, {
+      now: new Date(),
+      anomaly: "inbound",
+      metric: { failed: 1, note: inboundAlertNote(result) },
+    });
+  } catch (error) {
+    console.error(
+      "[seya/inbound] alerte",
+      error instanceof Error ? error.message : "alerte",
+    );
+  }
+}
+
 function logInbound(incoming, result) {
   const outcome = result?.sent
     ? "replied"
@@ -761,6 +821,7 @@ async function processInbound(supabase, incoming, deps = {}) {
       try {
         const result = await handle(supabase, incoming, trace);
         logInbound(incoming, result);
+        await alertInboundFailure(supabase, result);
         return result;
       } catch (error) {
         lastError = error;
@@ -795,6 +856,7 @@ async function processInbound(supabase, incoming, deps = {}) {
       sent: trace.sentTexts.length > 0,
     };
     logInbound(incoming, result);
+    await alertInboundFailure(supabase, result);
     return result;
   } finally {
     await settleInboundClaim(supabase, trace);
@@ -1052,8 +1114,8 @@ async function handleIncoming(
     error = loaded.error;
   }
 
-  if (error || !center) {
-    throw new Error(error?.message || "Center not found");
+  if (!readableCenterSettings(center, error)) {
+    throw new Error("settings_unreadable");
   }
 
   const publicSettings = asRecord(asRecord(center.settings).public);
@@ -3337,6 +3399,7 @@ handler.inboundTextFromWhatsApp = inboundTextFromWhatsApp;
 handler.sendWithRetry = sendWithRetry;
 handler.isRetryableSend = isRetryableSend;
 handler.drainQueuedInbound = drainQueuedInbound;
+handler.inboundShouldAlert = inboundShouldAlert;
 handler.replyResumeCandidate = replyResumeCandidate;
 handler.resumeStoredFailures = resumeStoredFailures;
 handler.resolveBookingLead = resolveBookingLead;

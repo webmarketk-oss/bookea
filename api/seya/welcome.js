@@ -12,6 +12,7 @@ const { previewWelcomeTemplateText, sendSharedWhatsApp } = require("./whatsapp")
 const { graphAlertNote } = require("./graph-error");
 const {
   conversationOnRelanceHold,
+  crmHoldUnreadable,
   loadRelanceHoldKeys,
   markLeadWhatsAppSent,
   markMessagedNouveauLeads,
@@ -194,6 +195,11 @@ async function sendDueWelcomes(
       continue;
     }
     crmHold = crmHold || (await loadRelanceHoldKeys(supabase, center.id, now));
+    if (crmHoldUnreadable(crmHold)) {
+      uncertain += 1;
+      nextConversations.push(updated);
+      continue;
+    }
     if (conversationOnRelanceHold(updated, crmHold)) {
       updated = { ...withCrmSnapshot(updated, crmHold), welcomeSendAt: null };
       nextConversations.push(updated);

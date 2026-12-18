@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const {
   conversationOnRelanceHold,
+  crmHoldUnreadable,
   crmRecallDayFor,
   loadRelanceHoldKeys,
   syncCrmFromConversation,
@@ -298,6 +299,59 @@ test("message d’accueil programmé annulé si le prospect est passé en PI ent
   assert.equal(saved.crmStatus, "Pas intéressé");
 });
 
+test("une lecture CRM impossible reporte l'accueil sans l'annuler", async () => {
+  const conversation = {
+    ...thread("l1", "0611111111"),
+    status: "À envoyer",
+    welcomeSendAt: "2026-10-13T09:55:00Z",
+    messages: [{ author: "seya", text: "Bonjour", at: "2026-10-13T09:51:00Z" }],
+  };
+  let written = false;
+  const supabase = {
+    from(table) {
+      if (table === "leads") {
+        return {
+          select() {
+            return { eq: async () => ({ data: null, error: { message: "timeout" } }) };
+          },
+        };
+      }
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                maybeSingle: async () => ({
+                  data: { id: "center-1", settings: { seya: { conversations: [conversation] } } },
+                  error: null,
+                }),
+              };
+            },
+          };
+        },
+        update() {
+          written = true;
+          return { eq() { return this; } };
+        },
+      };
+    },
+  };
+  let sentCount = 0;
+  const sent = await sendDueWelcomes(
+    supabase,
+    { id: "center-1", name: "Centre test" },
+    async () => {
+      sentCount += 1;
+      return { sent: true };
+    },
+    NOW,
+  );
+  assert.equal(sentCount, 0);
+  assert.deepEqual(sent, []);
+  assert.equal(written, false);
+  assert.equal(conversation.welcomeSendAt, "2026-10-13T09:55:00Z");
+});
+
 test("libellés CRM identiques entre Seya et lib/lead-statuses.ts", () => {
   const source = fs.readFileSync(path.join(__dirname, "../../lib/lead-statuses.ts"), "utf8");
   const listBlock = source.match(/export const leadStatuses[^=]*=\s*\[([\s\S]*?)\];/)[1];
@@ -346,4 +400,33 @@ test("Seya met à jour le CRM entre PI, En réflexion, Reviendra vers nous et Ho
     assert.equal(canSeyaSetCrmStatus({ status: from }, { status: "Pas intéressé" }), false, from);
   }
   assert.equal(canSeyaSetCrmStatus({ status: "Reviendra vers nous" }, { status: "À relancer", reminderDate: null }), false);
+});
+
+test("une lecture CRM impossible bloque les relances automatiques", async () => {
+  const hold = await loadRelanceHoldKeys(
+    {
+      from() {
+        return {
+          select() {
+            return { eq: async () => ({ data: null, error: { message: "timeout" } }) };
+          },
+        };
+      },
+    },
+    "center-1",
+    new Date("2026-12-18T10:00:00Z"),
+  );
+  const conversation = {
+    leadId: "lead-1",
+    phone: "0611111111",
+    status: "En cours",
+    messages: [{ author: "lead", text: "Bonjour", at: "2026-12-17T10:00:00.000Z" }],
+    relanceCount: 0,
+  };
+  assert.equal(crmHoldUnreadable(hold), true);
+  assert.equal(conversationOnRelanceHold(conversation, hold), true);
+  assert.equal(
+    pickRelanceRound(conversation, new Date("2026-12-18T10:00:00Z"), { crmHold: hold }),
+    0,
+  );
 });

@@ -439,6 +439,7 @@ function buildDailyReport(facts) {
 function buildCriticalMail({ anomaly, metric, when }) {
   const labels = {
     failed: "Un envoi Seya a échoué.",
+    inbound: "Un message entrant qui devait recevoir une réponse a échoué techniquement.",
     pilot: "Le parcours pilote a rencontré une erreur.",
     duplicate: "Un accusé d'envoi a été repris plus d'une fois.",
     template: "Un centre a envoyé un modèle WhatsApp qui n'est pas le sien.",
@@ -601,7 +602,7 @@ async function markAlert(supabase, anomaly, metric) {
   });
 }
 
-async function sendCritical(supabase, { now, anomaly, metric, env, fetchImpl }) {
+async function sendCritical(supabase, { now, anomaly, metric, env = process.env, fetchImpl = fetch } = {}) {
   if (await alertCoolingDown(supabase, anomaly, now)) return;
   const stamp = parisStamp(now);
   const mail = buildCriticalMail({
@@ -1014,6 +1015,7 @@ module.exports = {
   criticalReason,
   decisionVerdict,
   deliverWatchMail,
+  sendCritical,
   foreignTemplate,
   estimateSavings,
   maybeWatchMail,

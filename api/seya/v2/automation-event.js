@@ -532,9 +532,13 @@ async function applyAutomationEvent(supabase, input = {}) {
     ? (owned ? [owned] : [])
     : await loadLeadAppointments(supabase, centerId, leadId);
   const leadKey = leadId || owned?.lead_id || "";
-  const { data: lead } = leadKey
+  const leadResult = leadKey
     ? await supabase.from("leads").select("id,status,phone,first_name,service_id,center_id,updated_at").eq("id", leadKey).eq("center_id", centerId).maybeSingle()
-    : { data: null };
+    : { data: null, error: null };
+  if (leadResult.error) {
+    return emptyPlan("crm_illisible");
+  }
+  const lead = leadResult.data;
   if (lead && String(lead.center_id) !== centerId) {
     return emptyPlan("centre");
   }

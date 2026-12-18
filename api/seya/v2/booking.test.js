@@ -433,7 +433,7 @@ test("le suivi de devis part une fois pour le palier dû", async () => {
   const rights = {
     followEnabled: true,
     followups: [
-      { afterDays: 2, message: "Premier rappel du devis." },
+      { afterDays: 2, message: "Premier rappel du devis.", template: "devis_relance" },
       { afterDays: 7, message: "" },
       { afterDays: 21, message: "" },
     ],
@@ -449,7 +449,7 @@ test("le suivi de devis part une fois pour le palier dû", async () => {
   const db = quoteDb(sheet);
   const deliver = async (item) => {
     db.sends.push(item.message);
-    return { sent: true };
+    return { sent: true, providerId: "meta-devis-1" };
   };
   const first = await sendDueQuoteFollowUps({ supabase: db, now: NOW, isQuiet: () => false, deliver });
   const second = await sendDueQuoteFollowUps({ supabase: db, now: NOW, isQuiet: () => false, deliver });
@@ -528,7 +528,7 @@ function quoteDb(sheet) {
                 negotiation: {
                   enabled: true,
                   followups: [
-                    { afterDays: 2, message: "Premier rappel du devis." },
+                    { afterDays: 2, message: "Premier rappel du devis.", template: "devis_relance" },
                     { afterDays: 7, message: "" },
                     { afterDays: 21, message: "" },
                   ],

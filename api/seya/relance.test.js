@@ -340,7 +340,7 @@ test("pas de relance si stop, refus ou RDV confirmé", () => {
         ],
       }),
     ),
-    true,
+    false,
   );
   assert.equal(
     shouldSkipRelance(conversation({ status: "Qualifié" }), {

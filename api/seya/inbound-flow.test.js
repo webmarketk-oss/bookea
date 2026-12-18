@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const COLUMNS = {
-  centers: ["id", "name", "email", "settings", "address_line1", "city", "postal_code", "slug"],
+  centers: ["id", "name", "email", "phone", "settings", "address_line1", "address_line2", "city", "postal_code", "slug"],
   clients: [
     "id",
     "center_id",

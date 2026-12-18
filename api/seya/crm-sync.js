@@ -313,11 +313,21 @@ function isCrmRelanceHeld(row, now = new Date()) {
   return Boolean(recall && recall > parisToday(now));
 }
 
+function unreadableCrmHold(now = new Date()) {
+  const hold = new Set();
+  crmLeadIndexes.set(hold, { ...indexCrmLeads([]), now, unreadable: true });
+  return hold;
+}
+
+function crmHoldUnreadable(hold) {
+  return Boolean(hold && crmLeadIndexes.get(hold)?.unreadable === true);
+}
+
 async function loadRelanceHoldKeys(supabase, centerId, now = new Date(), onlyLeadIds) {
   const hold = new Set();
   crmLeadIndexes.set(hold, { ...indexCrmLeads([]), now });
   if (!supabase?.from || !centerId) {
-    return hold;
+    return unreadableCrmHold(now);
   }
 
   try {
@@ -332,7 +342,7 @@ async function loadRelanceHoldKeys(supabase, centerId, now = new Date(), onlyLea
           .in("id", ids);
         if (error) {
           console.error("[seya/crm-sync] leads", centerId, error.message);
-          return hold;
+          return unreadableCrmHold(now);
         }
         rows.push(...(data || []));
       }
@@ -345,7 +355,7 @@ async function loadRelanceHoldKeys(supabase, centerId, now = new Date(), onlyLea
           : query);
         if (error) {
           console.error("[seya/crm-sync] leads", centerId, error.message);
-          return hold;
+          return unreadableCrmHold(now);
         }
         rows.push(...(data || []));
         if (!paged || (data || []).length < CRM_PAGE_SIZE) {
@@ -356,7 +366,7 @@ async function loadRelanceHoldKeys(supabase, centerId, now = new Date(), onlyLea
     crmLeadIndexes.set(hold, { ...indexCrmLeads(rows), now });
   } catch (error) {
     console.error("[seya/crm-sync] leads", centerId, error);
-    return hold;
+    return unreadableCrmHold(now);
   }
 
   return hold;
@@ -509,6 +519,9 @@ function rememberCrmLead(crmHold, row) {
 }
 
 function conversationOnRelanceHold(conversation, hold) {
+  if (crmHoldUnreadable(hold)) {
+    return true;
+  }
   const recorded = String(conversation?.crmStatus || "");
   if (
     recorded &&
@@ -542,6 +555,7 @@ module.exports = {
   canSeyaSetCrmStatus,
   conversationHasSentSeyaMessage,
   conversationOnRelanceHold,
+  crmHoldUnreadable,
   crmRecallDayFor,
   isCrmRelanceHeld,
   isCrmRelanceHold,

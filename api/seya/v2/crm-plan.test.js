@@ -36,7 +36,6 @@ describe("synchronisation CRM de Seya V2", () => {
     const cases = [
       ["Je ne suis pas intéressée", "Pas intéressé"],
       ["Ne m'écrivez plus", "Pas intéressé"],
-      ["j'habite dans le 01, j'ai peur que cela me fasse beaucoup de route", "Hors zone"],
       ["Je souhaite réfléchir", "En réflexion"],
       ["Plus rien sur la semaine qui arrive", "Reviendra vers nous"],
     ];
@@ -50,6 +49,10 @@ describe("synchronisation CRM de Seya V2", () => {
       assert.equal(result.event.from, "Nouveau");
       assert.equal(result.lead.history.length, 1);
     }
+    const distance = plan("j'habite dans le 01, j'ai peur que cela me fasse beaucoup de route");
+    assert.equal(distance.applied, false);
+    assert.equal(distance.status, "Nouveau");
+    assert.equal(distance.wrote, false);
   });
 
   it("enregistre un rappel daté, prévient le centre une seule fois et tient les relances", () => {

@@ -606,3 +606,44 @@ test("le serveur se fie au statut enregistré et ne touche pas un autre centre",
   assert.equal(leadWrite.payload.status, "Annulation");
   assert.equal(leadWrite.filters.some((filter) => filter[0] === "center_id" && filter[1] === "center-1"), true);
 });
+
+test("une fiche CRM illisible ne programme aucune relance", async () => {
+  const database = fakeDb({
+    centers: [{ id: "center-1", name: "Nord", slug: "nord", settings: { seya: centerSeya() } }],
+    appointments: [{ ...visit("rdv-1", "cancelled"), center_id: "center-1" }],
+    leads: [],
+    seya_conversations: [],
+  });
+  database.from = (table) => {
+    if (table === "leads") {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    maybeSingle: async () => ({ data: null, error: { message: "timeout" } }),
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+    return fakeDb({
+      centers: [{ id: "center-1", name: "Nord", slug: "nord", settings: { seya: centerSeya() } }],
+      appointments: [{ ...visit("rdv-1", "cancelled"), center_id: "center-1" }],
+    }).from(table);
+  };
+  const result = await applyAutomationEvent(database, {
+    centerId: "center-1",
+    leadId: "lead-1",
+    appointmentId: "rdv-1",
+    now: NOW,
+  });
+  assert.equal(result.reason, "crm_illisible");
+  assert.equal(result.recoveryJobs, null);
+  assert.equal(database.writes.length, 0);
+});

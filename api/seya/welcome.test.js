@@ -9,6 +9,13 @@ function mockCenterClient(seya, extraSettings = {}) {
   return {
     stored: () => stored,
     from(table) {
+      if (table === "leads") {
+        return {
+          select() {
+            return { eq: async () => ({ data: [], error: null }) };
+          },
+        };
+      }
       if (table !== "centers") {
         return { insert: async () => ({ error: null }) };
       }
