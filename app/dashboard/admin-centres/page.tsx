@@ -39,7 +39,7 @@ import {
 } from "@/lib/center-offers";
 import {
   SEYA_PACK_LIMITS,
-  describeSeyaAccess,
+  describeLoadedSeyaAccess,
   normalizeSeyaQuota,
   settingsForNewCenter,
   seyaConversationCount,
@@ -264,7 +264,7 @@ export default function AdminCentresPage() {
           const quota = normalizeSmsQuota(center.settings?.sms?.quota ?? center.sms?.quota);
           const rawQuota = center.settings?.seyaQuota ?? center.seyaQuota;
           const seyaQuota = normalizeSeyaQuota(rawQuota);
-          const seyaDescribed = describeSeyaAccess(rawQuota);
+          const seyaDescribed = describeLoadedSeyaAccess(rawQuota, center.seya);
           const seyaLastChange = seyaQuota.lastChange;
           const bookeaPlan = normalizeBookeaPlan(
             center.settings?.bookeaPlan ?? center.bookeaPlan,

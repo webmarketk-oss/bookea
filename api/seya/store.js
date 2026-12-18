@@ -19,12 +19,29 @@ function isExplicitFalse(value) {
   return value === false || value === "false" || value === 0 || value === "0";
 }
 
+function ficheKeys(seya) {
+  return Object.keys(asRecord(seya)).filter((key) => key !== "conversations");
+}
+
+function quotaRecordPresent(settings) {
+  const quota = asRecord(settings).seyaQuota;
+  return Boolean(quota) && typeof quota === "object" && !Array.isArray(quota);
+}
+
+function closedBecauseUnread(seya, settings) {
+  // Un quota absent ne devient pas Illimité. Sans fiche non plus, aucun envoi.
+  return settings != null && !quotaRecordPresent(settings) && ficheKeys(seya).length === 0;
+}
+
 function isSeyaOff(seya, centerName, settings) {
   if (centerName !== undefined && !String(centerName || "").trim()) {
     return true;
   }
   // Bloqué = plafond 0. Un vieux réglage peut rallumer le flag sans rouvrir Seya.
   if (conversationLimitFromSettings(settings) === 0) {
+    return true;
+  }
+  if (closedBecauseUnread(seya, settings)) {
     return true;
   }
   return isExplicitFalse(asRecord(seya).whatsappAgentEnabled);
@@ -103,6 +120,9 @@ function isNewSeyaConversationBlocked(settings, conversations, existing, centerN
   const limit = conversationLimitFromSettings(settings);
   // 0 bloque aussi un ancien fil : sinon l’accueil le rallume tout seul.
   if (limit === 0) {
+    return true;
+  }
+  if (closedBecauseUnread(asRecord(settings).seya, settings)) {
     return true;
   }
   if (existing) {

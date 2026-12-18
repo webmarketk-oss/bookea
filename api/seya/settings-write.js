@@ -116,11 +116,12 @@ async function mutateTableModeSettings(supabase, id, mutate, attempts) {
       }
     }
 
-    const nextStored = withoutConversations(next);
+    let nextStored = withoutConversations(next);
     const keptSeya = keepFilledSeya(stored.seya, nextStored.seya);
     nextStored.seya = keptSeya;
     const rememberedSettings = rememberSeyaChange(stored, nextStored);
     Object.assign(nextStored, rememberedSettings);
+    nextStored = applySeyaBlockProtection(stored, nextStored);
     const liveConversations = asRecord(next.seya).conversations;
     next.seya = Array.isArray(liveConversations)
       ? { ...keptSeya, conversations: liveConversations }

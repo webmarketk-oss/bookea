@@ -110,6 +110,23 @@ export function settingsForNewCenter() {
   };
 }
 
+export function describeLoadedSeyaAccess(quota: unknown, seya: unknown) {
+  const described = describeSeyaAccess(quota);
+  const fiche =
+    seya && typeof seya === "object" && !Array.isArray(seya)
+      ? (seya as Record<string, unknown>)
+      : {};
+  const keys = Object.keys(fiche).filter((key) => key !== "conversations");
+  if (quota == null && keys.length === 0) {
+    return {
+      status: "blocked" as const,
+      label: "Bloqué",
+      reason: "Le quota et la fiche sont absents. Aucun envoi ne part.",
+    };
+  }
+  return described;
+}
+
 export function describeSeyaAccess(value?: unknown) {
   const quota = normalizeSeyaQuota(value);
   if (

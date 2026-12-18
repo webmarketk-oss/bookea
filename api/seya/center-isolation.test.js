@@ -181,6 +181,28 @@ test("le plafond et l’interrupteur du centre décident, pas le nom du centre",
     ),
     false,
   );
+  assert.equal(isSeyaOff({}, "AM CLINIC Torcy", {}), true);
+  assert.equal(
+    isNewSeyaConversationBlocked({}, [], null, "AM CLINIC Torcy"),
+    true,
+  );
+  assert.equal(
+    isSeyaOff(
+      { seyaMission: "book", engine: "v2" },
+      "JFG Clinic Clermont-Ferrand",
+      {},
+    ),
+    false,
+  );
+  assert.equal(
+    isNewSeyaConversationBlocked(
+      { seya: { seyaMission: "book", engine: "v2" } },
+      [],
+      null,
+      "JFG Clinic Clermont-Ferrand",
+    ),
+    false,
+  );
 });
 
 test("le tarif 99 € de Gap ne devient pas le bilan offert de Clermont", () => {

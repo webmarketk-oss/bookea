@@ -204,7 +204,7 @@ test("question transmise : mail centre, et texte retiré si le mail n’est pas 
     conversation: { firstName: "Léa", phone: "0611223344", treatment: "Soin minceur", teamNotes: { question: { text: "Je peux venir avec ma fille ?" } } },
   });
   assert.match(copy.subject, /question à laquelle répondre/);
-  assert.match(copy.text, /Question : « Je peux venir avec ma fille \? »/);
+  assert.match(copy.text, /À traiter : « Je peux venir avec ma fille \? »/);
   assert.equal(withoutTeamQuestion(`${TEAM_QUESTION_REPLY} Souhaitez-vous un rappel ?`), `${TEAM_QUESTION_FAILED_REPLY} Souhaitez-vous un rappel ?`);
 });
 

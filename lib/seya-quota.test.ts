@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   auditSeyaAccess,
+  describeLoadedSeyaAccess,
   describeSeyaAccess,
   isNewSeyaConversationBlocked,
   normalizeSeyaQuota,
@@ -33,6 +34,12 @@ test("un plafond atteint bloque seulement les nouveaux fils", () => {
 
 test("une valeur vide n’est pas une autorisation Illimité, et un zéro isolé n’est pas un blocage demandé", () => {
   assert.equal(describeSeyaAccess({ conversationLimit: null }).status, "untraced");
+  assert.equal(describeLoadedSeyaAccess(null, {}).label, "Bloqué");
+  assert.equal(
+    describeLoadedSeyaAccess(null, { seyaMission: "book", engine: "v2" }).status,
+    "untraced",
+  );
+  assert.equal(describeLoadedSeyaAccess({ conversationLimit: null }, {}).status, "untraced");
   assert.equal(describeSeyaAccess({ conversationLimit: null, explicitUnlimited: true }).status, "unlimited");
   assert.equal(describeSeyaAccess({ conversationLimit: 0 }).reason.includes("sans demande"), true);
   assert.equal(describeSeyaAccess({ conversationLimit: 0, explicitBlock: true }).status, "blocked");
