@@ -478,6 +478,54 @@ test("une réponse factuelle retire une promesse, une question laissée au modè
   assert.match(replaced.messages[0].text, /12 rue des Tilleuls/);
 });
 
+test("un devis, un no-show ou une annulation laissent Seya répondre", () => {
+  const policy = policyFromCenter(demoCenter());
+  const objection = advanceProspectTurn({
+    text: "C'est chère",
+    previousSeya: "Je souhaitais faire un petit point avec vous concernant le devis.",
+    policy,
+    status: "Devis",
+    commercialOpen: true,
+    offer: OFFER,
+    draft: "Je comprends. Le centre peut en parler avec vous.",
+  });
+  assert.equal(objection.silence, false);
+  assert.equal(objection.reply, null);
+  assert.equal(
+    shouldSkipRelance({ crmStatus: "Devis", messages: [], status: "En cours" }, {}),
+    true,
+  );
+  assert.equal(
+    shouldSkipRelance({ crmStatus: "No show", messages: [], status: "En cours" }, {}),
+    true,
+  );
+
+  for (const status of ["Devis", "No show", "Annulation"]) {
+    const price = advanceProspectTurn({
+      text: "Bonjour je voudrais avoir Cryo de ventre et je voudrais savoir le tarif",
+      previousSeya: "Bonjour, bienvenue.",
+      policy,
+      status,
+      commercialOpen: true,
+      offer: OFFER,
+      firstName: "Camille",
+    });
+    assert.equal(price.silence, false, status);
+    assert.match(price.reply, /890 €/);
+    const missing = advanceProspectTurn({
+      text: "Je voudrais savoir le tarif",
+      previousSeya: "Bonjour.",
+      policy: policyFromCenter(demoCenter({ pricing: {} })),
+      status,
+      commercialOpen: true,
+      offer: OFFER,
+      firstName: "Camille",
+    });
+    assert.equal(missing.silence, false, status);
+    assert.match(missing.reply, /Je transmets votre question/);
+  }
+});
+
 test("le parcours WhatsApp et la cloche lisent la même intervention", () => {
   const whatsapp = fs.readFileSync(require.resolve("./whatsapp.js"), "utf8");
   const notifications = fs.readFileSync(require.resolve("../../lib/center-notifications.ts"), "utf8");

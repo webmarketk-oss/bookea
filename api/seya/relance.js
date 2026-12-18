@@ -7,7 +7,7 @@ const {
 } = require("./agent");
 const { isWelcomeDue, sendDueWelcomes } = require("./welcome");
 const { backfillCenterConversations } = require("./conversation-mirror");
-const { recoverPendingCrm, sendSharedWhatsApp } = require("./whatsapp");
+const { recoverPendingCrm, resumeStoredFailures, sendSharedWhatsApp } = require("./whatsapp");
 const { graphAlertNote } = require("./graph-error");
 const { isNearDuplicate } = require("./price");
 const {
@@ -157,6 +157,14 @@ module.exports = async function handler(req, res) {
         continue;
       }
       await backfillCenterConversations(supabase, row.id, conversations);
+      try {
+        await resumeStoredFailures(supabase, conversations);
+      } catch (resumeError) {
+        console.error(
+          "[seya/inbound] reprise",
+          resumeError instanceof Error ? resumeError.message : "reprise",
+        );
+      }
       const center = { ...row, settings: latest.settings };
       const welcomeDue = conversations.some((item) => isWelcomeDue(item, now));
       const welcomed = welcomeDue

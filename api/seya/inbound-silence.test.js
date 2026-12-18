@@ -8,6 +8,7 @@ const {
   inboundTextFromWhatsApp,
   isRetryableSend,
   outgoingWhatsAppTexts,
+  replyResumeCandidate,
 } = require("./whatsapp");
 const { mergeSeyaConversationLists } = require("./conversation-key");
 
@@ -139,4 +140,46 @@ test("un nouveau message pendant la recherche de créneau s’envoie", () => {
   );
   assert.equal(sent.length, 1);
   assert.match(sent[0], /18h00/);
+});
+
+test("seule une réponse tombée avant l'envoi est reprise, une fois", () => {
+  const now = new Date("2026-12-18T05:00:00.000Z");
+  const stuck = {
+    phone: "0600000000",
+    sendError: "Seya n’a pas pu répondre (loadCenterHead is not a function). Reprenez la conversation.",
+    lastInboundIds: ["wamid.stuck"],
+    messages: [
+      { author: "seya", text: "Bonjour.", at: "2026-12-17T16:00:00.000Z" },
+      { author: "lead", text: "C'est chère", at: "2026-12-17T18:10:00.000Z" },
+    ],
+  };
+  const candidate = replyResumeCandidate(stuck, now);
+  assert.equal(candidate.text, "C'est chère");
+  assert.equal(candidate.messageId, "wamid.stuck");
+
+  const answered = {
+    ...stuck,
+    messages: [
+      ...stuck.messages,
+      { author: "seya", text: "Je comprends.", at: "2026-12-17T18:12:00.000Z" },
+    ],
+  };
+  assert.equal(replyResumeCandidate(answered, now), null);
+  assert.equal(
+    replyResumeCandidate(
+      { ...stuck, sendError: "Seya n’a pas pu envoyer sa réponse WhatsApp : Meta." },
+      now,
+    ),
+    null,
+  );
+  assert.equal(
+    replyResumeCandidate(
+      {
+        ...stuck,
+        messages: [{ author: "lead", text: "C'est chère", at: "2026-12-15T18:10:00.000Z" }],
+      },
+      now,
+    ),
+    null,
+  );
 });

@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const {
   clearConversationSourceCache,
   latestThreadForPhone,
+  loadCenterHead,
   removeMovedThreads,
   withConversationSource,
 } = require("./conversation-source");
@@ -109,6 +110,21 @@ test("contact inconnu du CRM : la table retrouve son centre par le numéro", asy
   const found = await latestThreadForPhone(supabase, "622222222");
   assert.equal(found.centerId, VICHY);
   assert.equal(await latestThreadForPhone(supabase, "699999999"), null);
+});
+
+test("la fiche allégée est désactivée : la lecture complète reste le chemin de réponse", async () => {
+  let called = false;
+  const head = await loadCenterHead(
+    {
+      rpc() {
+        called = true;
+        return Promise.resolve({ data: { id: VICHY, settings: { seya: {} } }, error: null });
+      },
+    },
+    VICHY,
+  );
+  assert.equal(head, null);
+  assert.equal(called, false);
 });
 
 test("conversation déplacée : sa copie est retirée du centre d'origine seulement", async () => {

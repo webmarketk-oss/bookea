@@ -247,9 +247,153 @@ function scheduleAfterAck(work) {
   return false;
 }
 
+const REPLY_RESUME_UNTIL = Date.parse("2026-12-19T09:00:00.000Z");
+const REPLY_RESUME_MAX = 8;
+const REPLY_RESUME_WINDOW_MS = 50 * 1000;
+const REPLY_RESUME_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+let replyResumeLeft = REPLY_RESUME_MAX;
+let replyResumeAt = 0;
+const replyResumeSeen = new Set();
+
+function beginReplyResume(now = new Date()) {
+  if (now.getTime() - replyResumeAt < REPLY_RESUME_WINDOW_MS) {
+    return;
+  }
+  replyResumeAt = now.getTime();
+  replyResumeLeft = REPLY_RESUME_MAX;
+  replyResumeSeen.clear();
+}
+
+function replyResumeOpen(now = new Date()) {
+  return now.getTime() <= REPLY_RESUME_UNTIL;
+}
+
+/** Message entrant resté sans réponse à cause de l'appel manquant, et seulement celui-là. */
+function replyResumeCandidate(conversation, now = new Date()) {
+  if (!replyResumeOpen(now)) {
+    return null;
+  }
+  const error = String(conversation?.sendError || "");
+  if (!error.includes("loadCenterHead")) {
+    return null;
+  }
+  const messages = Array.isArray(conversation?.messages) ? conversation.messages : [];
+  let lastLead = null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const item = messages[index];
+    const text = String(item?.text || "").trim();
+    if (!text) {
+      continue;
+    }
+    if (item.author !== "lead") {
+      return null;
+    }
+    lastLead = item;
+    break;
+  }
+  if (!lastLead) {
+    return null;
+  }
+  const at = Date.parse(lastLead.at || "");
+  if (Number.isFinite(at) && now.getTime() - at > REPLY_RESUME_MAX_AGE_MS) {
+    return null;
+  }
+  const phone = String(conversation?.phone || "").trim();
+  if (!phone) {
+    return null;
+  }
+  const ids = Array.isArray(conversation.lastInboundIds)
+    ? conversation.lastInboundIds.map((item) => String(item || "")).filter(Boolean)
+    : [];
+  const messageId = ids.length ? ids[ids.length - 1] : "";
+  const key = `${phone.replace(/\D/g, "").slice(-9)}|${messageId}|${String(lastLead.text).trim()}`;
+  return {
+    phone,
+    text: String(lastLead.text).trim(),
+    messageId,
+    messageIds: messageId ? [messageId] : [],
+    key,
+  };
+}
+
+async function resumeStoredFailures(supabase, conversations, now = new Date()) {
+  if (!replyResumeOpen(now) || !Array.isArray(conversations)) {
+    return 0;
+  }
+  beginReplyResume(now);
+  let resumed = 0;
+  for (const conversation of conversations) {
+    if (replyResumeLeft <= 0) {
+      break;
+    }
+    const incoming = replyResumeCandidate(conversation, now);
+    if (!incoming || replyResumeSeen.has(incoming.key)) {
+      continue;
+    }
+    replyResumeSeen.add(incoming.key);
+    replyResumeLeft -= 1;
+    const { key, ...payload } = incoming;
+    void key;
+    try {
+      await handleIncomingQueued(supabase, payload);
+      resumed += 1;
+    } catch (error) {
+      console.error(
+        "[seya/inbound] reprise",
+        error instanceof Error ? error.message : "reprise",
+      );
+    }
+  }
+  if (resumed) {
+    console.log("[seya/inbound] reprise", resumed);
+  }
+  return resumed;
+}
+
+async function resumeTableFailures(supabase, now = new Date()) {
+  if (!replyResumeOpen(now) || typeof supabase?.from !== "function") {
+    return 0;
+  }
+  beginReplyResume(now);
+  if (replyResumeLeft <= 0) {
+    return 0;
+  }
+  let listed;
+  try {
+    listed = await supabase
+      .from("seya_conversations")
+      .select("data")
+      .filter("data->>sendError", "ilike", "%loadCenterHead%")
+      .limit(REPLY_RESUME_MAX);
+  } catch (error) {
+    console.error(
+      "[seya/inbound] reprise",
+      error instanceof Error ? error.message : "reprise",
+    );
+    return 0;
+  }
+  if (!listed || listed.error) {
+    if (listed?.error) {
+      console.error("[seya/inbound] reprise", listed.error.message || "reprise");
+    }
+    return 0;
+  }
+  const conversations = (listed.data || []).map((row) => row?.data).filter(Boolean);
+  return resumeStoredFailures(supabase, conversations, now);
+}
+
 async function drainQueuedInbound(supabase) {
   const { drainDueInbound } = require("./inbound-queue");
-  return drainDueInbound(supabase, (message) => handleIncomingQueued(supabase, message));
+  try {
+    return await drainDueInbound(supabase, (message) => handleIncomingQueued(supabase, message));
+  } finally {
+    await resumeTableFailures(supabase).catch((error) => {
+      console.error(
+        "[seya/inbound] reprise",
+        error instanceof Error ? error.message : "reprise",
+      );
+    });
+  }
 }
 
 function parseBody(body) {
@@ -883,8 +1027,20 @@ async function handleIncoming(
   );
 
   trace.stage = "load_center";
-  const { loadCenterHead } = require("./conversation-source");
-  let center = await loadCenterHead(supabase, context.centerId);
+  // Une fiche allégée absente ou illisible ne doit jamais empêcher la réponse.
+  let center = null;
+  try {
+    const loadedHead = require("./conversation-source").loadCenterHead;
+    if (typeof loadedHead === "function") {
+      center = await loadedHead(supabase, context.centerId);
+    }
+  } catch (headError) {
+    console.error(
+      "[seya/inbound] fiche",
+      headError instanceof Error ? headError.message : "fiche",
+    );
+    center = null;
+  }
   let error = null;
   if (!center) {
     const loaded = await supabase
@@ -3181,6 +3337,8 @@ handler.inboundTextFromWhatsApp = inboundTextFromWhatsApp;
 handler.sendWithRetry = sendWithRetry;
 handler.isRetryableSend = isRetryableSend;
 handler.drainQueuedInbound = drainQueuedInbound;
+handler.replyResumeCandidate = replyResumeCandidate;
+handler.resumeStoredFailures = resumeStoredFailures;
 handler.resolveBookingLead = resolveBookingLead;
 handler.markLeadBookedBySeya = markLeadBookedBySeya;
 handler.bookSeyaAppointment = bookSeyaAppointment;

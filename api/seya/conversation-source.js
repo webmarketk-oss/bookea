@@ -9,6 +9,47 @@ const MODE_CACHE_MS = 30 * 1000;
 const TABLE_READ_LIMIT = 2000;
 
 const modeCache = new Map();
+const CENTER_HEAD_ENABLED = false;
+let headUnavailable = false;
+
+function centerHeadEnabled() {
+  return CENTER_HEAD_ENABLED || process.env.SEYA_CENTER_HEAD === "1";
+}
+
+function missingHeadFunction(error) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return (
+    code === "PGRST202" ||
+    code === "42883" ||
+    /could not find the function|schema cache|does not exist/i.test(message)
+  );
+}
+
+/** Réglages du centre sans le bloc des conversations. null = lecture complète. */
+async function loadCenterHead(supabase, centerId) {
+  if (!centerHeadEnabled() || headUnavailable || !centerId || typeof supabase?.rpc !== "function") {
+    return null;
+  }
+  try {
+    const { data, error } = await supabase.rpc("bookea_center_head", {
+      p_center_id: String(centerId),
+    });
+    if (error) {
+      if (missingHeadFunction(error)) {
+        headUnavailable = true;
+      }
+      return null;
+    }
+    const row = data && typeof data === "object" ? data : null;
+    if (!row?.id || !row.settings || typeof row.settings !== "object") {
+      return null;
+    }
+    return { ...row, _withoutConversations: true };
+  } catch {
+    return null;
+  }
+}
 
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -174,6 +215,7 @@ async function removeMovedThreads(supabase, moved) {
 
 function clearConversationSourceCache() {
   modeCache.clear();
+  headUnavailable = false;
 }
 
 /** Une conversation du centre. failed = revenir à la lecture complète. */
@@ -278,6 +320,7 @@ module.exports = {
   centersWithPhoneThread,
   clearConversationSourceCache,
   countPeriodConversations,
+  loadCenterHead,
   latestThreadForPhone,
   loadCenterThread,
   loadConversationList,
