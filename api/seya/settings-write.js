@@ -351,6 +351,22 @@ function withQuota(settings, quota, present) {
  * Le plafond (0 = bloqué, null = illimité) est posé à part : on relit celui
  * qui est en base au moment d’écrire, sauf si CETTE écriture le change.
  */
+function preserveStoredSeya(stored, next) {
+  const current = asRecord(stored);
+  const draft = { ...asRecord(next) };
+  const incoming = asRecord(draft.seya);
+  const storedSeya = asRecord(current.seya);
+  const kept = keepFilledSeya(storedSeya, incoming);
+  if (Object.prototype.hasOwnProperty.call(incoming, "conversations")) {
+    kept.conversations = incoming.conversations;
+  }
+  draft.seya = kept;
+  if (!Array.isArray(draft.seyaHistory) && Array.isArray(current.seyaHistory)) {
+    draft.seyaHistory = current.seyaHistory;
+  }
+  return applySeyaBlockProtection(current, draft);
+}
+
 async function keepUnchangedQuota(supabase, id, snapshot, nextSettings) {
   const next = asRecord(nextSettings);
   const latest = await readSettings(supabase, id);
@@ -362,7 +378,7 @@ async function keepUnchangedQuota(supabase, id, snapshot, nextSettings) {
           Object.prototype.hasOwnProperty.call(latest, "seyaQuota"),
         )
       : next;
-  return applySeyaBlockProtection(latest, resolved);
+  return preserveStoredSeya(latest, resolved);
 }
 
 async function writeSettingsById(supabase, id, nextSettings, snapshot, options = {}) {
@@ -586,6 +602,7 @@ module.exports = {
   cloneJson,
   mutateCenterSettings,
   patchCenterSeya,
+  preserveStoredSeya,
   recordOpenAiRollup,
   stableStringify,
 };

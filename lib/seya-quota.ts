@@ -124,7 +124,43 @@ export function describeLoadedSeyaAccess(quota: unknown, seya: unknown) {
       reason: "Le quota et la fiche sont absents. Aucun envoi ne part.",
     };
   }
+  // Seya coupée explicitement : un quota absent ne doit pas s'afficher Illimité.
+  if (
+    fiche.whatsappAgentEnabled === false &&
+    described.status !== "blocked" &&
+    described.status !== "pack" &&
+    described.status !== "pending" &&
+    asRecord(quota).explicitUnlimited !== true
+  ) {
+    return {
+      status: "blocked" as const,
+      label: "Bloqué",
+      reason: "Seya est coupée. Un quota absent ne la passe pas en Illimité.",
+    };
+  }
   return described;
+}
+
+/** Valeur du menu admin. Illimité n'est présélectionné que s'il est vraiment enregistré. */
+export function quotaMenuValue(input: {
+  limit: number | null;
+  explicitBlock?: boolean;
+  explicitUnlimited?: boolean;
+  agentEnabled?: boolean | null;
+}) {
+  if (input.explicitBlock === true || input.limit === 0) {
+    return "0";
+  }
+  if (input.limit == null && input.explicitUnlimited === true) {
+    return "unlimited";
+  }
+  if (input.limit == null && input.agentEnabled === false) {
+    return "0";
+  }
+  if (input.limit == null) {
+    return "unlimited";
+  }
+  return String(input.limit);
 }
 
 export function describeSeyaAccess(value?: unknown) {

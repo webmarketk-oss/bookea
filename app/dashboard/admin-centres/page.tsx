@@ -41,6 +41,7 @@ import {
   SEYA_PACK_LIMITS,
   describeLoadedSeyaAccess,
   normalizeSeyaQuota,
+  quotaMenuValue,
   settingsForNewCenter,
   seyaConversationCount,
   seyaRemainingConversations,
@@ -129,6 +130,9 @@ type CenterCardData = Omit<CenterRow, "settings" | "phone"> & {
   smsUsedThisMonth: number;
   seyaUsed: number;
   seyaLimit: number | null;
+  seyaExplicitBlock: boolean;
+  seyaExplicitUnlimited: boolean;
+  seyaAgentEnabled: boolean | null;
   seyaStatus: string;
   seyaReason: string;
   seyaLastChange: { at?: string; author?: string; reason?: string; from?: number | null; to?: number | null } | null;
@@ -264,6 +268,11 @@ export default function AdminCentresPage() {
           const quota = normalizeSmsQuota(center.settings?.sms?.quota ?? center.sms?.quota);
           const rawQuota = center.settings?.seyaQuota ?? center.seyaQuota;
           const seyaQuota = normalizeSeyaQuota(rawQuota);
+          const seyaRecord = (center.settings?.seya ?? center.seya) as
+            | { whatsappAgentEnabled?: unknown }
+            | null
+            | undefined;
+          const agentFlag = seyaRecord?.whatsappAgentEnabled;
           const seyaDescribed = describeLoadedSeyaAccess(rawQuota, center.seya);
           const seyaLastChange = seyaQuota.lastChange;
           const bookeaPlan = normalizeBookeaPlan(
@@ -325,6 +334,10 @@ export default function AdminCentresPage() {
               seyaQuota,
             ),
             seyaLimit: seyaQuota.conversationLimit,
+            seyaExplicitBlock: seyaQuota.explicitBlock,
+            seyaExplicitUnlimited: seyaQuota.explicitUnlimited,
+            seyaAgentEnabled:
+              agentFlag === false ? false : agentFlag === true ? true : null,
             seyaStatus: seyaDescribed.label,
             seyaReason: seyaDescribed.reason,
             seyaLastChange,
@@ -664,6 +677,9 @@ export default function AdminCentresPage() {
             ? {
                 ...center,
                 seyaLimit: next.quota.conversationLimit,
+                seyaExplicitBlock: next.quota.explicitBlock,
+                seyaExplicitUnlimited: next.quota.explicitUnlimited,
+                seyaAgentEnabled: next.quota.conversationLimit !== 0,
                 seyaUsed: next.used,
               }
             : center,
@@ -1266,6 +1282,15 @@ export default function AdminCentresPage() {
   );
 }
 
+function storedQuotaChoice(center: CenterCardData) {
+  return quotaMenuValue({
+    limit: center.seyaLimit,
+    explicitBlock: center.seyaExplicitBlock,
+    explicitUnlimited: center.seyaExplicitUnlimited,
+    agentEnabled: center.seyaAgentEnabled,
+  });
+}
+
 function CenterCard({
   center,
   attaching,
@@ -1337,15 +1362,16 @@ function CenterCard({
   const [attachError, setAttachError] = useState("");
   const [facebookPageId, setFacebookPageId] = useState("");
   const [smsAmount, setSmsAmount] = useState("");
-  const [seyaLimit, setSeyaLimit] = useState(
-    center.seyaLimit == null ? "unlimited" : String(center.seyaLimit),
-  );
+  const [seyaLimit, setSeyaLimit] = useState(storedQuotaChoice(center));
 
   useEffect(() => {
-    setSeyaLimit(
-      center.seyaLimit == null ? "unlimited" : String(center.seyaLimit),
-    );
-  }, [center.seyaLimit]);
+    setSeyaLimit(storedQuotaChoice(center));
+  }, [
+    center.seyaLimit,
+    center.seyaExplicitBlock,
+    center.seyaExplicitUnlimited,
+    center.seyaAgentEnabled,
+  ]);
 
   useEffect(() => {
     setIdentity({
@@ -1389,7 +1415,7 @@ function CenterCard({
 
   function submitSeyaQuota(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const stored = center.seyaLimit == null ? "unlimited" : String(center.seyaLimit);
+    const stored = storedQuotaChoice(center);
     if (seyaLimit === stored) {
       return;
     }
@@ -1796,7 +1822,7 @@ function CenterCard({
               </select>
               <button
                 type="submit"
-                disabled={savingSeya || seyaLimit === (center.seyaLimit == null ? "unlimited" : String(center.seyaLimit))}
+                disabled={savingSeya || seyaLimit === storedQuotaChoice(center)}
                 className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {savingSeya ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

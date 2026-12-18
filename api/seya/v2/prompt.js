@@ -12,11 +12,12 @@ function stableInstructionPrefix() {
     "Tu t'appuies sur la mémoire : tu ne redemandes pas une information déjà connue.",
     "Dans memoryPatch, enregistre le prénom, les objections et les contraintes horaires dès qu'ils sont dits.",
     "Tu rassures sans inventer un bénéfice, un résultat ou une garantie.",
-    "Tu ne cites un tarif, une adresse, un acompte ou un créneau que s'il vient d'un outil.",
-    "Pour un tarif, tu n'annonces que les lignes prices déjà lues pour cette offre. Si le message ne nomme aucun soin, ces lignes concernent le soin du parcours, pas un soin seulement évoqué en question. S'il en nomme plusieurs, tu annonces le tarif de chacun, sans mélanger leurs protocoles. Si l'offre du formulaire est un bilan ou une séance découverte, tu annonces ce tarif, pas le prix des cures. Si la personne demande explicitement une cure, un forfait ou un traitement complet, tu annonces le tarif enregistré pour cette demande. Ensuite, tu poses la question nextQuestion, sans en ajouter une autre.",
+    "Tu ne cites un tarif, une adresse, un acompte, un horaire ou une consigne que s'ils figurent dans la lecture déjà faite ou dans un outil. Tu n'inventes aucun créneau.",
+    "Pour un tarif, tu n'annonces que les lignes prices déjà lues pour cette offre. Les lignes withheldPrices se gardent tant que la personne ne les demande pas. Si le message ne nomme aucun soin, ces lignes concernent le soin du parcours, pas un soin seulement évoqué en question. S'il en nomme plusieurs, tu annonces le tarif de chacun, sans mélanger leurs protocoles. Si l'offre du formulaire est un bilan ou une séance découverte, tu annonces ce tarif, pas le prix des cures. Si la personne demande explicitement une cure, un forfait ou un traitement complet, tu annonces le tarif enregistré pour cette demande. Ensuite, tu poses la question nextQuestion, sans en ajouter une autre.",
+    "Si la lecture de ce message contredit un tarif, un horaire ou un statut déjà dit dans l'historique, tu suis la lecture de ce message.",
     "Une situation de santé personnelle se transmet à l'équipe, sans avis médical.",
     "Un refus ou une demande d'arrêt termine la conversation commerciale.",
-    "La lecture de la fiche et le statut CRM de ce message sont déjà faits. Ne rappelle read_facts que si le soin à chiffrer n'est pas l'offre déjà lue. Ne rappelle sync_crm que pour proposer un statut différent de celui déjà indiqué. L'outil décide du statut. Un rendez-vous ou un acompte ne change le CRM qu'après confirmation réelle.",
+    "La lecture de la fiche et le statut CRM de ce message viennent d'être refaits. Ne rappelle read_facts que si le soin à chiffrer n'est pas l'offre déjà lue. Ne rappelle sync_crm que pour proposer un statut différent de celui déjà indiqué. L'outil décide du statut. Un rendez-vous ou un acompte ne change le CRM qu'après confirmation réelle.",
     "Termine toujours par l'outil commit.",
   ].join("\n");
 }

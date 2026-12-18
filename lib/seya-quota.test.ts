@@ -5,6 +5,7 @@ import {
   auditSeyaAccess,
   describeLoadedSeyaAccess,
   describeSeyaAccess,
+  quotaMenuValue,
   isNewSeyaConversationBlocked,
   normalizeSeyaQuota,
   quotaChangeRecord,
@@ -40,6 +41,22 @@ test("une valeur vide n’est pas une autorisation Illimité, et un zéro isolé
     "untraced",
   );
   assert.equal(describeLoadedSeyaAccess({ conversationLimit: null }, {}).status, "untraced");
+  assert.equal(
+    describeLoadedSeyaAccess(null, { whatsappAgentEnabled: false }).status,
+    "blocked",
+  );
+  assert.equal(
+    quotaMenuValue({ limit: 0, explicitBlock: true, agentEnabled: false }),
+    "0",
+  );
+  assert.equal(
+    quotaMenuValue({ limit: null, agentEnabled: false }),
+    "0",
+  );
+  assert.equal(
+    quotaMenuValue({ limit: null, explicitUnlimited: true, agentEnabled: true }),
+    "unlimited",
+  );
   assert.equal(describeSeyaAccess({ conversationLimit: null, explicitUnlimited: true }).status, "unlimited");
   assert.equal(describeSeyaAccess({ conversationLimit: 0 }).reason.includes("sans demande"), true);
   assert.equal(describeSeyaAccess({ conversationLimit: 0, explicitBlock: true }).status, "blocked");

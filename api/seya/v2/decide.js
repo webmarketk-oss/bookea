@@ -1,19 +1,20 @@
 const { createToolbelt } = require("./tools");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 
-function compactFacts(facts) {
-  const source = facts && typeof facts === "object" ? facts : {};
+function crmForModel(plan) {
+  const source = plan && typeof plan === "object" ? plan : {};
+  const lead = source.lead && typeof source.lead === "object" ? source.lead : {};
   return {
-    missionCanBook: source.missionCanBook === true,
-    stopped: source.stopped === true,
-    prices: Array.isArray(source.prices) ? source.prices : [],
-    nextQuestion: source.nextQuestion || "",
-    saturdayOpen: source.saturdayOpen === true,
-    known: source.known || "",
-    health: source.health || {},
-    address: source.address || "",
-    hours: source.hours || "",
-    brief: source.brief || "",
+    status: source.status || lead.status || "",
+    previousStatus: source.previousStatus || "",
+    reason: source.reason || "",
+    applied: source.applied === true,
+    recallDate: source.recallDate || lead.recall_date || "",
+    recallTime: source.recallTime || lead.recall_time || "",
+    appointmentDate: source.appointmentDate || lead.appointmentDate || "",
+    appointmentTime: source.appointmentTime || lead.appointmentTime || "",
+    comment: source.comment || lead.comment || "",
+    relance: source.relance || null,
   };
 }
 
@@ -42,12 +43,8 @@ async function decideTurn({
   const marker = "Dernier message :";
   const at = asked.lastIndexOf(marker);
   const prepared = [
-    `Lecture déjà faite : ${JSON.stringify(compactFacts(preparedFacts))}`,
-    `Statut CRM déjà décidé : ${JSON.stringify({
-      status: preparedCrm.status || "",
-      reason: preparedCrm.reason || "",
-      applied: preparedCrm.applied === true,
-    })}`,
+    `Lecture déjà faite : ${JSON.stringify(preparedFacts)}`,
+    `Statut CRM déjà décidé : ${JSON.stringify(crmForModel(preparedCrm))}`,
   ].join("\n");
   const input = [
     {

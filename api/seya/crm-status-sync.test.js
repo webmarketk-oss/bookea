@@ -260,7 +260,7 @@ test("message d’accueil programmé annulé si le prospect est passé en PI ent
             eq() {
               return {
                 maybeSingle: async () => ({
-                  data: { id: "center-1", settings: { seya: { conversations: [conversation] } } },
+                  data: { id: "center-1", settings: { seya: { brief: "accueil", conversations: [conversation] } } },
                   error: null,
                 }),
               };
