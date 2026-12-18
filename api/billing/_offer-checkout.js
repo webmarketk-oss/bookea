@@ -12,7 +12,14 @@ const OFFER_KINDS = {
   sms: "sms_pack",
   crm: "crm_pack",
   renew_crm: "crm_pack",
+  performance: "seya_formula",
+  business: "seya_formula",
+  option: "seya_option",
 };
+
+function testStripeKey() {
+  return String(process.env.STRIPE_SECRET_KEY || "").startsWith("sk_test_");
+}
 
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -74,7 +81,14 @@ function offerFromSession(session) {
   if (!OFFER_KINDS[type] || !(quantity > 0) || !(price > 0)) {
     return null;
   }
-  return { type, kind: OFFER_KINDS[type], quantity, price };
+  return {
+    type,
+    kind: OFFER_KINDS[type],
+    quantity,
+    price,
+    ...(metadata.bookea_offer_formula ? { formula: String(metadata.bookea_offer_formula) } : {}),
+    ...(metadata.bookea_offer_module ? { moduleId: String(metadata.bookea_offer_module) } : {}),
+  };
 }
 
 async function startOfferCheckout(supabase, { centerId, request, baseUrl }) {
@@ -86,10 +100,18 @@ async function startOfferCheckout(supabase, { centerId, request, baseUrl }) {
   if (!offer) {
     throw httpError(400, "Cette offre n’est pas disponible.");
   }
+  if ((offer.kind === "seya_formula" || offer.kind === "seya_option") && !testStripeKey()) {
+    throw httpError(
+      403,
+      "Le parcours Performance, Business et options est prêt avec une clé Stripe de test. Le compte live ne peut pas encaisser, donc aucune session n’est créée.",
+    );
+  }
   const metadata = {
     bookea_center_id: center.id,
     bookea_offer_type: offer.type,
     bookea_offer_quantity: String(offer.quantity),
+    ...(offer.formula ? { bookea_offer_formula: offer.formula } : {}),
+    ...(offer.moduleId ? { bookea_offer_module: offer.moduleId } : {}),
   };
   const session = await stripeRequest("POST", "checkout/sessions", {
     mode: "payment",

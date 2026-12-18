@@ -116,7 +116,13 @@ export type OfferCheckoutRequest =
   | { type: "sms"; quantity: number }
   | { type: "crm" }
   | { type: "renew_seya" }
-  | { type: "renew_crm" };
+  | { type: "renew_crm" }
+  | { type: "performance" }
+  | { type: "business" }
+  | { type: "quotes" }
+  | { type: "negotiation" }
+  | { type: "recovery_cancel" }
+  | { type: "recovery_noshow" };
 
 async function postCheckout(body: Record<string, unknown>) {
   const context = await getActiveCenterContext();

@@ -23,6 +23,7 @@ import {
   applyCrmStatusShift,
   createdFloorForStatus,
   crmPilotNeedsFull,
+  crmPilotServerFilters,
   expandCrmStatuses,
   leadMatchesStatusFilter,
   leadStaysOnStatusPage,
@@ -53,6 +54,9 @@ import {
   loadCrmLeadById,
   loadCrmLeadHistory,
   loadCrmLeadPage,
+  loadCrmLeadSearch,
+  leadSearchReady,
+  leadSearchUnavailable,
   loadCenterQuoteRights,
   loadCrmLeads,
   loadDepositLeads,
@@ -275,6 +279,8 @@ type RemoteCrm = {
   counts: Record<string, number>;
   importedCount: number;
   depositCount: number;
+  sourceLabels?: string[];
+  campaignLabels?: string[];
 };
 
 export default function CRMLeadsPage() {
@@ -473,6 +479,65 @@ export default function CRMLeadsPage() {
           remote = null;
         }
       }
+      if (
+        !remote &&
+        crmPilotServerFilters({
+          tab: tabRef.current,
+          filters: currentFilters,
+          quickFilter: currentQuick,
+        }) &&
+        !leadSearchUnavailable()
+      ) {
+        try {
+          const pageSize = readCrmPageSize();
+          const today = todayIso();
+          const zone =
+            timezoneForCenter({
+              name: active.centerName,
+              slug: active.centerSlug,
+            }) || "Europe/Paris";
+          const created = quickCreatedRange(currentQuick, today);
+          const rdv = quickRdvRange(currentQuick, today);
+          const page = await loadCrmLeadSearch({
+            page: remotePageRef.current,
+            pageSize,
+            statuses: expandCrmStatuses(currentFilters.status, currentFilters.statuses),
+            imported: false,
+            createdFrom: latestDate([
+              createdFloorForStatus(currentFilters.status, today),
+              created.from,
+              currentFilters.createdFrom,
+            ]),
+            createdTo: earliestDate([created.to, currentFilters.createdTo]),
+            rdvFrom: rdv.from,
+            rdvTo: rdv.to,
+            today,
+            timeZone: zone,
+            sortBy: currentFilters.sortBy,
+            search: currentFilters.search,
+            sources: currentFilters.sources,
+            campaigns: currentFilters.campaigns,
+            commercials: currentFilters.commercials,
+            updatedFrom: currentFilters.updatedFrom,
+            updatedTo: currentFilters.updatedTo,
+          });
+          const stats = await loadCenterStats(active.centerId, today, zone);
+          loadedLeads = page.leads;
+          center = page.center;
+          remote = {
+            total: page.total,
+            page: remotePageRef.current,
+            pageSize,
+            counts: stats.cards,
+            importedCount: stats.importedCount,
+            depositCount: stats.depositCount,
+            sourceLabels: stats.sources.map((item) => item.label).filter(Boolean),
+            campaignLabels: stats.campaigns.map((item) => item.label).filter(Boolean),
+          };
+        } catch {
+          remote = null;
+        }
+      }
       if (!remote && tabRef.current === "deposits") {
         try {
           const today = todayIso();
@@ -638,9 +703,22 @@ export default function CRMLeadsPage() {
     const crossed = pilotWasFullRef.current !== needsFull;
     pilotWasFullRef.current = needsFull;
     remotePageRef.current = 0;
-    if (!needsFull || crossed) {
-      void refreshCrmLeads();
+    const serverSearch =
+      crmPilotServerFilters({
+        tab: activeTab,
+        filters,
+        quickFilter: quickDateFilter,
+      }) && leadSearchReady();
+    const run = () => {
+      if (!needsFull || crossed || serverSearch) {
+        void refreshCrmLeads();
+      }
+    };
+    if (serverSearch && needsFull) {
+      const timer = window.setTimeout(run, 300);
+      return () => window.clearTimeout(timer);
     }
+    run();
     // Le rafraîchissement lit les filtres via des refs, pas via cette closure.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, filters, quickDateFilter]);
@@ -1021,19 +1099,20 @@ export default function CRMLeadsPage() {
             "Google",
             "Site Web",
             "Organique",
-            ...leadList.map((lead) => lead.source.trim()),
+            ...(remoteCrm?.sourceLabels || leadList.map((lead) => lead.source.trim())),
           ].filter(Boolean),
         ),
       ),
-    [leadList],
+    [leadList, remoteCrm],
   );
-  const filterCampaignOptions = useMemo(
-    () =>
-      Array.from(
-        new Set(leadList.map((lead) => lead.campaign.trim()).filter(Boolean)),
-      ).sort((left, right) => left.localeCompare(right, "fr")),
-    [leadList],
-  );
+  const filterCampaignOptions = useMemo(() => {
+    const labels = remoteCrm?.campaignLabels
+      ? remoteCrm.campaignLabels
+      : leadList.map((lead) => lead.campaign.trim());
+    return Array.from(new Set(labels.filter(Boolean))).sort((left, right) =>
+      left.localeCompare(right, "fr"),
+    );
+  }, [leadList, remoteCrm]);
 
   const tablePageResetKey = JSON.stringify([
     activeTab,

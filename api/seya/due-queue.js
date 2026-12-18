@@ -15,6 +15,7 @@ const INDEX_BUDGET = 80;
 const UNCHECKED_SCAN = 2000;
 const DUE_IN_LIMIT = 100;
 const DUE_LIMIT = 100;
+const DUE_CANDIDATES = 400;
 const CLAIM_MS = 2 * 60 * 1000;
 
 let metricsDownUntil = 0;
@@ -306,36 +307,116 @@ async function writePilotConversations(supabase, center, conversations, now = ne
   return wrote;
 }
 
-async function loadDueRows(supabase, centerIds, now, fullPass) {
+function shareDueRows(rows, limit) {
+  const cap = Math.max(0, Number(limit) || 0);
+  const groups = new Map();
+  for (const row of rows || []) {
+    const id = String(row?.center_id || "");
+    const list = groups.get(id) || [];
+    list.push(row);
+    groups.set(id, list);
+  }
+  const picked = [];
+  let moved = true;
+  while (moved && picked.length < cap) {
+    moved = false;
+    for (const list of groups.values()) {
+      if (picked.length >= cap || !list.length) {
+        continue;
+      }
+      picked.push(list.shift());
+      moved = true;
+    }
+  }
+  return picked;
+}
+
+async function readDueColumn(supabase, centerIds, now, column, limit) {
   const iso = now.toISOString();
-  const filter = fullPass
-    ? `welcome_due_at.lte.${iso},relance_due_at.lte.${iso}`
-    : `welcome_due_at.lte.${iso}`;
   const ids = centerIds.map((id) => String(id));
   let query = supabase
     .from(TABLE)
-    .select("id,center_id,conversation_key,data,welcome_due_at,relance_due_at,claimed_until")
-    .or(filter)
+    .select("id,center_id,welcome_due_at,relance_due_at,claimed_until")
+    .lte(column, iso)
     .or(`claimed_until.is.null,claimed_until.lt.${iso}`)
-    .order(fullPass ? "relance_due_at" : "welcome_due_at", { ascending: true, nullsFirst: false });
+    .order(column, { ascending: true, nullsFirst: false });
   if (ids.length && ids.length <= DUE_IN_LIMIT) {
     query = query.in("center_id", ids);
   }
-  const { data, error } = await query.limit(DUE_LIMIT);
+  const { data, error } = await query.limit(limit);
   if (error) {
     if (isMissingColumn(error)) {
       return { rows: [], missing: true };
     }
     throw new Error(error.message);
   }
+  return { rows: data || [], missing: false };
+}
+
+async function hydrateDueRows(supabase, rows) {
+  const ids = [...new Set((rows || []).map((row) => String(row?.id || "")).filter(Boolean))];
+  if (!ids.length) {
+    return [];
+  }
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select("id,center_id,conversation_key,data,welcome_due_at,relance_due_at,claimed_until")
+    .in("id", ids);
+  if (error) {
+    if (isMissingColumn(error)) {
+      return null;
+    }
+    throw new Error(error.message);
+  }
+  const byId = new Map((data || []).map((row) => [String(row.id), row]));
+  return rows.map((row) => byId.get(String(row.id))).filter(Boolean);
+}
+
+async function loadDueRows(supabase, centerIds, now, fullPass) {
   const allowed = new Set(centerIds.map((id) => String(id)));
-  return {
-    rows: selectDue(data || [], now, allowed),
-    missing: false,
-  };
+  let chosen = [];
+  if (!fullPass) {
+    const loaded = await readDueColumn(supabase, centerIds, now, "welcome_due_at", DUE_CANDIDATES);
+    if (loaded.missing) {
+      return { rows: [], missing: true };
+    }
+    chosen = shareDueRows(selectDue(loaded.rows, now, allowed), DUE_LIMIT);
+  } else {
+    const half = Math.floor(DUE_LIMIT / 2);
+    const [welcomes, relances] = await Promise.all([
+      readDueColumn(supabase, centerIds, now, "welcome_due_at", DUE_CANDIDATES),
+      readDueColumn(supabase, centerIds, now, "relance_due_at", DUE_CANDIDATES),
+    ]);
+    if (welcomes.missing || relances.missing) {
+      return { rows: [], missing: true };
+    }
+    const seen = new Set();
+    for (const row of [
+      ...shareDueRows(selectDue(welcomes.rows, now, allowed), half),
+      ...shareDueRows(selectDue(relances.rows, now, allowed), half),
+    ]) {
+      const id = String(row?.id || "");
+      if (!id || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      chosen.push(row);
+    }
+  }
+  const rows = await hydrateDueRows(supabase, chosen);
+  if (!rows) {
+    return { rows: [], missing: true };
+  }
+  return { rows, missing: false };
 }
 
 async function readHead(supabase, centerId) {
+  const { loadCenterHead } = require("./conversation-source");
+  const head = await loadCenterHead(supabase, centerId);
+  if (head?.settings && typeof head.settings === "object") {
+    const seya = head.settings.seya && typeof head.settings.seya === "object" ? head.settings.seya : {};
+    return { settings: head.settings, seya };
+  }
   const { data, error } = await supabase
     .from("centers")
     .select("settings")
@@ -519,6 +600,8 @@ module.exports = {
   INDEX_BUDGET,
   centerIndexReady,
   claimRow,
+  loadDueRows,
+  shareDueRows,
   columnsReady,
   indexCenterBatch,
   indexPendingRows,

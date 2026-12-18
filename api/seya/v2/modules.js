@@ -91,6 +91,11 @@ function resolveAccess(source) {
   const gifted = cleanGifted(input.gifted);
   const suspended = cleanSuspended(input.suspended);
   const subscription = subscriptionFrom(input.subscription);
+  const purchased = new Set(
+    (Array.isArray(input.addons) ? input.addons : [])
+      .map((item) => String(item || "").trim())
+      .filter(Boolean),
+  );
   const included =
     subscription.status === "active" && subscription.formula
       ? grantsForFormula(subscription.formula)
@@ -121,6 +126,11 @@ function resolveAccess(source) {
     if (included && included[item.id] === true) {
       grants[item.id] = true;
       origins[item.id] = "formula";
+      continue;
+    }
+    if (purchased.has(item.id)) {
+      grants[item.id] = true;
+      origins[item.id] = "addon";
       continue;
     }
     if (item.legacy === true) {

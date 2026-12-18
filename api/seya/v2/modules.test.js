@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { grantsFrom, lockCenterSettings, moduleAllowed } = require("./modules");
+const { grantsFrom, lockCenterSettings, moduleAllowed, resolveAccess } = require("./modules");
 
 test("un centre existant garde l'accueil et les relances, pas les options nouvelles", () => {
   const grants = grantsFrom({});
@@ -35,6 +35,25 @@ test("le responsable ne peut pas s'accorder une option ni effacer ses textes", (
   assert.equal(saved.negotiation.enabled, false);
   assert.equal(saved.negotiation.instructions, "Plafond 10 %.");
   assert.equal(saved.relances[0].message, "Texte du centre");
+});
+
+test("une option achetée ouvre ce droit, un cadeau et une suspension restent prioritaires", () => {
+  const access = resolveAccess({
+    gifted: { quotes: true },
+    addons: ["negotiation"],
+    subscription: { formula: "essential", status: "active" },
+  });
+  assert.equal(access.grants.quotes, true);
+  assert.equal(access.origins.quotes, "gift");
+  assert.equal(access.grants.negotiation, true);
+  assert.equal(access.origins.negotiation, "addon");
+  assert.equal(access.grants.recovery_cancel, false);
+  const blocked = resolveAccess({
+    suspended: { negotiation: true },
+    addons: ["negotiation"],
+  });
+  assert.equal(blocked.grants.negotiation, false);
+  assert.equal(blocked.origins.negotiation, "suspended");
 });
 
 test("retirer une option suspend sans effacer un réglage déjà choisi", () => {

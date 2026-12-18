@@ -5,6 +5,7 @@ import type { Lead } from "../types/lead";
 import {
   attendanceRateFromAppointments,
   buildPractitionerStats,
+  practitionerRowsFromSummary,
   summarizePractitionerStats,
 } from "./practitioner-stats.ts";
 
@@ -324,4 +325,43 @@ test("le résumé équipe agrège les taux de l'onglet stats équipes", () => {
   assert.equal(summary.attendanceRate, 50);
   assert.equal(summary.conversionRate, 50);
   assert.equal(summary.rdvRate, 50);
+});
+
+test("le détail SQL se rattache à l'équipe et calcule les mêmes taux", () => {
+  const rows = practitionerRowsFromSummary(
+    [
+      {
+        name: "Camille",
+        leads: 4,
+        rdvLeads: 2,
+        sold: 1,
+        devis: 1,
+        invoices: 1,
+        appointments: 3,
+        pastAppointments: 2,
+        honored: 1,
+        revenue: 250,
+      },
+      {
+        name: "Inconnue",
+        leads: 1,
+        rdvLeads: 0,
+        sold: 0,
+        devis: 0,
+        invoices: 0,
+        appointments: 0,
+        pastAppointments: 0,
+        honored: 0,
+        revenue: 0,
+      },
+    ],
+    team,
+  );
+  const camille = rows.find((row) => row.id === "camille");
+  assert.equal(camille?.leads, 4);
+  assert.equal(camille?.rdvRate, 50);
+  assert.equal(camille?.conversionRate, 25);
+  assert.equal(camille?.attendanceRate, 50);
+  assert.equal(rows.some((row) => row.name === "Marie L." && row.leads === 0), true);
+  assert.equal(rows.some((row) => row.name === "Inconnue"), true);
 });

@@ -302,6 +302,94 @@ export function buildPractitionerStats(
     );
 }
 
+export type PractitionerSummaryRow = {
+  name: string;
+  leads: number;
+  rdvLeads: number;
+  sold: number;
+  devis: number;
+  invoices: number;
+  appointments: number;
+  pastAppointments: number;
+  honored: number;
+  revenue: number;
+};
+
+/** Reprend le détail SQL et le rattache à l'équipe affichée, avec les mêmes taux. */
+export function practitionerRowsFromSummary(
+  rows: PractitionerSummaryRow[],
+  team: Practitioner[],
+): PractitionerStatRow[] {
+  const built = new Map<string, PractitionerStatRow>();
+
+  function ensure(id: string, name: string, color: string) {
+    const existing = built.get(id);
+    if (existing) {
+      return existing;
+    }
+    const row: PractitionerStatRow = {
+      id,
+      name,
+      color,
+      leads: 0,
+      rdvLeads: 0,
+      sold: 0,
+      devis: 0,
+      invoices: 0,
+      appointments: 0,
+      pastAppointments: 0,
+      honored: 0,
+      revenue: 0,
+      rdvRate: 0,
+      conversionRate: 0,
+      attendanceRate: 0,
+    };
+    built.set(id, row);
+    return row;
+  }
+
+  for (const practitioner of team) {
+    ensure(practitioner.id, practitioner.name, practitioner.color);
+  }
+
+  for (const source of rows || []) {
+    const name = String(source?.name || "").trim() || "Non attribué";
+    const matched = team.find((practitioner) => namesMatch(practitioner.name, name));
+    const row = matched
+      ? ensure(matched.id, matched.name, matched.color)
+      : ensure(`sql:${normalizePersonName(name)}`, name, "bg-slate-400");
+    row.leads += Number(source.leads) || 0;
+    row.rdvLeads += Number(source.rdvLeads) || 0;
+    row.sold += Number(source.sold) || 0;
+    row.devis += Number(source.devis) || 0;
+    row.invoices += Number(source.invoices) || 0;
+    row.appointments += Number(source.appointments) || 0;
+    row.pastAppointments += Number(source.pastAppointments) || 0;
+    row.honored += Number(source.honored) || 0;
+    row.revenue += Number(source.revenue) || 0;
+  }
+
+  return [...built.values()]
+    .map((row) => ({
+      ...row,
+      rdvRate: ratio(row.rdvLeads, row.leads),
+      conversionRate: ratio(row.sold, row.leads),
+      attendanceRate: ratio(row.honored, row.pastAppointments),
+    }))
+    .filter(
+      (row) =>
+        team.some((practitioner) => practitioner.id === row.id) ||
+        row.leads > 0 ||
+        row.appointments > 0 ||
+        row.devis > 0 ||
+        row.invoices > 0,
+    )
+    .sort(
+      (left, right) =>
+        right.appointments - left.appointments || right.leads - left.leads,
+    );
+}
+
 export function summarizePractitionerStats(rows: PractitionerStatRow[]) {
   const leads = rows.reduce((sum, row) => sum + row.leads, 0);
   const rdvLeads = rows.reduce((sum, row) => sum + row.rdvLeads, 0);

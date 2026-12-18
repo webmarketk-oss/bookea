@@ -46,6 +46,25 @@ type PilotFilters = {
  * Imports, acomptes, KPI et filtres qui dépendent de l'historique restent
  * sur la lecture complète : les chiffres ne bougent pas.
  */
+/**
+ * Recherche et filtres avancés de l'onglet Prospects.
+ * Ils peuvent passer par le serveur quand la fonction répond.
+ * Sans elle, la lecture complète reste la source exacte.
+ */
+export function crmPilotServerFilters(input: {
+  tab: string;
+  filters: PilotFilters;
+  quickFilter?: string;
+}) {
+  if (input.tab !== "prospects") {
+    return false;
+  }
+  if (input.quickFilter === "Acompte reçu aujourd'hui") {
+    return false;
+  }
+  return crmPilotNeedsFull(input);
+}
+
 export function crmPilotNeedsFull(input: {
   tab: string;
   filters: PilotFilters;

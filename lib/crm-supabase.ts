@@ -487,6 +487,92 @@ export async function loadCrmLeadPage(input: {
   return { center: context, total, leads };
 }
 
+let leadSearchState: "unknown" | "ready" | "missing" = "unknown";
+
+export function leadSearchUnavailable() {
+  return leadSearchState === "missing";
+}
+
+export function leadSearchReady() {
+  return leadSearchState === "ready";
+}
+
+function rpcIsMissing(error: { code?: string; message?: string } | null) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return (
+    code === "PGRST202" ||
+    code === "42883" ||
+    /could not find the function|schema cache|does not exist/i.test(message)
+  );
+}
+
+function textList(values?: string[] | null) {
+  const list = (values || []).map((item) => String(item || "").trim()).filter(Boolean);
+  return list.length ? list : null;
+}
+
+/** Recherche serveur. Si la fonction n'est pas installée, l'appelant relit la liste complète. */
+export async function loadCrmLeadSearch(input: {
+  page: number;
+  pageSize: number;
+  statuses: string[] | null;
+  imported: boolean | null;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  rdvFrom?: string | null;
+  rdvTo?: string | null;
+  today: string;
+  timeZone: string;
+  sortBy?: "created" | "updated";
+  search?: string;
+  sources?: string[];
+  campaigns?: string[];
+  commercials?: string[];
+  updatedFrom?: string | null;
+  updatedTo?: string | null;
+}): Promise<{ center: CrmCenterContext; leads: Lead[]; total: number }> {
+  if (leadSearchState === "missing") {
+    throw new Error("bookea_lead_search indisponible");
+  }
+  const supabase = createClient();
+  const context = await getCrmCenterContext(supabase);
+  const pageSize = Math.min(100, Math.max(1, input.pageSize));
+  const offset = Math.max(0, input.page) * pageSize;
+  const { data, error } = await supabase.rpc("bookea_lead_search", {
+    p_center_id: context.centerId,
+    p_offset: offset,
+    p_limit: pageSize,
+    p_statuses: input.statuses,
+    p_imported: input.imported,
+    p_created_from: input.createdFrom || null,
+    p_created_to: input.createdTo || null,
+    p_rdv_from: input.rdvFrom || null,
+    p_rdv_to: input.rdvTo || null,
+    p_today: input.today,
+    p_timezone: input.timeZone || "Europe/Paris",
+    p_sort: input.sortBy === "updated" ? "updated" : "created",
+    p_search: String(input.search || "").trim() || null,
+    p_sources: textList(input.sources),
+    p_campaigns: textList(input.campaigns),
+    p_commercials: textList(input.commercials),
+    p_updated_from: input.updatedFrom || null,
+    p_updated_to: input.updatedTo || null,
+  });
+  if (error) {
+    if (rpcIsMissing(error)) {
+      leadSearchState = "missing";
+    }
+    throw new Error(error.message);
+  }
+  leadSearchState = "ready";
+  const pageRows = (data || []) as Array<{ id: string; total: number | string }>;
+  const total = Number(pageRows[0]?.total || 0);
+  const ids = pageRows.map((row) => String(row.id)).filter(Boolean);
+  const leads = await hydrateCrmLeadIds(supabase, context, ids);
+  return { center: context, total, leads };
+}
+
 async function hydrateCrmLeadIds(
   supabase: SupabaseClient,
   context: CrmCenterContext,

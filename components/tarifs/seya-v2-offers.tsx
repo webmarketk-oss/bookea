@@ -3,14 +3,32 @@
 import { useState } from "react";
 
 import { FORMULAS, LOYALTY, OPTIONS, formulaPrice, monthlyTotal, packSavings } from "@/api/seya/v2/catalog";
+import { CHECKOUT_CONFIRM } from "@/components/tarifs/current-offers";
 import { formatEuro, whatsappLeadPacks } from "@/lib/bookea-tarifs";
+import { startOfferCheckout, type OfferCheckoutRequest } from "@/lib/center-billing";
 
 import { FeatureTicks } from "./feature-ticks";
 import { PriceCard } from "./price-card";
 
 export function SeyaV2Offers() {
   const [leads, setLeads] = useState(200);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
   const essential = whatsappLeadPacks.find((pack) => pack.leads === leads)?.price ?? 0;
+
+  async function pay(key: string, offer: OfferCheckoutRequest, label: string) {
+    if (!window.confirm(`Souscrire ${label} ?\n\n${CHECKOUT_CONFIRM}`)) {
+      return;
+    }
+    setBusy(key);
+    setNotice("");
+    try {
+      await startOfferCheckout(offer);
+    } catch (error) {
+      setBusy(null);
+      setNotice(error instanceof Error ? error.message : "Le paiement n’a pas pu démarrer.");
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -53,6 +71,16 @@ export function SeyaV2Offers() {
                   {formatEuro(savings.saved)} d&apos;économie par mois face aux options séparées ({formatEuro(savings.alone)}).
                 </p>
               ) : null}
+              {extra > 0 ? (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => pay(formula.id, { type: formula.id as "performance" | "business" }, formula.label)}
+                  className="mt-4 inline-flex h-11 w-full items-center justify-center rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
+                >
+                  {busy === formula.id ? "Ouverture…" : `Souscrire le supplément ${formatEuro(extra)}`}
+                </button>
+              ) : null}
             </PriceCard>
           );
         })}
@@ -77,11 +105,24 @@ export function SeyaV2Offers() {
                   Nécessite le suivi des devis.
                 </p>
               ) : null}
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => pay(option.id, { type: option.id } as OfferCheckoutRequest, option.label)}
+                className="mt-4 inline-flex h-11 w-full items-center justify-center rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {busy === option.id ? "Ouverture…" : "Souscrire"}
+              </button>
             </PriceCard>
           ))}
         </div>
       </div>
 
+      {notice ? (
+        <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+          {notice}
+        </p>
+      ) : null}
       <article className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 shadow-sm">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
           Prochainement

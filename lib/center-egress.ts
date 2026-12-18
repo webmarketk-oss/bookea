@@ -31,6 +31,18 @@ export type CenterStats = {
   campaigns: CenterStatGroup[];
   services: Array<{ name: string; revenue: number }>;
   cards: Record<string, number>;
+  practitioners?: Array<{
+    name: string;
+    leads: number;
+    rdvLeads: number;
+    sold: number;
+    devis: number;
+    invoices: number;
+    appointments: number;
+    pastAppointments: number;
+    honored: number;
+    revenue: number;
+  }>;
 };
 
 const cache = new Map<string, { at: number; flags: EgressFlags }>();
@@ -144,4 +156,31 @@ export async function loadCenterStats(
     services,
     cards: cardNumbers,
   };
+}
+
+/** null si la fonction n'est pas encore installée. N'est appelée que pour les statistiques. */
+export async function loadPractitionerStats(centerId: string, timeZone: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("bookea_practitioner_stats", {
+    p_center_id: centerId,
+    p_timezone: timeZone || "Europe/Paris",
+  });
+  if (error || !Array.isArray(data)) {
+    return null;
+  }
+  return data.map((item) => {
+    const person = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    return {
+      name: String(person.name || "Non attribué"),
+      leads: asNumber(person.leads),
+      rdvLeads: asNumber(person.rdvLeads),
+      sold: asNumber(person.sold),
+      devis: asNumber(person.devis),
+      invoices: asNumber(person.invoices),
+      appointments: asNumber(person.appointments),
+      pastAppointments: asNumber(person.pastAppointments),
+      honored: asNumber(person.honored),
+      revenue: asNumber(person.revenue),
+    };
+  });
 }

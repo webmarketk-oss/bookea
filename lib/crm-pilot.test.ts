@@ -16,6 +16,7 @@ const {
   applyCrmStatusShift,
   createdFloorForStatus,
   crmPilotNeedsFull,
+  crmPilotServerFilters,
   expandCrmStatuses,
   leadStaysOnStatusPage,
   quickCreatedRange,
@@ -44,6 +45,20 @@ describe("pagination CRM pilote", () => {
       }),
       true,
     );
+    assert.equal(
+      crmPilotServerFilters({ tab: "prospects", filters: { search: "martin" } }),
+      true,
+    );
+    assert.equal(crmPilotServerFilters({ tab: "prospects", filters: {} }), false);
+    assert.equal(
+      crmPilotServerFilters({
+        tab: "prospects",
+        filters: { search: "martin" },
+        quickFilter: "Acompte reçu aujourd'hui",
+      }),
+      false,
+    );
+    assert.equal(crmPilotServerFilters({ tab: "imports", filters: { search: "martin" } }), false);
   });
 
   it("étend les groupes de statuts et borne les trois mois", () => {

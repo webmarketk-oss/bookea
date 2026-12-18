@@ -1,4 +1,5 @@
 const { nextRenewalPeriod } = require("./_renewal");
+const { formulaPrice, optionPrice, OPTIONS } = require("../seya/v2/catalog");
 
 const BREVO_SMS_FRANCE_UNIT = 0.045;
 const SMS_PACK_QUANTITIES = [30, 50, 100, 200, 300, 800];
@@ -140,6 +141,34 @@ function resolveOffer(settings, request) {
       ? { type, kind: "crm_pack", quantity: 1, price: Number(plan.price) || CRM_PLUS_PRICE, label: "Renouvellement Bookea CRM + SMS" }
       : null;
   }
+  if (type === "performance" || type === "business") {
+    const prices = asRecord(asRecord(asRecord(settings.seya).modules).prices);
+    const price = formulaPrice(type, prices);
+    if (!(price > 0)) return null;
+    const label = type === "performance" ? "Seya Performance" : "Seya Business";
+    return {
+      type,
+      kind: "seya_formula",
+      quantity: 1,
+      price,
+      formula: type,
+      label: `${label} — supplément mensuel`,
+    };
+  }
+  if (OPTIONS.some((item) => item.id === type)) {
+    const prices = asRecord(asRecord(asRecord(settings.seya).modules).prices);
+    const price = optionPrice(type, prices);
+    const option = OPTIONS.find((item) => item.id === type);
+    if (!(price > 0) || !option) return null;
+    return {
+      type: "option",
+      kind: "seya_option",
+      quantity: 1,
+      price,
+      moduleId: option.id,
+      label: `${option.label} — option mensuelle`,
+    };
+  }
   return null;
 }
 
@@ -214,6 +243,39 @@ function applyPaidOffer(settings, input) {
     message = `${title} — ${formatEuro(offer.price)} — à recharger côté opérateur`;
     historyLabel = `${offer.quantity} SMS`;
     renewsAt = null;
+  } else if (offer.kind === "seya_formula" || offer.kind === "seya_option") {
+    const seya = asRecord(current.seya);
+    const modules = asRecord(seya.modules);
+    const subscription = asRecord(modules.subscription);
+    const addons = (Array.isArray(modules.addons) ? modules.addons : [])
+      .map((item) => String(item || ""))
+      .filter(Boolean);
+    const nextModules = {
+      ...modules,
+      subscription: { ...subscription },
+      addons,
+    };
+    if (offer.kind === "seya_formula") {
+      nextModules.subscription = {
+        ...subscription,
+        formula: offer.formula,
+        status: "active",
+        paidAt: nowIso,
+        renewsAt,
+        lastEvent: { type: "paid", at: nowIso, formula: offer.formula },
+      };
+      historyLabel = offer.label;
+      title = `${centerName} a souscrit ${offer.label}`;
+    } else {
+      if (!addons.includes(offer.moduleId)) {
+        nextModules.addons = [...addons, offer.moduleId];
+      }
+      historyLabel = offer.label;
+      title = `${centerName} a souscrit ${offer.label}`;
+    }
+    next.seya = { ...seya, modules: nextModules };
+    message = `${title} — ${formatEuro(offer.price)}`;
+    alertOffer = offer.kind === "seya_formula" ? offer.formula : offer.moduleId;
   } else {
     const plan = currentBookeaPlan(current);
     if (offer.type === "renew_crm") {

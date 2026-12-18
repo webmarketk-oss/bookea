@@ -36,7 +36,7 @@ import {
 } from "@/lib/center-hours";
 import { getActiveCenterContext } from "@/lib/center-access";
 import { timezoneForCenter } from "@/lib/center-timezone";
-import { loadCenterStats, readCenterEgressFlags, type CenterStats } from "@/lib/center-egress";
+import { loadCenterStats, loadPractitionerStats, readCenterEgressFlags, type CenterStats } from "@/lib/center-egress";
 import { todayIso } from "@/lib/crm-stats";
 import { loadCrmLeads, loadLeadIdentities } from "@/lib/crm-supabase";
 import { buildRequestedSlots } from "@/lib/requested-slots";
@@ -50,6 +50,7 @@ import {
 import {
   attendanceRateFromAppointments,
   buildPractitionerStats,
+  practitionerRowsFromSummary,
   isLeadWithBookedRdv,
   practitionerSoldStatuses as soldStatuses,
   summarizePractitionerStats,
@@ -125,15 +126,19 @@ export default function StatisticsPage() {
               name: context.centerName,
               slug: context.centerSlug,
             }) || "Europe/Paris";
-          const [stats, identities, appointmentData, team, hours, billing] =
+          const [stats, practitioners, identities, appointmentData, team, hours, billing] =
             await Promise.all([
               loadCenterStats(context.centerId, todayIso(), zone),
+              loadPractitionerStats(context.centerId, zone).catch(() => null),
               loadLeadIdentities(context.centerId),
               loadCrmAppointments(),
               loadTeamPlanning().catch(() => null),
               loadCenterHours().catch(() => defaultCenterDayHours),
               loadBillingInvoices().catch(() => []),
             ]);
+          if (practitioners) {
+            stats.practitioners = practitioners;
+          }
           if (cancelled) {
             return;
           }
@@ -192,6 +197,9 @@ export default function StatisticsPage() {
     }
     if (activeTab === "practitioners" && !heavyTabLoaded.current.practitioners) {
       heavyTabLoaded.current.practitioners = true;
+      if (Array.isArray(summary.practitioners)) {
+        return;
+      }
       void loadCrmLeads()
         .then((data) => setLeads(data.leads))
         .catch(() => setLeads([]));
@@ -269,13 +277,15 @@ export default function StatisticsPage() {
     : findDuplicateLeadGroups(leads).length;
   const practitionerStats = useMemo(
     () =>
-      buildPractitionerStats(
-        appointments,
-        leads,
-        practitionerList,
-        invoices,
-      ),
-    [appointments, invoices, leads, practitionerList],
+      Array.isArray(summary?.practitioners)
+        ? practitionerRowsFromSummary(summary.practitioners, practitionerList)
+        : buildPractitionerStats(
+            appointments,
+            leads,
+            practitionerList,
+            invoices,
+          ),
+    [appointments, invoices, leads, practitionerList, summary],
   );
   const practitionerTotals = useMemo(
     () => summarizePractitionerStats(practitionerStats),

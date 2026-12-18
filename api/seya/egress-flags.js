@@ -1,9 +1,11 @@
 /**
  * Ancien plafond par centre. Le cron des échéances, la boîte Seya et la page
  * prospects ne le consultent plus : le chemin court s'applique dès que l'index
- * répond, sinon l'ancien chemin. Les statistiques gardent l'interrupteur,
- * parce que leur résumé SQL ne couvre pas encore les rappels ni le détail
- * praticien. Le palier reste à 2 pour les interrupteurs encore lus, comme
+ * répond, sinon l'ancien chemin. Les statistiques gardent l'interrupteur.
+ * Les rappels du jour sont déjà dans le résumé. Le détail par praticienne
+ * est une seconde fonction : tant qu'elle ne répond pas, la page relit les
+ * fiches. L'interrupteur reste éteint tant que ce détail n'est pas validé.
+ * Le palier reste à 2 pour les interrupteurs encore lus, comme
  * la réservation.
  */
 const EGRESS_TIERS = [2, 5, 10, 20];

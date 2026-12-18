@@ -173,8 +173,103 @@ describe("alerte de suivi", () => {
   it("prend les échéances les plus anciennes et laisse passer les suivantes", () => {
     const source = fs.readFileSync(require.resolve("./due-queue.js"), "utf8");
     assert.match(source, /claimed_until\.is\.null,claimed_until\.lt/);
-    assert.match(source, /order\(fullPass \? "relance_due_at" : "welcome_due_at"/);
-    assert.match(source, /limit\(DUE_LIMIT\)/);
+    assert.match(source, /welcome_due_at/);
+    assert.match(source, /relance_due_at/);
+    assert.match(source, /DUE_LIMIT/);
+    assert.doesNotMatch(source, /limit\(\s*[0-9]{3,}/);
+  });
+
+  it("ne charge le texte que des échéances retenues", async () => {
+    const selects = [];
+    const supabase = {
+      from() {
+        return {
+          select(columns) {
+            selects.push(String(columns));
+            const chain = {
+              lte() {
+                return chain;
+              },
+              or() {
+                return chain;
+              },
+              order() {
+                return chain;
+              },
+              in() {
+                return chain;
+              },
+              limit() {
+                return chain;
+              },
+              then(resolve) {
+                const probe = !String(columns).includes("data");
+                const rows = probe
+                  ? [
+                      { id: "a1", center_id: "a", welcome_due_at: "2020-01-01T00:00:00.000Z", claimed_until: null },
+                      { id: "a2", center_id: "a", welcome_due_at: "2020-01-02T00:00:00.000Z", claimed_until: null },
+                      { id: "b1", center_id: "b", welcome_due_at: "2020-01-03T00:00:00.000Z", claimed_until: null },
+                    ]
+                  : [
+                      { id: "a1", center_id: "a", data: { phone: "1" } },
+                      { id: "a2", center_id: "a", data: { phone: "1b" } },
+                      { id: "b1", center_id: "b", data: { phone: "2" } },
+                    ];
+                return Promise.resolve({ data: rows, error: null }).then(resolve);
+              },
+            };
+            return chain;
+          },
+        };
+      },
+    };
+    const { loadDueRows } = require("./due-queue");
+    const loaded = await loadDueRows(supabase, ["a", "b"], new Date("2026-06-10T08:00:00.000Z"), false);
+    assert.equal(selects[0].includes("data"), false);
+    assert.equal(selects.at(-1).includes("data"), true);
+    assert.equal(loaded.missing, false);
+    assert.deepEqual(
+      loaded.rows.map((row) => row.id),
+      ["a1", "b1", "a2"],
+    );
+    assert.equal(loaded.rows[0].data.phone, "1");
+  });
+
+  it("la fiche sans conversations reste éteinte et une fonction absente n'est plus redemandée", async () => {
+    const { clearConversationSourceCache, loadCenterHead } = require("./conversation-source");
+    clearConversationSourceCache();
+    delete process.env.SEYA_CENTER_HEAD;
+    const idle = { rpc() { throw new Error("ne doit pas être appelée"); } };
+    assert.equal(await loadCenterHead(idle, "center"), null);
+    process.env.SEYA_CENTER_HEAD = "1";
+    let calls = 0;
+    const missing = {
+      rpc() {
+        calls += 1;
+        return Promise.resolve({
+          data: null,
+          error: { code: "PGRST202", message: "Could not find the function" },
+        });
+      },
+    };
+    clearConversationSourceCache();
+    assert.equal(await loadCenterHead(missing, "center"), null);
+    assert.equal(await loadCenterHead(missing, "center"), null);
+    assert.equal(calls, 1);
+    delete process.env.SEYA_CENTER_HEAD;
+    clearConversationSourceCache();
+  });
+
+  it("répartition : un centre ne prend pas toute la minute s'il y en a d'autres", () => {
+    const { shareDueRows } = require("./due-queue");
+    const rows = [
+      { id: "a1", center_id: "a" },
+      { id: "a2", center_id: "a" },
+      { id: "a3", center_id: "a" },
+      { id: "b1", center_id: "b" },
+    ];
+    const shared = shareDueRows(rows, 3);
+    assert.deepEqual(shared.map((row) => row.id), ["a1", "b1", "a2"]);
   });
 });
 

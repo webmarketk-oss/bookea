@@ -132,12 +132,17 @@ test("seules les offres du catalogue peuvent être payées, au prix Bookea", () 
   );
   assert.equal(resolveOffer({}, { type: "renew_crm" }), null);
   assert.equal(resolveOffer({}, { type: "gratuit" }), null);
-  assert.equal(resolveOffer({}, { type: "performance", leads: 200 }), null);
-  assert.equal(resolveOffer({}, { type: "business", leads: 200 }), null);
-  assert.equal(resolveOffer({}, { type: "quotes" }), null);
-  assert.equal(resolveOffer({}, { type: "negotiation" }), null);
-  assert.equal(resolveOffer({}, { type: "recovery_cancel" }), null);
-  assert.equal(resolveOffer({}, { type: "recovery_noshow" }), null);
+  assert.equal(resolveOffer({}, { type: "performance", leads: 200 }).price, 39.9);
+  assert.equal(resolveOffer({}, { type: "business" }).price, 89.9);
+  assert.equal(
+    resolveOffer({ seya: { modules: { prices: { performance: 19 } } } }, { type: "performance" }).price,
+    19,
+  );
+  assert.equal(resolveOffer({}, { type: "quotes" }).price, 49.9);
+  assert.equal(resolveOffer({}, { type: "negotiation" }).moduleId, "negotiation");
+  assert.equal(resolveOffer({}, { type: "recovery_cancel" }).price, 29.9);
+  assert.equal(resolveOffer({}, { type: "recovery_noshow" }).price, 29.9);
+  assert.equal(resolveOffer({}, { type: "loyalty" }), null);
 });
 
 test("un renouvellement au même plafond n’ajoute pas de trace d’accès", () => {
@@ -214,6 +219,53 @@ test("un renouvellement payé prolonge d’un mois après l’échéance en cour
   assert.match(settings.bookeaPlan.renewsAt, /^2026-11-20T/);
   assert.equal(settings.bookeaPlan.id, "crm-plus");
   assert.equal(alert.offer, "crm");
+});
+
+test("une formule payée en test n'efface ni le pack, ni un droit offert", () => {
+  const { settings } = applyPaidOffer(
+    {
+      seyaQuota: { conversationLimit: 200, packLeads: 200, price: 129.95 },
+      seya: { modules: { gifted: { quotes: true }, subscription: { formula: "essential", status: "active" } } },
+    },
+    {
+      centerName: "Clermont",
+      offer: { type: "performance", kind: "seya_formula", quantity: 1, price: 39.9, formula: "performance", label: "Seya Performance — supplément mensuel" },
+      alertId: "formula-1",
+      readSmsQuota,
+      now: NOW,
+    },
+  );
+  assert.equal(settings.seyaQuota.price, 129.95);
+  assert.equal(settings.seyaQuota.packLeads, 200);
+  assert.equal(settings.seya.modules.gifted.quotes, true);
+  assert.equal(settings.seya.modules.subscription.formula, "performance");
+  assert.equal(settings.seya.modules.subscription.status, "active");
+});
+
+test("une clé Stripe live n'ouvre pas de session pour une formule", async () => {
+  const original = process.env.STRIPE_SECRET_KEY;
+  process.env.STRIPE_SECRET_KEY = "sk_live_fake";
+  const calls = [];
+  const originalFetch = global.fetch;
+  global.fetch = async () => {
+    calls.push(true);
+    return { ok: true, json: async () => ({}) };
+  };
+  try {
+    await assert.rejects(
+      () => startOfferCheckout(fakeSupabase(), {
+        centerId: "center-1",
+        request: { type: "performance" },
+        baseUrl: "https://www.bookeai.fr",
+      }),
+      /clé Stripe de test/,
+    );
+    assert.equal(calls.length, 0);
+  } finally {
+    global.fetch = originalFetch;
+    if (original == null) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = original;
+  }
 });
 
 test("Souscrire ouvre une session Stripe au prix du pack, sans rien activer", async (t) => {
