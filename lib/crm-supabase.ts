@@ -25,6 +25,7 @@ import {
   OFFER_EVENT,
   offersFromEvents,
 } from "@/lib/lead-offer";
+import { duplicateEventIdError, withStoredComment } from "@/lib/lead-comment";
 import {
   IMPORT_ORIGIN_EVENT,
   importOriginNote,
@@ -2859,6 +2860,10 @@ async function insertLeadEvent(
       });
 
       if (error) {
+        // La reprise du même enregistrement, après une erreur ou un rechargement, ne crée pas un second commentaire.
+        if (event.id && duplicateEventIdError(error)) {
+          return;
+        }
         throw new Error(error.message);
       }
     })(),
@@ -3043,7 +3048,7 @@ function toLead(
   const recordedOffers = offersFromEvents(events);
 
   let quoteKept = false;
-  const activityLog: LeadActivity[] = events
+  let activityLog: LeadActivity[] = events
     .slice()
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
       .filter(
@@ -3116,21 +3121,12 @@ function toLead(
     });
   }
 
-  if (
-    latestComment &&
-    !activityLog.some(
-      (activity) =>
-        activity.type === "comment" && activity.text.trim() === latestComment
-    )
-  ) {
-    activityLog.unshift({
-      id: `${row.id}-latest-comment`,
-      author: "Équipe",
-      date: formatLeadDateTime(row.updated_at || row.created_at, timeZone),
-      text: latestComment,
-      type: "comment",
-    });
-  }
+  activityLog = withStoredComment(activityLog, {
+    leadId: row.id,
+    latestComment,
+    createdAt: row.created_at,
+    formatDate: (iso) => formatLeadDateTime(iso, timeZone),
+  });
 
   if (activityLog.length === 0) {
     activityLog.push({

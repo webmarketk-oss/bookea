@@ -43,6 +43,7 @@ import {
   todayIso,
   type CrmQuickFilter,
 } from "@/lib/crm-stats";
+import { recordedCommentKey, withoutRepeatedStoredComment } from "@/lib/lead-comment";
 import {
   addCrmLeadActivity,
   createCrmLead,
@@ -123,13 +124,28 @@ import { Lead, LeadActivity, LeadStatus } from "@/types/lead";
 function mergeActivityLogs(full: LeadActivity[], current: LeadActivity[]) {
   const ids = new Set(full.map((activity) => activity.id));
   const texts = new Set(full.map((activity) => `${activity.type}|${activity.text.trim()}`));
-  const extra = current.filter(
-    (activity) =>
-      !ids.has(activity.id) &&
-      !texts.has(`${activity.type}|${activity.text.trim()}`) &&
-      !activity.id.endsWith("-created"),
+  const recordedComments = new Set(
+    full
+      .filter(
+        (activity) =>
+          activity.type === "comment" && !activity.id.endsWith("-latest-comment"),
+      )
+      .map((activity) => recordedCommentKey(activity.text)),
   );
-  return [...extra, ...full];
+  const extra = current.filter((activity) => {
+    if (ids.has(activity.id) || activity.id.endsWith("-created")) {
+      return false;
+    }
+    // La copie d'affichage du commentaire courant ne doit pas s'ajouter à l'événement déjà enregistré.
+    if (
+      activity.id.endsWith("-latest-comment") &&
+      recordedComments.has(recordedCommentKey(activity.text))
+    ) {
+      return false;
+    }
+    return !texts.has(`${activity.type}|${activity.text.trim()}`);
+  });
+  return withoutRepeatedStoredComment([...extra, ...full]);
 }
 
 const emptyLeadForm = {
@@ -349,6 +365,7 @@ export default function CRMLeadsPage() {
   const editSeqRef = useRef(0);
   const pendingSavesRef = useRef(0);
   const refreshAfterSavesRef = useRef(false);
+  const pendingCommentIdsRef = useRef(new Map<string, { text: string; eventId: string }>());
 
   async function trackSave<T>(save: () => Promise<T>) {
     editSeqRef.current += 1;
@@ -1421,33 +1438,44 @@ export default function CRMLeadsPage() {
   }
 
   async function handleAddActivity(leadId: string, text: string) {
-    const eventId = crypto.randomUUID();
+    const comment = text.trim();
+    if (!comment) {
+      return true;
+    }
+    const pending = pendingCommentIdsRef.current.get(leadId);
+    const eventId = pending?.text === comment ? pending.eventId : crypto.randomUUID();
+    pendingCommentIdsRef.current.set(leadId, { text: comment, eventId });
     const leadBefore = leadList.find((lead) => lead.id === leadId);
     setLeadList((currentLeads) =>
-      currentLeads.map((lead) =>
-        lead.id === leadId
-          ? {
-              ...lead,
-              updatedDate: todayIso(),
-              latestComment: text,
-              activityLog: [
+      currentLeads.map((lead) => {
+        if (lead.id !== leadId) {
+          return lead;
+        }
+        const alreadyThere = lead.activityLog.some((activity) => activity.id === eventId);
+        return {
+          ...lead,
+          updatedDate: todayIso(),
+          latestComment: comment,
+          activityLog: alreadyThere
+            ? lead.activityLog
+            : [
                 {
                   id: eventId,
                   author: "Samantha",
                   date: formatActivityDate(),
-                  text,
-                  type: "comment",
+                  text: comment,
+                  type: "comment" as const,
                 },
                 ...lead.activityLog,
               ],
-            }
-          : lead
-      )
+        };
+      })
     );
 
     try {
-      await trackSave(() => addCrmLeadActivity(leadId, text, { eventId }));
-      setCrmNotice(text.startsWith("SMS envoyé") ? "SMS envoyé." : "Commentaire enregistré.");
+      await trackSave(() => addCrmLeadActivity(leadId, comment, { eventId }));
+      pendingCommentIdsRef.current.delete(leadId);
+      setCrmNotice(comment.startsWith("SMS envoyé") ? "SMS envoyé." : "Commentaire enregistré.");
       return true;
     } catch (error) {
       const message =
