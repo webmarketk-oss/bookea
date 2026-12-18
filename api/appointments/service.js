@@ -1,4 +1,5 @@
 const { createClient } = require("@supabase/supabase-js");
+const { wrapCenterSettingsClient } = require("../seya/guard-center-update");
 
 function createServiceClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -8,9 +9,9 @@ function createServiceClient() {
     throw new Error("Missing Supabase service configuration");
   }
 
-  return createClient(url, key, {
+  return wrapCenterSettingsClient(createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
-  });
+  }));
 }
 
 function firstValue(value) {

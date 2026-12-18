@@ -38,3 +38,11 @@ test("le retour arrière des statistiques ne supprime que la fonction", () => {
   assert.equal(/\bupdate\b/i.test(sql), false);
   assert.equal(/\bdelete\b/i.test(sql), false);
 });
+
+test("les statistiques commerciales ne réécrivent aucune ligne", () => {
+  const sql = source("supabase/migrations/0018_seya_commercial_stats.sql").toLowerCase();
+  assert.equal(/\bupdate\s+public\.centers\b/.test(sql), false);
+  assert.equal(/\binsert\s+into\b/.test(sql), false);
+  assert.equal(/\bdelete\s+from\b/.test(sql), false);
+  assert.match(sql, /create or replace function public\.bookea_seya_commercial_stats/);
+});

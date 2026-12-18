@@ -194,6 +194,7 @@ function parseState(value) {
 }
 
 function createServiceClient() {
+  const { wrapCenterSettingsClient } = require("../seya/guard-center-update");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -201,12 +202,12 @@ function createServiceClient() {
     throw new Error("Configuration Supabase manquante.");
   }
 
-  return createClient(url, key, {
+  return wrapCenterSettingsClient(createClient(url, key, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
     },
-  });
+  }));
 }
 
 async function exchangeCodeForToken({ appId, appSecret, code, redirectUri }) {

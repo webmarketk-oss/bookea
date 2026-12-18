@@ -8,6 +8,7 @@ const { loadTableConversationRows, readsFromTable } = require("./conversation-so
 const { keepFilledSeya } = require("./settings-patch");
 const { rememberSeyaChange } = require("./settings-history");
 const { applySeyaBlockProtection } = require("./protect-quota");
+const { preserveCenterSettings } = require("./guard-center-update");
 const { foldCenterUsage } = require("./openai-usage");
 
 function asRecord(value) {
@@ -352,19 +353,7 @@ function withQuota(settings, quota, present) {
  * qui est en base au moment d’écrire, sauf si CETTE écriture le change.
  */
 function preserveStoredSeya(stored, next) {
-  const current = asRecord(stored);
-  const draft = { ...asRecord(next) };
-  const incoming = asRecord(draft.seya);
-  const storedSeya = asRecord(current.seya);
-  const kept = keepFilledSeya(storedSeya, incoming);
-  if (Object.prototype.hasOwnProperty.call(incoming, "conversations")) {
-    kept.conversations = incoming.conversations;
-  }
-  draft.seya = kept;
-  if (!Array.isArray(draft.seyaHistory) && Array.isArray(current.seyaHistory)) {
-    draft.seyaHistory = current.seyaHistory;
-  }
-  return applySeyaBlockProtection(current, draft);
+  return preserveCenterSettings(stored, next);
 }
 
 async function keepUnchangedQuota(supabase, id, snapshot, nextSettings) {

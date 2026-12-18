@@ -14,14 +14,15 @@ const {
 const MANUAL_LEAD_MAX_AGE_MS = 15 * 60 * 1000;
 
 function createServiceClient() {
+  const { wrapCenterSettingsClient } = require("../seya/guard-center-update");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) {
     throw new Error("Missing Supabase service configuration");
   }
-  return createClient(url, key, {
+  return wrapCenterSettingsClient(createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
-  });
+  }));
 }
 
 function firstValue(value) {
