@@ -1,4 +1,4 @@
-import { visibleReceptionNote } from "./lead-offer.ts";
+import { visibleReceptionNote } from "./lead-offer";
 
 export type StoredCommentActivity = {
   id: string;

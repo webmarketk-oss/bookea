@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import test from "node:test";
 
-import { visibleReceptionNote } from "./lead-offer.ts";
-import {
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      (specifier.startsWith("./") || specifier.startsWith("../")) &&
+      !/\.[cm]?[jt]s$/.test(specifier)
+    ) {
+      return nextResolve(`${specifier}.ts`, context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { visibleReceptionNote } = await import("./lead-offer.ts");
+const {
   duplicateEventIdError,
   sameRecordedComment,
   withoutRepeatedStoredComment,
   withStoredComment,
-} from "./lead-comment.ts";
+} = await import("./lead-comment.ts");
 
 const createdAt = "2026-11-01T09:00:00.000Z";
 const commentDate = "2026-12-01T09:00:00.000Z";
