@@ -103,7 +103,13 @@ async function commitCenterQuota(supabase, centerId, conversationLimit, details 
     const stamp = new Date().toISOString();
     let query = supabase
       .from("centers")
-      .update({ settings: remembered, updated_at: stamp })
+      .update({
+        settings: require("./guard-center-update").withSettingsBaseline(
+          remembered,
+          data.settings && typeof data.settings === "object" ? data.settings : {},
+        ),
+        updated_at: stamp,
+      })
       .eq("id", id);
     if (data.updated_at) {
       query = query.eq("updated_at", data.updated_at);

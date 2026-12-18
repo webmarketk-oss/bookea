@@ -243,7 +243,12 @@ async function copyFiche(supabase, source, dest, seya) {
   }
   const { error: writeError } = await supabase
     .from("centers")
-    .update({ settings: rememberSeyaChange(stored, { ...stored, seya: nextSeya }) })
+    .update({
+      settings: require("../seya/guard-center-update").withSettingsBaseline(
+        rememberSeyaChange(stored, { ...stored, seya: nextSeya }),
+        stored,
+      ),
+    })
     .eq("id", dest.id);
   if (writeError) {
     throw new Error(writeError.message);

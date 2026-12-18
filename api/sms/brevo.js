@@ -390,11 +390,9 @@ async function ensureCenterSmsQuota(supabase, centerId) {
   if (quota.changed) {
     const { error: updateError } = await supabase
       .from("centers")
-      .update({
-        settings: mergeCenterSmsSettings(data.settings, {
+      .update(centerSmsWrite(data.settings, {
           quota: quotaRecord(quota),
-        }),
-      })
+        }))
       .eq("id", centerId);
 
     if (updateError) {
@@ -431,11 +429,9 @@ async function consumeCenterSmsQuota(supabase, centerId, count = 1) {
 
   const { error: updateError } = await supabase
     .from("centers")
-    .update({
-      settings: mergeCenterSmsSettings(data.settings, {
+    .update(centerSmsWrite(data.settings, {
         quota: quotaRecord(nextQuota),
-      }),
-    })
+      }))
     .eq("id", centerId);
 
   if (updateError) {
@@ -457,11 +453,9 @@ async function creditCenterSmsQuota(supabase, centerId, count = 0) {
 
   const { error: updateError } = await supabase
     .from("centers")
-    .update({
-      settings: mergeCenterSmsSettings(data.settings, {
+    .update(centerSmsWrite(data.settings, {
         quota: quotaRecord(nextQuota),
-      }),
-    })
+      }))
     .eq("id", centerId);
 
   if (updateError) {
@@ -569,13 +563,20 @@ async function commitCenterSmsSettings(supabase, centerId, smsPatch) {
   const data = await loadCenterSmsQuotaRow(supabase, centerId);
   const { error } = await supabase
     .from("centers")
-    .update({
-      settings: mergeCenterSmsSettings(data.settings, smsPatch),
-    })
+    .update(centerSmsWrite(data.settings, smsPatch))
     .eq("id", centerId);
   if (error) {
     throw new Error(error.message);
   }
+}
+
+function centerSmsWrite(currentSettings, smsPatch) {
+  const { withSettingsPatch } = require("../seya/guard-center-update");
+  return {
+    settings: withSettingsPatch(mergeCenterSmsSettings(currentSettings, smsPatch), {
+      sms: smsPatch,
+    }),
+  };
 }
 
 function mergeCenterSmsSettings(currentSettings, smsPatch) {
@@ -825,11 +826,9 @@ async function storeIncomingSms(supabase, incoming) {
 
   await supabase
     .from("centers")
-    .update({
-      settings: mergeCenterSmsSettings(centerRow.settings, {
+    .update(centerSmsWrite(centerRow.settings, {
         inbox: [item, ...sms.inbox].slice(0, 80),
-      }),
-    })
+      }))
     .eq("id", centerId);
 
   if (client?.id) {
@@ -870,6 +869,7 @@ module.exports = {
   isBirthdayToday,
   isAppointmentReminderKind,
   isCancelledStatus,
+  centerSmsWrite,
   commitCenterSmsSettings,
   mergeCenterSmsSettings,
   nextBirthdaySendAt,

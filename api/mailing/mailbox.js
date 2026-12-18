@@ -95,7 +95,12 @@ async function saveMailbox(supabase, center, mailbox) {
   const settings = mergeMailingMailbox(center.settings, mailbox);
   const { error } = await supabase
     .from("centers")
-    .update({ settings })
+    .update({
+      settings: require("../seya/guard-center-update").withSettingsBaseline(
+        settings,
+        center.settings && typeof center.settings === "object" ? center.settings : {},
+      ),
+    })
     .eq("id", center.id);
   if (error) {
     throw new Error(error.message);

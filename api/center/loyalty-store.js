@@ -81,7 +81,10 @@ async function saveProgram(supabase, centerId, rawProgram) {
   const { error: updateError } = await supabase
     .from("centers")
     .update({
-      settings: { ...settings, loyalty: program },
+      settings: require("../seya/guard-center-update").withSettingsBaseline(
+        { ...settings, loyalty: program },
+        settings,
+      ),
       updated_at: new Date().toISOString(),
     })
     .eq("id", centerId);

@@ -1,3 +1,4 @@
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import {
   markAdminAlertRead,
   normalizeAdminAlerts,
@@ -49,11 +50,12 @@ async function persistCenterSettings(
   supabase: ReturnType<typeof createClient>,
   centerId: string,
   settings: CenterSettings,
+  baseline: CenterSettings,
 ) {
   const { data, error } = await supabase
     .from("centers")
     .update({
-      settings,
+      settings: withSettingsBaseline(settings, baseline),
       updated_at: new Date().toISOString(),
     })
     .eq("id", centerId)
@@ -172,7 +174,7 @@ export async function markCenterAdminAlertRead(
   await persistCenterSettings(center.supabase, center.id, {
     ...center.settings,
     adminAlerts: markAdminAlertRead(center.settings.adminAlerts, alertId),
-  });
+  }, center.settings);
 }
 
 export type AdminInboxItem = AdminAlert & {

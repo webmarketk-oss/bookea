@@ -230,7 +230,13 @@ async function persistCenterStripe(supabase, centerId, stripe) {
   });
   const updated = await supabase
     .from("centers")
-    .update({ settings: next, updated_at: new Date().toISOString() })
+    .update({
+      settings: require("../seya/guard-center-update").withSettingsBaseline(
+        next,
+        data?.settings && typeof data.settings === "object" ? data.settings : {},
+      ),
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", centerId)
     .select("id")
     .maybeSingle();

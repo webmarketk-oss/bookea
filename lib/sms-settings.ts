@@ -1,3 +1,4 @@
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { getActiveCenterContext } from "@/lib/center-access";
 import { createClient } from "@/lib/supabase";
 
@@ -288,13 +289,13 @@ async function persistCenterSmsQuota(
   const { error } = await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: withSettingsBaseline({
         ...currentSettings,
         sms: {
           ...currentSms,
           quota: quotaRecord(quota),
         },
-      },
+      }, currentSettings),
     })
     .eq("id", centerId);
 
@@ -712,13 +713,13 @@ export async function saveCenterSmsSettings(settings: CenterSmsSettings) {
   const { error } = await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: withSettingsBaseline({
         ...currentSettings,
         sms: {
           ...currentSms,
           ...nextSettings,
         },
-      },
+      }, currentSettings),
     })
     .eq("id", context.centerId);
 
@@ -854,13 +855,13 @@ export async function saveSmsHistory(
   await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: withSettingsBaseline({
         ...currentSettings,
         sms: {
           ...currentSms,
           history,
         },
-      },
+      }, currentSettings),
     })
     .eq("id", context.centerId);
 

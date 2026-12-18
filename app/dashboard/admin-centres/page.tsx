@@ -23,6 +23,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { SeyaV2Access } from "@/components/admin/seya-v2-access";
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { publicUsageView } from "@/api/seya/openai-usage";
 import { normalizeModules } from "@/api/seya/v2/modules";
 import { formatEuro } from "@/lib/bookea-tarifs";
@@ -584,13 +585,13 @@ export default function AdminCentresPage() {
       const { error: updateError } = await supabase
         .from("centers")
         .update({
-          settings: {
+          settings: withSettingsBaseline({
             ...currentSettings,
             admin: {
               ...currentAdmin,
               isActive: nextActive,
             },
-          },
+          }, currentSettings),
           updated_at: new Date().toISOString(),
         })
         .eq("id", centerId);
@@ -876,7 +877,7 @@ export default function AdminCentresPage() {
           email: email || null,
           phone: phone || null,
           address_line1: address || null,
-          settings: {
+          settings: withSettingsBaseline({
             ...currentSettings,
             legal: {
               ...currentLegal,
@@ -893,7 +894,7 @@ export default function AdminCentresPage() {
                 email,
               },
             },
-          },
+          }, currentSettings),
           updated_at: new Date().toISOString(),
         })
         .eq("id", centerId);

@@ -1,6 +1,6 @@
 const {
   createServiceClient,
-  mergeCenterSmsSettings,
+  centerSmsWrite,
   parseCenterSmsSettings,
 } = require("./brevo");
 
@@ -110,9 +110,7 @@ module.exports = async function handler(req, res) {
 
     const { error: updateError } = await supabase
       .from("centers")
-      .update({
-        settings: mergeCenterSmsSettings(center.settings, { clientNotify }),
-      })
+      .update(centerSmsWrite(center.settings, { clientNotify }))
       .eq("id", center.id);
 
     if (updateError) {

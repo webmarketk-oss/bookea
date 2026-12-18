@@ -6,7 +6,7 @@ const {
   getBirthdayTemplate,
   isBirthdayToday,
   isCancelledStatus,
-  mergeCenterSmsSettings,
+  centerSmsWrite,
   nextBirthdaySendAt,
   normalizePhone,
   parseCenterSmsSettings,
@@ -198,7 +198,7 @@ async function handleBirthdayJob(res, payload, action) {
 
     await supabase
       .from("centers")
-      .update({ settings: mergeCenterSmsSettings(centerRow.settings, { jobs }) })
+      .update(centerSmsWrite(centerRow.settings, { jobs }))
       .eq("id", centerId);
 
     return res.status(200).json({ ok: true, cancelled, scheduled: false });
@@ -292,16 +292,14 @@ async function handleBirthdayJob(res, payload, action) {
 
     await supabase
       .from("centers")
-      .update({
-        settings: mergeCenterSmsSettings(centerRow.settings, {
+      .update(centerSmsWrite(centerRow.settings, {
           jobs,
           quota: {
             month: nextQuota.month,
             used: nextQuota.used,
             limit: nextQuota.limit,
           },
-        }),
-      })
+        }))
       .eq("id", centerId);
 
     return res.status(200).json({
@@ -332,7 +330,7 @@ async function handleBirthdayJob(res, payload, action) {
 
   await supabase
     .from("centers")
-    .update({ settings: mergeCenterSmsSettings(centerRow.settings, { jobs }) })
+    .update(centerSmsWrite(centerRow.settings, { jobs }))
     .eq("id", centerId);
 
   return res.status(200).json({
@@ -409,7 +407,7 @@ async function handleCampaignSchedule(res, payload, action) {
     );
     await supabase
       .from("centers")
-      .update({ settings: mergeCenterSmsSettings(centerRow.settings, { jobs }) })
+      .update(centerSmsWrite(centerRow.settings, { jobs }))
       .eq("id", centerId);
     return res.status(200).json({ ok: true, cancelled: true, campaignId });
   }
@@ -442,7 +440,7 @@ async function handleCampaignSchedule(res, payload, action) {
 
   await supabase
     .from("centers")
-    .update({ settings: mergeCenterSmsSettings(centerRow.settings, { jobs }) })
+    .update(centerSmsWrite(centerRow.settings, { jobs }))
     .eq("id", centerId);
 
   return res.status(200).json({
@@ -519,7 +517,7 @@ module.exports = async function handler(req, res) {
 
       await supabase
         .from("centers")
-        .update({ settings: mergeCenterSmsSettings(center?.settings, { jobs }) })
+        .update(centerSmsWrite(center?.settings, { jobs }))
         .eq("id", centerId);
 
       return res.status(200).json({ ok: true, cancelled });
@@ -553,7 +551,7 @@ module.exports = async function handler(req, res) {
 
         await supabase
           .from("centers")
-          .update({ settings: mergeCenterSmsSettings(center?.settings, { jobs }) })
+          .update(centerSmsWrite(center?.settings, { jobs }))
           .eq("id", appointment.center_id);
 
         return res.status(200).json({ ok: true, cancelled: true });
@@ -582,7 +580,7 @@ module.exports = async function handler(req, res) {
 
       await supabase
         .from("centers")
-        .update({ settings: mergeCenterSmsSettings(center?.settings, { jobs }) })
+        .update(centerSmsWrite(center?.settings, { jobs }))
         .eq("id", appointment.center_id);
 
       return res.status(200).json({ ok: true, updated });
@@ -713,9 +711,7 @@ module.exports = async function handler(req, res) {
 
     const { error: updateError } = await supabase
       .from("centers")
-      .update({
-        settings: mergeCenterSmsSettings(centerRow.settings, { jobs }),
-      })
+      .update(centerSmsWrite(centerRow.settings, { jobs }))
       .eq("id", appointment.center_id);
 
     if (updateError) {

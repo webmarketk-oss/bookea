@@ -1,3 +1,4 @@
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import {
   getActiveCenterContext,
   readActiveCenterId,
@@ -673,14 +674,14 @@ export async function savePublicCenterProfile(
     instagram_url: emptyToNull(nextSettings.center?.socialLinks?.instagram),
     facebook_url: emptyToNull(nextSettings.center?.socialLinks?.facebook),
     tiktok_url: emptyToNull(nextSettings.center?.socialLinks?.tiktok),
-    settings: {
+    settings: withSettingsBaseline({
       ...currentSettings,
       legal: {
         ...asRecord(currentSettings.legal),
         legalName: nextSettings.center?.legalName?.trim() || "",
       },
       public: publicSettings,
-    },
+    }, currentSettings),
     updated_at: new Date().toISOString(),
   };
 

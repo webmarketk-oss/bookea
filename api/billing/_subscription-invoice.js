@@ -152,7 +152,13 @@ async function markAlertInvoiced(supabase, centerId, alertId, receipt) {
   );
   const { error } = await supabase
     .from("centers")
-    .update({ settings: { ...settings, adminAlerts }, updated_at: new Date().toISOString() })
+    .update({
+      settings: require("../seya/guard-center-update").withSettingsBaseline(
+        { ...settings, adminAlerts },
+        settings,
+      ),
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", centerId);
   if (error) {
     throw error;

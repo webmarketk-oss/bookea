@@ -8,7 +8,7 @@ const { loadTableConversationRows, readsFromTable } = require("./conversation-so
 const { keepFilledSeya } = require("./settings-patch");
 const { rememberSeyaChange } = require("./settings-history");
 const { applySeyaBlockProtection } = require("./protect-quota");
-const { preserveCenterSettings } = require("./guard-center-update");
+const { deepDiff, preserveCenterSettings, withSettingsPatch } = require("./guard-center-update");
 const { foldCenterUsage } = require("./openai-usage");
 
 function asRecord(value) {
@@ -337,6 +337,17 @@ function quotaUntouched(snapshot, next) {
   return stableStringify(snapshot?.seyaQuota) === stableStringify(next?.seyaQuota);
 }
 
+function declareSettingsPatch(snapshot, mutated, persisted) {
+  if (!snapshot || typeof snapshot !== "object" || !persisted || typeof persisted !== "object") {
+    return persisted;
+  }
+  const patch = deepDiff(asRecord(snapshot), asRecord(mutated));
+  if (quotaUntouched(snapshot, mutated)) {
+    delete patch.seyaQuota;
+  }
+  return withSettingsPatch(persisted, patch);
+}
+
 function withQuota(settings, quota, present) {
   const next = { ...asRecord(settings) };
   if (present) {
@@ -371,12 +382,14 @@ async function keepUnchangedQuota(supabase, id, snapshot, nextSettings) {
 }
 
 async function writeSettingsById(supabase, id, nextSettings, snapshot, options = {}) {
+  const mutated = nextSettings;
   nextSettings = await keepUnchangedQuota(
     supabase,
     id,
     snapshot == null ? nextSettings : snapshot,
     nextSettings,
   );
+  declareSettingsPatch(snapshot, mutated, nextSettings);
   const updatedAt = options.updatedAt ? String(options.updatedAt) : "";
   const patch = updatedAt
     ? { settings: nextSettings, updated_at: new Date().toISOString() }
@@ -444,12 +457,14 @@ async function writeSettingsById(supabase, id, nextSettings, snapshot, options =
 }
 
 async function writeSettingsCas(supabase, id, nextSettings, currentSettings) {
+  const mutated = nextSettings;
   nextSettings = await keepUnchangedQuota(
     supabase,
     id,
     currentSettings,
     nextSettings,
   );
+  declareSettingsPatch(currentSettings, mutated, nextSettings);
   const afterId = supabase
     .from("centers")
     .update({ settings: nextSettings })
@@ -492,14 +507,14 @@ async function writeSettingsCas(supabase, id, nextSettings, currentSettings) {
         : await query;
   } catch (error) {
     if (isJsonFilterUnsupported(error)) {
-      return writeSettingsBlind(supabase, id, nextSettings);
+      return writeSettingsBlind(supabase, id, nextSettings, currentSettings);
     }
     return { ok: false, error, retryable: false, cas: false };
   }
 
   if (result?.error) {
     if (isJsonFilterUnsupported(result.error)) {
-      return writeSettingsBlind(supabase, id, nextSettings);
+      return writeSettingsBlind(supabase, id, nextSettings, currentSettings);
     }
     return { ok: false, error: result.error, retryable: false, cas: false };
   }
@@ -518,7 +533,10 @@ async function writeSettingsCas(supabase, id, nextSettings, currentSettings) {
   return { ok: false, error: null, retryable: true, cas: true };
 }
 
-async function writeSettingsBlind(supabase, id, nextSettings) {
+async function writeSettingsBlind(supabase, id, nextSettings, baseline) {
+  if (baseline && typeof baseline === "object") {
+    declareSettingsPatch(baseline, nextSettings, nextSettings);
+  }
   const blind = supabase
     .from("centers")
     .update({ settings: nextSettings })

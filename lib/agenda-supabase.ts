@@ -1,3 +1,4 @@
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { cabins, cabinVisuals, practitioners } from "@/lib/agenda-data";
 import {
   applyPositionedAppointmentStatus,
@@ -1277,7 +1278,7 @@ async function patchRoomEquipment(
   const { error: updateError } = await supabase
     .from("centers")
     .update({
-      settings: settingsWithRememberedHours(centerId, {
+      settings: withSettingsBaseline(settingsWithRememberedHours(centerId, {
         ...currentSettings,
         agenda: {
           ...currentAgenda,
@@ -1286,7 +1287,7 @@ async function patchRoomEquipment(
             ...patch,
           },
         },
-      }),
+      }), currentSettings),
     })
     .eq("id", centerId);
 

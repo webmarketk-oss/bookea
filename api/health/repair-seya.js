@@ -178,13 +178,13 @@ async function repairCenter(supabase, center) {
   const { error: updateError } = await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: require("../seya/guard-center-update").withSettingsBaseline({
         ...settings,
         seya: {
           ...seya,
           conversations: after,
         },
-      },
+      }, settings),
     })
     .eq("id", center.id);
 

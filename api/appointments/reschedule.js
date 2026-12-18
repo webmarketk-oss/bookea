@@ -19,7 +19,7 @@ const {
 } = require("./service");
 const {
   isAppointmentReminderKind,
-  mergeCenterSmsSettings,
+  centerSmsWrite,
   parseCenterSmsSettings,
   reminderHoursForKind,
   reminderSendAt,
@@ -363,7 +363,7 @@ async function rescheduleSmsJobs(supabase, appointment) {
 
   await supabase
     .from("centers")
-    .update({ settings: mergeCenterSmsSettings(center.settings, { jobs }) })
+    .update(centerSmsWrite(center.settings, { jobs }))
     .eq("id", appointment.center_id);
 }
 

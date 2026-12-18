@@ -1,3 +1,4 @@
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { getActiveCenterContext } from "@/lib/center-access";
 import { createClient } from "@/lib/supabase";
 
@@ -184,13 +185,13 @@ export async function saveCenterHours(hours: CenterDayHours[]) {
   const { data: updated, error: updateError } = await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: withSettingsBaseline({
         ...currentSettings,
         agenda: {
           ...currentAgenda,
           hours: nextHours,
         },
-      },
+      }, currentSettings),
     })
     .eq("id", context.centerId)
     .select("id")

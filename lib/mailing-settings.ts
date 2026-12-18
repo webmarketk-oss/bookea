@@ -1,3 +1,4 @@
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { getActiveCenterContext } from "@/lib/center-access";
 import { normalizeLeadStatus } from "@/lib/lead-statuses";
 import { createClient } from "@/lib/supabase";
@@ -158,7 +159,7 @@ export async function persistMailingWorkspace(
   await supabase
     .from("centers")
     .update({
-      settings: {
+      settings: withSettingsBaseline({
         ...currentSettings,
         mailing: {
           ...currentMailing,
@@ -167,7 +168,7 @@ export async function persistMailingWorkspace(
           ),
           campaigns: (next.campaigns ?? loadMailingCampaigns(centerId)).slice(0, 40),
         },
-      },
+      }, currentSettings),
     })
     .eq("id", centerId);
 }

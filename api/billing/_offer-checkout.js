@@ -63,10 +63,16 @@ async function loadCenter(supabase, centerId) {
   return data;
 }
 
-async function saveSettings(supabase, centerId, settings) {
+async function saveSettings(supabase, centerId, settings, baseline) {
   const { error } = await supabase
     .from("centers")
-    .update({ settings, updated_at: new Date().toISOString() })
+    .update({
+      settings: require("../seya/guard-center-update").withSettingsBaseline(
+        settings,
+        baseline && typeof baseline === "object" ? baseline : {},
+      ),
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", centerId);
   if (error) {
     throw error;
@@ -144,7 +150,7 @@ async function startOfferCheckout(supabase, { centerId, request, baseUrl }) {
       { sessionId: session.id, createdAt: new Date().toISOString() },
       ...asArray(latest.pendingCheckouts).filter((item) => item?.sessionId !== session.id),
     ].slice(0, PENDING_LIMIT),
-  });
+  }, latest);
   return String(session.url || "");
 }
 
@@ -170,9 +176,9 @@ async function activatePaidCheckout(supabase, session) {
       alertId,
       readSmsQuota,
     });
-    await saveSettings(supabase, centerId, { ...applied.settings, pendingCheckouts });
+    await saveSettings(supabase, centerId, { ...applied.settings, pendingCheckouts }, settings);
   } else if (pendingCheckouts.length !== asArray(settings.pendingCheckouts).length) {
-    await saveSettings(supabase, centerId, { ...settings, pendingCheckouts });
+    await saveSettings(supabase, centerId, { ...settings, pendingCheckouts }, settings);
   }
   const invoice = await invoiceCenterAlert(supabase, { centerId, alertId });
   return { centerId, offer, invoice };
@@ -221,7 +227,7 @@ async function syncPendingCheckouts(supabase, center, now = Date.now()) {
       pendingCheckouts: asArray(latest.pendingCheckouts).filter(
         (item) => !expired.includes(item?.sessionId),
       ),
-    });
+    }, latest);
   }
   return results;
 }

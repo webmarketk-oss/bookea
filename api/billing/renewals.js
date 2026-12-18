@@ -125,21 +125,22 @@ async function processCenter(supabase, center, now) {
   }
   const latest = asRecord(data.settings);
   const currentAlerts = Array.isArray(latest.adminAlerts) ? latest.adminAlerts : [];
+  const nextSettings = applyExpiredPolicy({
+    ...latest,
+    renewalNotices: appendRenewalNotices(latest.renewalNotices, doneKeys),
+    ...(alerts.length > 0
+      ? {
+          adminAlerts: [...alerts, ...currentAlerts].slice(
+            0,
+            ADMIN_ALERTS_LIMIT,
+          ),
+        }
+      : {}),
+  }, now);
   const { data: written, error: updateError } = await supabase
     .from("centers")
     .update({
-      settings: applyExpiredPolicy({
-        ...latest,
-        renewalNotices: appendRenewalNotices(latest.renewalNotices, doneKeys),
-        ...(alerts.length > 0
-          ? {
-              adminAlerts: [...alerts, ...currentAlerts].slice(
-                0,
-                ADMIN_ALERTS_LIMIT,
-              ),
-            }
-          : {}),
-      }, now),
+      settings: require("../seya/guard-center-update").withSettingsBaseline(nextSettings, latest),
     })
     .eq("id", center.id)
     .eq("updated_at", data?.updated_at)

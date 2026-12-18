@@ -159,7 +159,12 @@ module.exports = async function handler(req, res) {
     });
     const { error: writeError } = await supabase
       .from("centers")
-      .update({ settings: nextSettings })
+      .update({
+        settings: require("../seya/guard-center-update").withSettingsBaseline(
+          nextSettings,
+          center.settings,
+        ),
+      })
       .eq("id", center.id);
     if (writeError) {
       throw new Error(writeError.message);

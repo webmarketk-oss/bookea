@@ -1,3 +1,4 @@
+import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { getActiveCenterContext } from "@/lib/center-access";
 import { createClient } from "@/lib/supabase";
 
@@ -46,7 +47,7 @@ export async function saveLeadOfferRoutes(routes: LeadOfferRoute[]) {
   const next = cleanRoutes(routes);
   const { data, error } = await supabase
     .from("centers")
-    .update({ settings: { ...settings, leadOfferRoutes: next } })
+    .update({ settings: withSettingsBaseline({ ...settings, leadOfferRoutes: next }, settings) })
     .eq("id", centerId)
     .select("id")
     .maybeSingle();
