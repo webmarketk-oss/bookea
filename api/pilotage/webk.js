@@ -44,21 +44,27 @@ function isoDay(value) {
   return raw;
 }
 
+function isMissingPilotage(message) {
+  return /webk_pilotage|min_rdv_48h|schema cache|PGRST202|PGRST205/i.test(message || "");
+}
+
+async function rpcWithRetry(supabase, name) {
+  const first = await supabase.rpc(name);
+  if (!first.error || isMissingPilotage(first.error.message)) {
+    return first;
+  }
+  return supabase.rpc(name);
+}
+
 async function readDashboard(supabase) {
   const since = new Date();
   const [
     { data: centers, error: centersError },
-    countsResult,
-    rdvResult,
     thresholdsResult,
     actionsResult,
     campaignsResult,
-    leadAxesResult,
-    rdvAxesResult,
   ] = await Promise.all([
     supabase.from("centers").select("id,name,city,admin:settings->admin").order("name"),
-    supabase.rpc("webk_pilotage_counts"),
-    supabase.rpc("webk_pilotage_rdv_counts"),
     supabase.from("webk_pilotage_thresholds").select("center_id,min_leads_48h,min_rdv_48h"),
     supabase
       .from("webk_pilotage_actions")
@@ -66,9 +72,13 @@ async function readDashboard(supabase) {
       .order("acted_on", { ascending: false })
       .order("created_at", { ascending: false }),
     supabase.from("campaigns").select("center_id,name").eq("is_active", true),
-    supabase.rpc("webk_pilotage_lead_axes"),
-    supabase.rpc("webk_pilotage_rdv_axes"),
   ]);
+  const countsResult = await rpcWithRetry(supabase, "webk_pilotage_counts");
+  const rdvResult = await rpcWithRetry(supabase, "webk_pilotage_rdv_counts");
+  const leadAxesResult = await rpcWithRetry(supabase, "webk_pilotage_lead_axes");
+  const rdvAxesResult = leadAxesResult.error
+    ? { data: [], error: leadAxesResult.error }
+    : await rpcWithRetry(supabase, "webk_pilotage_rdv_axes");
 
   if (centersError) {
     throw new Error(centersError.message);
@@ -101,16 +111,6 @@ async function readDashboard(supabase) {
     }
   }
   const axesReady = !leadAxesResult.error && !rdvAxesResult.error;
-  if (!axesReady) {
-    const missing = /webk_pilotage_lead_axes|webk_pilotage_rdv_axes|schema cache|PGRST202/i.test(
-      `${leadAxesResult.error?.message || ""} ${rdvAxesResult.error?.message || ""}`,
-    );
-    if (!missing) {
-      const error = new Error("Les axes n’ont pas pu être lus.");
-      error.status = 500;
-      throw error;
-    }
-  }
 
   const mapAxis = (row, kind) => ({
     centerId: row.center_id,

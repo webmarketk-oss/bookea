@@ -476,7 +476,11 @@ export default function StatisticsPage() {
     revenue: 0,
     trend: "0%",
   };
-  const organicTop = servicePerformance[0];
+  const organicPerformance = useMemo(
+    () => buildServicePerformance(organicAppointments, campaignLeads),
+    [campaignLeads, organicAppointments],
+  );
+  const organicTop = organicBookings ? organicPerformance[0] : null;
   const organicRows = [
     {
       label: "Réservations organiques",
@@ -490,7 +494,7 @@ export default function StatisticsPage() {
       value: organicTop?.name || "Aucune",
       sub: "Soin le plus réservé sans relance commerciale",
       percent: organicTop
-        ? ratio(organicTop.reservations, Math.max(appointments.length, 1))
+        ? ratio(organicTop.reservations, Math.max(organicBookings, 1))
         : 0,
       progressLabel: organicTop
         ? `${organicTop.reservations} réservation${organicTop.reservations > 1 ? "s" : ""}`
@@ -882,6 +886,11 @@ export default function StatisticsPage() {
           icon={<Euro className="h-6 w-6 text-emerald-600" />}
         >
           <YearlyTtcChart invoices={invoices} />
+          {invoices.length > 0 ? (
+            <p className="mt-3 text-xs font-medium text-slate-500">
+              Comparez les années avec les pastilles. Une année masquée disparaît de la courbe.
+            </p>
+          ) : null}
         </Panel>
 
         {yearlyLeads.length > 0 ? (

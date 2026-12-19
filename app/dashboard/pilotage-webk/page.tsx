@@ -573,6 +573,7 @@ export default function PilotageWebkPage() {
     }
     let response = await fetch("/api/pilotage/webk", { headers });
     if (response.status >= 500) {
+      await new Promise((resolve) => window.setTimeout(resolve, 800));
       response = await fetch("/api/pilotage/webk", { headers: await authHeaders() });
     }
     if (response.status === 401 || response.status === 403) {
@@ -806,9 +807,16 @@ export default function PilotageWebkPage() {
         </header>
 
         {error ? (
-          <p className="rounded-2xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
-            {error}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-100 bg-rose-50 px-4 py-3">
+            <p className="text-sm font-semibold text-rose-700">{error}</p>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-rose-700"
+            >
+              Réessayer
+            </button>
+          </div>
         ) : null}
 
         <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">

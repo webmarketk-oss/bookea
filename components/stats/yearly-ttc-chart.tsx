@@ -78,6 +78,16 @@ export function YearlyTtcChart({ invoices }: { invoices: BillingInvoice[] }) {
     );
   }
 
+  if (invoices.length === 0) {
+    return (
+      <p className="rounded-xl bg-slate-50 p-5 text-sm font-medium text-slate-500">
+        Aucune facture TTC enregistrée. La courbe annuelle et la comparaison entre années
+        s’affichent dès qu’une facture finale ou un avoir est enregistré. Le chiffre
+        d’affaires CRM reste visible dans les indicateurs ci-dessus.
+      </p>
+    );
+  }
+
   return (
     <div>
       <div className="mb-5 flex flex-wrap justify-end gap-2">
