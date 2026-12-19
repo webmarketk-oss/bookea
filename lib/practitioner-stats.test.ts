@@ -103,14 +103,14 @@ test("les stats praticienne mesurent transfo, RDV posé et présentiel", () => {
   assert.equal(camille?.rdvLeads, 2);
   assert.equal(camille?.rdvRate, 67);
   assert.equal(camille?.sold, 1);
-  assert.equal(camille?.conversionRate, 33);
+  assert.equal(camille?.conversionRate, 100);
   assert.equal(marie?.appointments, 1);
   assert.equal(marie?.attendanceRate, 100);
   assert.equal(marie?.conversionRate, 0);
   assert.equal(marie?.rdvRate, 100);
 });
 
-test("les devis et factures praticienne ne comptent que les ventes de plus de 100 €", () => {
+test("les devis CRM comptent uniquement le statut Devis, les factures restent au-dessus de 100 €", () => {
   const rows = buildPractitionerStats(
     [],
     [
@@ -160,18 +160,18 @@ test("les devis et factures praticienne ne comptent que les ventes de plus de 10
   );
 
   const camille = rows.find((row) => row.id === "camille");
-  assert.equal(camille?.devis, 1);
+  assert.equal(camille?.devis, 2);
   assert.equal(camille?.invoices, 1);
 });
 
-test("un devis CRM et un devis facturation du même lead ne se comptent qu'une fois", () => {
+test("un devis facturation sans statut CRM Devis n'ajoute pas de devis commercial", () => {
   const rows = buildPractitionerStats(
     [],
     [
       lead({
         id: "same",
         commercial: "Camille",
-        status: "Devis",
+        status: "RDV pris",
         dealAmount: 220,
         email: "same@test.fr",
       }),
@@ -194,7 +194,7 @@ test("un devis CRM et un devis facturation du même lead ne se comptent qu'une f
     ],
   );
 
-  assert.equal(rows.find((row) => row.id === "camille")?.devis, 1);
+  assert.equal(rows.find((row) => row.id === "camille")?.devis, 0);
 });
 
 test("une facture sans lead attribué n'invente pas de praticien", () => {
@@ -323,7 +323,7 @@ test("le résumé équipe agrège les taux de l'onglet stats équipes", () => {
 
   assert.equal(summary.appointments, 2);
   assert.equal(summary.attendanceRate, 50);
-  assert.equal(summary.conversionRate, 50);
+  assert.equal(summary.conversionRate, 100);
   assert.equal(summary.rdvRate, 50);
 });
 
@@ -360,7 +360,7 @@ test("le détail SQL se rattache à l'équipe et calcule les mêmes taux", () =>
   const camille = rows.find((row) => row.id === "camille");
   assert.equal(camille?.leads, 4);
   assert.equal(camille?.rdvRate, 50);
-  assert.equal(camille?.conversionRate, 25);
+  assert.equal(camille?.conversionRate, 100);
   assert.equal(camille?.attendanceRate, 50);
   assert.equal(rows.some((row) => row.name === "Marie L." && row.leads === 0), true);
   assert.equal(rows.some((row) => row.name === "Inconnue"), true);

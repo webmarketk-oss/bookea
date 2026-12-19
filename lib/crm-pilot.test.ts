@@ -66,6 +66,7 @@ describe("pagination CRM pilote", () => {
     const follow = expandCrmStatuses("À relancer", []);
     assert.ok(follow?.includes("Nouveau"));
     assert.ok(follow?.includes("À relancer"));
+    assert.ok(follow?.includes("Message WhatsApp envoyé"));
     assert.equal(createdFloorForStatus("À relancer", "2026-12-15"), "2026-10-01");
     assert.equal(createdFloorForStatus("Nouveau", "2026-12-15"), null);
     assert.deepEqual(quickCreatedRange("Aujourd'hui", "2026-12-15"), {

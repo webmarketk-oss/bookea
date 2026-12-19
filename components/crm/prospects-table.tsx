@@ -52,7 +52,7 @@ import {
 
 interface ProspectsTableProps {
   leads: Lead[];
-  sortBy?: "created" | "updated";
+  sortBy?: "created" | "updated" | "followup";
   selectedLead: Lead;
   isLeadDetailsOpen?: boolean;
   onSelectLead: (lead: Lead) => void;
@@ -185,9 +185,33 @@ export default function ProspectsTable({
     setPageSize(readPageSize());
   }, []);
 
+  const usingRemote = Boolean(remotePage);
   const sortedLeads = leads
     .map((lead, index) => ({ lead, index }))
     .sort((current, next) => {
+      if (sortBy === "followup") {
+        if (usingRemote) {
+          return current.index - next.index;
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const currentDue = Boolean(
+          current.lead.reminderDate && current.lead.reminderDate <= today,
+        );
+        const nextDue = Boolean(
+          next.lead.reminderDate && next.lead.reminderDate <= today,
+        );
+        if (currentDue !== nextDue) {
+          return currentDue ? -1 : 1;
+        }
+        if (currentDue && nextDue) {
+          const dueDiff = String(current.lead.reminderDate).localeCompare(
+            String(next.lead.reminderDate),
+          );
+          if (dueDiff !== 0) {
+            return dueDiff;
+          }
+        }
+      }
       const stamp = sortBy === "updated" ? leadUpdatedStamp : leadCreatedStamp;
       const dateDiff = stamp(current.lead).localeCompare(stamp(next.lead));
       if (dateDiff !== 0) {
@@ -199,7 +223,6 @@ export default function ProspectsTable({
 
   const pageKey = `${resetKey}|${sortBy}|${dateSort}|${pageSize}`;
   const [pageState, setPageState] = useState({ key: pageKey, page: 0 });
-  const usingRemote = Boolean(remotePage);
   const activePageSize = usingRemote ? remotePage?.pageSize || pageSize : pageSize;
   const pagerTotal = usingRemote ? remotePage?.total || 0 : sortedLeads.length;
   const pageCount = Math.max(1, Math.ceil(pagerTotal / activePageSize));

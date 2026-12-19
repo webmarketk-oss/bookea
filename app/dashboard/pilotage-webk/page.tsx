@@ -566,7 +566,15 @@ export default function PilotageWebkPage() {
     }
     setLoading(true);
     setError("");
-    const response = await fetch("/api/pilotage/webk", { headers: await authHeaders() });
+    let headers = await authHeaders();
+    if (!headers.Authorization) {
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      headers = await authHeaders();
+    }
+    let response = await fetch("/api/pilotage/webk", { headers });
+    if (response.status >= 500) {
+      response = await fetch("/api/pilotage/webk", { headers: await authHeaders() });
+    }
     if (response.status === 401 || response.status === 403) {
       setDenied(true);
       setCenters([]);

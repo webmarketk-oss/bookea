@@ -467,6 +467,7 @@ export default function CenterSettingsPage() {
             service.cabins ?? "Toutes",
             cabinNamesRef.current,
           ),
+          practitioners: String(service.practitioners || "Toutes"),
           depositAmount: Number(service.depositAmount) || 0,
           depositMode: service.depositMode === "percent" ? "percent" : "fixed",
           depositPercent: Number(service.depositPercent) || 0,
@@ -698,11 +699,16 @@ export default function CenterSettingsPage() {
     key: K,
     value: Service[K],
   ) => {
-    setServices((current) =>
-      current.map((service) =>
-        service.id === id ? { ...service, [key]: value } : service,
-      ),
+    const next = services.map((service) =>
+      service.id === id ? { ...service, [key]: value } : service,
     );
+    setServices(next);
+    if (key === "practitioners" || key === "cabins") {
+      void persistProfile(
+        { services: sortServicesByCategory(next, categoryOptions) },
+        "Attribution enregistrée.",
+      ).catch((error) => showNotice(publicSaveErrorMessage(error), true));
+    }
   };
 
   const moveService = (id: number, direction: -1 | 1) => {

@@ -40,6 +40,9 @@
     "api/seya/whatsapp.js": {
       "maxDuration": 30
     },
+    "api/pilotage/webk.js": {
+      "maxDuration": 30
+    },
     "api/seya/agent-settings.js": {
       "maxDuration": 15
     },

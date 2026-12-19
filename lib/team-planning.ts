@@ -686,11 +686,14 @@ export async function loadTeamPlanning(centerId?: string) {
   const resolvedId =
     String(centerId || "").trim() || (await getActiveCenterContext()).centerId;
   const supabase = createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("centers")
     .select("settings")
     .eq("id", resolvedId)
     .maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
   const remote = parseTeamPlanning(
     asRecord(asRecord(data?.settings).agenda).team,
   );

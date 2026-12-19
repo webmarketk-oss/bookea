@@ -15,7 +15,7 @@ function parseInvoiceDate(value: string) {
   }
 
   const iso = value.slice(0, 10).split("-").map(Number);
-  if (iso.length === 3 && iso[0] && iso[1]) {
+  if (iso.length === 3 && iso[0] > 31 && iso[1] >= 1 && iso[1] <= 12) {
     return { year: iso[0], month: iso[1] - 1 };
   }
 

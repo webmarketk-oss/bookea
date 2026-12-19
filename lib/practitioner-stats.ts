@@ -204,7 +204,7 @@ export function buildPractitionerStats(
       row.sold += 1;
       row.revenue += Number(lead.dealAmount) || 0;
     }
-    if (lead.status === "Devis" && isSaleOverMinimum(lead.dealAmount)) {
+    if (lead.status === "Devis") {
       row.devis += 1;
     }
   }
@@ -243,13 +243,6 @@ export function buildPractitionerStats(
     }
   }
 
-  const countedDevisLeads = new Set<string>();
-  for (const lead of leads) {
-    if (lead.status === "Devis" && isSaleOverMinimum(lead.dealAmount)) {
-      countedDevisLeads.add(lead.id);
-    }
-  }
-
   for (const invoice of invoices) {
     if (invoice.status === "Annulée" || !isSaleOverMinimum(invoice.total)) {
       continue;
@@ -270,12 +263,6 @@ export function buildPractitionerStats(
           "bg-slate-400",
         );
 
-    if (
-      invoice.type === "Devis" &&
-      !(lead && countedDevisLeads.has(lead.id))
-    ) {
-      row.devis += 1;
-    }
     if (invoice.type === "Facture finale") {
       row.invoices += 1;
     }
@@ -285,7 +272,7 @@ export function buildPractitionerStats(
     .map((row) => ({
       ...row,
       rdvRate: ratio(row.rdvLeads, row.leads),
-      conversionRate: ratio(row.sold, row.leads),
+      conversionRate: ratio(row.sold, row.honored),
       attendanceRate: ratio(row.honored, row.pastAppointments),
     }))
     .filter(
@@ -373,7 +360,7 @@ export function practitionerRowsFromSummary(
     .map((row) => ({
       ...row,
       rdvRate: ratio(row.rdvLeads, row.leads),
-      conversionRate: ratio(row.sold, row.leads),
+      conversionRate: ratio(row.sold, row.honored),
       attendanceRate: ratio(row.honored, row.pastAppointments),
     }))
     .filter(
@@ -412,7 +399,7 @@ export function summarizePractitionerStats(rows: PractitionerStatRow[]) {
     honored,
     revenue,
     rdvRate: ratio(rdvLeads, leads),
-    conversionRate: ratio(sold, leads),
+    conversionRate: ratio(sold, honored),
     attendanceRate: ratio(honored, pastAppointments),
   };
 }

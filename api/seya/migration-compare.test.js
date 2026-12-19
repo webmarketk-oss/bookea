@@ -192,6 +192,12 @@ test("les options de filtre CRM lisent les libellés du centre entier", () => {
   assert.equal(/recall_date desc/.test(order), false);
   assert.match(order, /f\.created_at end desc nulls last/);
   assert.equal(/\bupdate\s+public\.leads\b/.test(order), false);
+  const follow = source("supabase/migrations/0024_followup_stats_period.sql");
+  assert.match(follow, /p_sort = 'followup'/);
+  assert.match(follow, /Message WhatsApp envoyé/);
+  assert.match(follow, /Non renseignée/);
+  assert.equal(/\bupdate\s+public\.leads\b/.test(follow), false);
+  assert.equal(/recall_date desc/.test(follow), false);
 });
 
 test("les trois lectures restent éteintes tant que les fonctions sont absentes", () => {

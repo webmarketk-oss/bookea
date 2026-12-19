@@ -232,8 +232,16 @@ async function handler(req, res) {
       return res.status(viewer.status).json({ ok: false });
     }
     if (req.method === "GET") {
-      const dashboard = await readDashboard(supabase);
-      return res.status(200).json(dashboard);
+      try {
+        const dashboard = await readDashboard(supabase);
+        return res.status(200).json(dashboard);
+      } catch (firstError) {
+        if (Number(firstError?.status) === 503) {
+          throw firstError;
+        }
+        const dashboard = await readDashboard(supabase);
+        return res.status(200).json(dashboard);
+      }
     }
     if (req.method !== "POST") {
       return res.status(405).json({ ok: false });

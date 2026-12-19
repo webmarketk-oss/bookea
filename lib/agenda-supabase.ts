@@ -224,8 +224,7 @@ export async function persistCrmAppointment(appointment: Appointment) {
   const positioned = prepareAgendaAppointment(appointment);
 
   if (isPersistedAppointmentId(positioned.id)) {
-    await updateCrmAppointment(positioned);
-    return positioned;
+    return updateCrmAppointment(positioned);
   }
 
   return createCrmAppointment(positioned);
@@ -306,19 +305,45 @@ export async function updateCrmAppointment(appointment: Appointment) {
   const positioned = prepareAgendaAppointment(appointment);
   const links = await ensureAppointmentLinks(supabase, positioned);
   const moveHistory = await appointmentMoveHistoryFields(supabase, positioned);
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("appointments")
     .update({
       ...toAppointmentFields(positioned, links),
       ...moveHistory.fields,
     })
-    .eq("id", positioned.id);
+    .eq("id", positioned.id)
+    .select(
+      `
+        id,
+        center_id,
+        client_id,
+        lead_id,
+        service_id,
+        room_id,
+        practitioner_id,
+        appointment_date,
+        starts_at,
+        duration_minutes,
+        status,
+        origin,
+        notes,
+        clients(first_name,last_name,phone,email),
+        services(name),
+        rooms(name),
+        practitioners(first_name,last_name)
+      `,
+    )
+    .single();
 
   if (error) {
     throw new Error(error.message);
   }
+  const saved = withSavedAppointmentIdentity(
+    toAppointment(data as unknown as AppointmentRow),
+    positioned,
+  );
   if (!isBookableAppointment(positioned)) {
-    return;
+    return saved;
   }
   const previous = moveHistory.previous;
   const nextStatus = toAppointmentStatusValue(positioned.status);
@@ -331,6 +356,7 @@ export async function updateCrmAppointment(appointment: Appointment) {
   if (!previous || slotChanged || statusChanged) {
     notifyAppointmentAutomation(supabase, links.centerId, links.leadId, positioned.id);
   }
+  return saved;
 }
 
 export async function deleteCrmAppointment(appointmentId: string) {
@@ -915,10 +941,11 @@ async function ensureAppointmentService(
     .select("id")
     .eq("center_id", centerId)
     .eq("name", normalizedName)
-    .maybeSingle();
+    .limit(1);
 
   if (existingError) throw new Error(existingError.message);
-  if (existing?.id) return existing.id as string;
+  const existingId = Array.isArray(existing) ? existing[0]?.id : null;
+  if (existingId) return existingId as string;
 
   const { data, error } = await supabase
     .from("services")
@@ -1080,7 +1107,10 @@ function withSavedAppointmentIdentity(
     email: original.email || saved.email,
     kind: original.kind ?? saved.kind,
     birthDate: original.birthDate || saved.birthDate,
-    treatment: original.treatment.trim() || saved.treatment,
+    treatment:
+      saved.treatment.trim() && saved.treatment !== "Soin à préciser"
+        ? saved.treatment
+        : original.treatment.trim() || saved.treatment,
     clientId: saved.clientId || original.clientId,
     source: original.source || saved.source,
   });
@@ -1140,10 +1170,20 @@ function toAppointment(row: AppointmentRow): Appointment {
     start: row.starts_at.slice(0, 5),
     duration: row.duration_minutes,
     status: fromAppointmentStatusValue(row.status),
-    source: row.origin === "client" ? "Client" : row.origin === "seya" ? "Seya" : "Prospect",
+    source: appointmentSourceFromOrigin(row.origin),
     kind,
     notes,
   };
+}
+
+function appointmentSourceFromOrigin(origin: string): Appointment["source"] {
+  const value = String(origin || "").trim().toLowerCase();
+  if (value === "client") return "Client";
+  if (value === "seya") return "Seya";
+  if (value === "organique" || value === "public_bookea" || value === "public") {
+    return "Organique";
+  }
+  return "Prospect";
 }
 
 function toAppointmentStatusValue(status: AppointmentStatus) {

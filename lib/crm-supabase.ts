@@ -290,7 +290,7 @@ export type NewCrmLeadInput = {
   skipReload?: boolean;
 };
 
-const sourceFallback: LeadSource = "Organique";
+const sourceFallback: LeadSource = "Non renseignée";
 
 let crmWriteQueue: Promise<unknown> = Promise.resolve();
 
@@ -457,7 +457,7 @@ export async function loadCrmLeadPage(input: {
   rdvTo?: string | null;
   today: string;
   timeZone: string;
-  sortBy?: "created" | "updated";
+  sortBy?: "created" | "updated" | "followup";
 }): Promise<{ center: CrmCenterContext; leads: Lead[]; total: number }> {
   const supabase = createClient();
   const context = await getCrmCenterContext(supabase);
@@ -475,7 +475,12 @@ export async function loadCrmLeadPage(input: {
     p_rdv_to: input.rdvTo || null,
     p_today: input.today,
     p_timezone: input.timeZone || "Europe/Paris",
-    p_sort: input.sortBy === "updated" ? "updated" : "created",
+    p_sort:
+      input.sortBy === "updated"
+        ? "updated"
+        : input.sortBy === "followup"
+          ? "followup"
+          : "created",
   });
   if (error) {
     throw new Error(error.message);
@@ -524,7 +529,7 @@ export async function loadCrmLeadSearch(input: {
   rdvTo?: string | null;
   today: string;
   timeZone: string;
-  sortBy?: "created" | "updated";
+  sortBy?: "created" | "updated" | "followup";
   search?: string;
   sources?: string[];
   campaigns?: string[];
@@ -551,7 +556,12 @@ export async function loadCrmLeadSearch(input: {
     p_rdv_to: input.rdvTo || null,
     p_today: input.today,
     p_timezone: input.timeZone || "Europe/Paris",
-    p_sort: input.sortBy === "updated" ? "updated" : "created",
+    p_sort:
+      input.sortBy === "updated"
+        ? "updated"
+        : input.sortBy === "followup"
+          ? "followup"
+          : "created",
     p_search: String(input.search || "").trim() || null,
     p_sources: textList(input.sources),
     p_campaigns: textList(input.campaigns),
@@ -663,17 +673,19 @@ export async function loadLeadIdentities(centerId: string) {
   const rows = await fetchAllRows<{
     id: string;
     created_at: string;
+    status: string | null;
     clients: { phone?: string | null; email?: string | null } | { phone?: string | null; email?: string | null }[] | null;
   }>((start, end) =>
     supabase
       .from("leads")
-      .select("id,created_at,clients(phone,email)")
+      .select("id,created_at,status,clients(phone,email)")
       .eq("center_id", centerId)
       .order("id", { ascending: true })
       .range(start, end) as PromiseLike<{
       data: Array<{
         id: string;
         created_at: string;
+        status: string | null;
         clients: { phone?: string | null; email?: string | null } | { phone?: string | null; email?: string | null }[] | null;
       }> | null;
       error: { message: string } | null;
@@ -686,6 +698,7 @@ export async function loadLeadIdentities(centerId: string) {
       phone: client?.phone || "",
       email: client?.email || "",
       createdAt: row.created_at,
+      status: row.status || "",
     };
   });
 }
@@ -3307,14 +3320,33 @@ function isVisibleCrmClientRow(row: ClientRow) {
   }
 
   const leads = row.leads ?? [];
+  const appointments = (row.appointments ?? []).filter((appointment) =>
+    belongsOnClientFiche({
+      treatment: relationObject(appointment.services)?.name,
+      notes: appointment.notes,
+    }),
+  );
+  const invoices = row.invoices ?? [];
+  const documents = row.documents ?? [];
 
   if (leads.length === 0) {
     return true;
   }
 
-  return leads.some((lead) =>
-    ["Vendu", "Client converti", "Client"].includes(lead.status ?? ""),
-  );
+  if (
+    leads.some((lead) =>
+      ["Vendu", "Client converti", "Client"].includes(lead.status ?? ""),
+    )
+  ) {
+    return true;
+  }
+
+  // Une vraie fiche client reste visible même si le statut CRM a été corrigé.
+  if (/Converti depuis le prospect/i.test(row.private_note || "")) {
+    return true;
+  }
+
+  return appointments.length > 0 || invoices.length > 0 || documents.length > 0;
 }
 
 function lastPhoneDigits(value: string) {

@@ -463,7 +463,11 @@ export default function CRMLeadsPage() {
             rdvTo: rdv.to,
             today,
             timeZone: zone,
-            sortBy: currentFilters.sortBy,
+            sortBy:
+              currentFilters.status === "À relancer" ||
+              currentFilters.statuses?.includes("À relancer")
+                ? "followup"
+                : currentFilters.sortBy,
           });
           loadedLeads = page.leads;
           center = page.center;
@@ -515,7 +519,11 @@ export default function CRMLeadsPage() {
             rdvTo: rdv.to,
             today,
             timeZone: zone,
-            sortBy: currentFilters.sortBy,
+            sortBy:
+              currentFilters.status === "À relancer" ||
+              currentFilters.statuses?.includes("À relancer")
+                ? "followup"
+                : currentFilters.sortBy,
             search: currentFilters.search,
             sources: currentFilters.sources,
             campaigns: currentFilters.campaigns,
@@ -702,7 +710,6 @@ export default function CRMLeadsPage() {
       filters,
       quickFilter: quickDateFilter,
     });
-    const crossed = pilotWasFullRef.current !== needsFull;
     pilotWasFullRef.current = needsFull;
     remotePageRef.current = 0;
     const serverSearch =
@@ -712,9 +719,8 @@ export default function CRMLeadsPage() {
         quickFilter: quickDateFilter,
       }) && leadSearchReady();
     const run = () => {
-      if (!needsFull || crossed || serverSearch) {
-        void refreshCrmLeads();
-      }
+      // Imports, acomptes et KPI partagent needsFull : un changement d'onglet doit recharger la liste complète.
+      void refreshCrmLeads();
     };
     if (serverSearch && needsFull) {
       const timer = window.setTimeout(run, 300);
@@ -2728,7 +2734,12 @@ export default function CRMLeadsPage() {
                         }
                       : undefined
                   }
-                  sortBy={filters.sortBy}
+                  sortBy={
+                    filters.status === "À relancer" ||
+                    filters.statuses?.includes("À relancer")
+                      ? "followup"
+                      : filters.sortBy
+                  }
                   selectedLead={selectedLead}
                   isLeadDetailsOpen={isLeadDetailsOpen}
                   onSelectLead={(lead) => {

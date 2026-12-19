@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { YearlyTtcChart } from "@/components/stats/yearly-ttc-chart";
+import { YearlyKpiCurves } from "@/components/crm/kpi-dashboard";
 import { SeyaKpiPanel } from "@/components/stats/seya-kpi-panel";
 import { confirmationStatsFromConversations } from "@/api/seya/v2/confirmation";
 import { loadCrmAppointments } from "@/lib/agenda-supabase";
@@ -37,7 +38,17 @@ import {
 import { getActiveCenterContext } from "@/lib/center-access";
 import { timezoneForCenter } from "@/lib/center-timezone";
 import { loadCenterStats, loadPractitionerStats, readCenterEgressFlags, type CenterStats } from "@/lib/center-egress";
-import { todayIso } from "@/lib/crm-stats";
+import { isOpenReminderDue, monthEndIso, monthStartIso, todayIso } from "@/lib/crm-stats";
+import { careFamilyLabel } from "@/lib/care-family-label";
+import {
+  currentMonthPeriod,
+  formatRate,
+  isoDayInPeriod,
+  periodFromMonth,
+  periodFromPreset,
+  type StatsPeriod,
+  type StatsPeriodPreset,
+} from "@/lib/stats-period";
 import { loadCrmLeads, loadLeadIdentities } from "@/lib/crm-supabase";
 import { buildRequestedSlots } from "@/lib/requested-slots";
 import { buildSeyaKpi } from "@/lib/seya-kpi";
@@ -72,6 +83,9 @@ export default function StatisticsPage() {
     defaultPractitioners,
   );
   const [activeTab, setActiveTab] = useState<StatsTab>("overview");
+  const [period, setPeriod] = useState<StatsPeriod>(() => currentMonthPeriod());
+  const [customFrom, setCustomFrom] = useState(() => monthStartIso());
+  const [customTo, setCustomTo] = useState(() => monthEndIso());
   const [showAllServices, setShowAllServices] = useState(false);
   const [showAllCampaigns, setShowAllCampaigns] = useState(false);
   const [centerHours, setCenterHours] = useState<CenterDayHours[]>(
@@ -84,7 +98,13 @@ export default function StatisticsPage() {
   const [commercial, setCommercial] = useState<SeyaCommercialComparison | null>(null);
   const [summary, setSummary] = useState<CenterStats | null>(null);
   const [identityRows, setIdentityRows] = useState<
-    Array<{ id: string; phone: string; email: string; createdAt: string }>
+    Array<{
+      id: string;
+      phone: string;
+      email: string;
+      createdAt: string;
+      status: string;
+    }>
   >([]);
   const heavyTabLoaded = useRef({ practitioners: false, seya: false });
 
@@ -128,8 +148,8 @@ export default function StatisticsPage() {
             }) || "Europe/Paris";
           const [stats, practitioners, identities, appointmentData, team, hours, billing] =
             await Promise.all([
-              loadCenterStats(context.centerId, todayIso(), zone),
-              loadPractitionerStats(context.centerId, zone).catch(() => null),
+              loadCenterStats(context.centerId, todayIso(), zone, period),
+              loadPractitionerStats(context.centerId, zone, period).catch(() => null),
               loadLeadIdentities(context.centerId),
               loadCrmAppointments(),
               loadTeamPlanning().catch(() => null),
@@ -173,7 +193,7 @@ export default function StatisticsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [period.from, period.to]);
 
   useEffect(() => {
     if (!summary) {
@@ -207,14 +227,21 @@ export default function StatisticsPage() {
   }, [activeTab, summary]);
 
   const today = todayIso();
+  const periodAppointments = appointments.filter((appointment) =>
+    isoDayInPeriod(appointment.date, period),
+  );
   const todayAppointments = appointments.filter(
     (appointment) =>
       appointment.date === today &&
       (!appointment.kind || appointment.kind === "Rendez-vous") &&
       appointment.status !== "Annulation",
   );
-  const campaignLeads = leads.filter((lead) => !lead.imported);
-  const importedLeads = leads.filter((lead) => lead.imported);
+  const campaignLeads = leads.filter(
+    (lead) => !lead.imported && isoDayInPeriod(lead.createdDate, period),
+  );
+  const importedLeads = leads.filter(
+    (lead) => lead.imported && isoDayInPeriod(lead.createdDate, period),
+  );
   const leadCount = summary ? summary.leadCount : campaignLeads.length;
   const rdvLeads = summary ? summary.booked : campaignLeads.filter(isLeadWithBookedRdv).length;
   const soldLeads = summary
@@ -242,9 +269,18 @@ export default function StatisticsPage() {
     ).size,
     1,
   );
-  const capacityMinutes = cabinCount * 11 * 60;
-  const fillRate = Math.round((totalAppointmentMinutes / capacityMinutes) * 100);
-  const attendanceRate = attendanceRateFromAppointments(appointments);
+  const todayHours = centerHours.find(
+    (day) => day.weekday === new Date(`${today}T12:00:00`).getDay(),
+  );
+  const openMinutes =
+    todayHours && !todayHours.closed
+      ? minutesBetween(todayHours.startTime, todayHours.endTime)
+      : 0;
+  const capacityMinutes = cabinCount * openMinutes;
+  const fillRate = capacityMinutes
+    ? Math.round((totalAppointmentMinutes / capacityMinutes) * 100)
+    : 0;
+  const attendanceRate = attendanceRateFromAppointments(periodAppointments);
   const conversionRate = ratio(soldLeads, leadCount);
   const noShowRate = ratio(redLeads, leadCount);
   const sourceRows = summary
@@ -253,13 +289,51 @@ export default function StatisticsPage() {
   const campaignRows = summary
     ? summaryGroups(summary.campaigns, summary.leadCount)
     : groupByLeadField(campaignLeads, "campaign");
-  const organicAppointments = appointments.filter(
-    (appointment) => appointment.source === "Organique" || appointment.source === "Seya",
+  const organicAppointments = periodAppointments.filter(
+    (appointment) => appointment.source === "Organique",
   );
+  const facebookLeads = summary
+    ? summary.sources
+        .filter((item) => /facebook|save\s*my\s*leads/i.test(item.label))
+        .reduce((total, item) => total + item.count, 0)
+    : campaignLeads.filter((lead) => /facebook|save\s*my\s*leads/i.test(lead.source)).length;
+  const unknownSourceLeads = summary
+    ? summary.sources
+        .filter((item) => !item.label.trim() || item.label === "Non renseignée")
+        .reduce((total, item) => total + item.count, 0)
+    : campaignLeads.filter(
+        (lead) => !lead.source.trim() || lead.source === "Non renseignée",
+      ).length;
+  const familyRows = useMemo(() => {
+    const grouped = new Map<string, { count: number; sold: number; devis: number; revenue: number }>();
+    for (const lead of campaignLeads) {
+      const family = careFamilyLabel(lead.treatment);
+      const current = grouped.get(family) || { count: 0, sold: 0, devis: 0, revenue: 0 };
+      current.count += 1;
+      if (soldStatuses.includes(lead.status)) current.sold += 1;
+      if (lead.status === "Devis") current.devis += 1;
+      current.revenue += Number(lead.dealAmount) || 0;
+      grouped.set(family, current);
+    }
+    if (grouped.size === 0 && summary?.services.length) {
+      for (const service of summary.services) {
+        const family = careFamilyLabel(service.name);
+        const current = grouped.get(family) || { count: 0, sold: 0, devis: 0, revenue: 0 };
+        current.count += Number(service.count) || 0;
+        current.sold += Number(service.sold) || 0;
+        current.devis += Number(service.devis) || 0;
+        current.revenue += Number(service.revenue) || 0;
+        grouped.set(family, current);
+      }
+    }
+    return [...grouped.entries()]
+      .map(([label, row]) => ({ label, ...row }))
+      .sort((left, right) => right.count - left.count || right.revenue - left.revenue);
+  }, [campaignLeads, summary]);
   const organicBookings = organicAppointments.length;
   const organicShare = ratio(organicBookings, appointments.length);
   const servicePerformance = useMemo(() => {
-    const rows = buildServicePerformance(appointments, leads);
+    const rows = buildServicePerformance(periodAppointments, campaignLeads);
     if (!summary) {
       return rows;
     }
@@ -267,7 +341,7 @@ export default function StatisticsPage() {
       const match = summary.services.find((service) => service.name === row.name);
       return match ? { ...row, revenue: match.revenue } : row;
     });
-  }, [appointments, leads, summary]);
+  }, [periodAppointments, campaignLeads, summary]);
   const requestedSlots = useMemo(
     () => buildRequestedSlots(appointments, centerHours),
     [appointments, centerHours],
@@ -280,12 +354,12 @@ export default function StatisticsPage() {
       Array.isArray(summary?.practitioners)
         ? practitionerRowsFromSummary(summary.practitioners, practitionerList)
         : buildPractitionerStats(
-            appointments,
-            leads,
+            periodAppointments,
+            campaignLeads,
             practitionerList,
             invoices,
           ),
-    [appointments, invoices, leads, practitionerList, summary],
+    [campaignLeads, invoices, periodAppointments, practitionerList, summary],
   );
   const practitionerTotals = useMemo(
     () => summarizePractitionerStats(practitionerStats),
@@ -302,6 +376,14 @@ export default function StatisticsPage() {
   const reminderCount = summary
     ? summary.reminderCount
     : leads.filter((lead) => lead.reminderDate === today).length;
+  const overdueReminderCount = summary
+    ? summary.overdueReminderCount
+    : leads.filter(
+        (lead) =>
+          Boolean(lead.reminderDate) &&
+          String(lead.reminderDate) < today &&
+          isOpenReminderDue(lead, today),
+      ).length;
   const unconfirmedCount = todayAppointments.filter(
     (appointment) => appointment.status === "À confirmer",
   ).length;
@@ -320,7 +402,7 @@ export default function StatisticsPage() {
     },
     {
       label: "Remplissage jour",
-      value: `${Math.max(0, fillRate)}%`,
+      value: capacityMinutes ? `${Math.max(0, fillRate)}%` : "Non disponible",
       detail: "Cabines du centre",
       color: "text-blue-600",
     },
@@ -333,7 +415,7 @@ export default function StatisticsPage() {
     {
       label: "RDV organiques",
       value: organicBookings,
-      detail: "Seya ou réservation publique",
+      detail: "Réservations organiques Bookea",
       color: "text-cyan-600",
     },
     {
@@ -343,12 +425,49 @@ export default function StatisticsPage() {
       color: "text-emerald-700",
     },
   ];
-  const organicRevenue = organicAppointments.reduce((total, appointment) => {
-    const service = servicePerformance.find((item) =>
-      appointment.treatment.toLowerCase().includes(item.name.toLowerCase().split(" ")[0]),
-    );
-    return total + Math.round((service?.revenue ?? 0) / Math.max(service?.reservations ?? 1, 1));
-  }, 0);
+  const organicRevenue = [
+    ...new Map(
+      campaignLeads
+        .filter(
+          (lead) =>
+            soldStatuses.includes(lead.status) &&
+            Number(lead.dealAmount) > 0 &&
+            organicAppointments.some(
+              (appointment) => appointment.treatment === lead.treatment,
+            ),
+        )
+        .map((lead) => [lead.id, Number(lead.dealAmount) || 0]),
+    ).values(),
+  ].reduce((total, amount) => total + amount, 0);
+  const yearlyLeads = useMemo(() => {
+    if (leads.length > 0) {
+      return leads;
+    }
+    return identityRows.map((row) => ({
+      id: row.id,
+      firstName: "",
+      lastName: "",
+      phone: row.phone,
+      email: row.email,
+      source: "",
+      campaign: "",
+      treatment: "",
+      status: row.status,
+      commercial: "",
+      createdAt: row.createdAt,
+      createdDate: String(row.createdAt || "").slice(0, 10),
+      nextAction: "",
+      dealAmount: 0,
+      activityLog: [],
+      appointments: appointments
+        .filter((appointment) => appointment.leadId === row.id)
+        .map((appointment) => ({
+          id: appointment.id,
+          bookedOn: appointment.date,
+          date: appointment.date,
+        })),
+    })) as unknown as Lead[];
+  }, [appointments, identityRows, leads]);
   const emptyService = {
     name: "Aucune prestation",
     reservations: 0,
@@ -377,13 +496,17 @@ export default function StatisticsPage() {
         ? `${organicTop.reservations} réservation${organicTop.reservations > 1 ? "s" : ""}`
         : "pas encore de data",
     },
-    {
-      label: "CA organique estimé",
-      value: formatCurrency(organicRevenue),
-      sub: "Hors campagnes, hors relances CRM",
-      percent: ratio(organicRevenue, Math.max(revenue, 1)),
-      progressLabel: "à suivre",
-    },
+    ...(organicRevenue > 0
+      ? [
+          {
+            label: "CA organique enregistré",
+            value: formatCurrency(organicRevenue),
+            sub: "Montants CRM déjà renseignés, hors campagnes",
+            percent: ratio(organicRevenue, Math.max(revenue, 1)),
+            progressLabel: "montants renseignés",
+          },
+        ]
+      : []),
   ];
   const topService = servicePerformance.reduce(
     (best, item) => (item.reservations > best.reservations ? item : best),
@@ -414,12 +537,56 @@ export default function StatisticsPage() {
           </div>
 
           <div className="flex flex-wrap gap-3">
-            <select className="h-12 rounded-2xl border border-slate-200 bg-white px-4 font-semibold text-slate-700 shadow-sm outline-none">
-              <option>Ce mois-ci</option>
-              <option>15 derniers jours</option>
-              <option>30 derniers jours</option>
-              <option>Mois dernier</option>
+            <select
+              className="h-12 rounded-2xl border border-slate-200 bg-white px-4 font-semibold text-slate-700 shadow-sm outline-none"
+              value={period.preset}
+              onChange={(event) => {
+                const preset = event.target.value as StatsPeriodPreset;
+                setPeriod(periodFromPreset(preset, todayIso(), customFrom, customTo));
+              }}
+            >
+              <option value="month">Ce mois-ci</option>
+              <option value="previousMonth">Mois dernier</option>
+              <option value="last15">15 derniers jours</option>
+              <option value="last30">30 derniers jours</option>
+              <option value="custom">Période personnalisée</option>
             </select>
+            <input
+              type="month"
+              value={period.from.slice(0, 7)}
+              onChange={(event) => {
+                const next = periodFromMonth(event.target.value);
+                setCustomFrom(next.from);
+                setCustomTo(next.to);
+                setPeriod(next);
+              }}
+              className="h-12 rounded-2xl border border-slate-200 bg-white px-4 font-semibold text-slate-700 shadow-sm outline-none"
+              aria-label="Consulter un mois"
+            />
+            {period.preset === "custom" ? (
+              <>
+                <input
+                  type="date"
+                  value={customFrom}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setCustomFrom(next);
+                    setPeriod(periodFromPreset("custom", todayIso(), next, customTo));
+                  }}
+                  className="h-12 rounded-2xl border border-slate-200 bg-white px-4 font-semibold text-slate-700 shadow-sm outline-none"
+                />
+                <input
+                  type="date"
+                  value={customTo}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setCustomTo(next);
+                    setPeriod(periodFromPreset("custom", todayIso(), customFrom, next));
+                  }}
+                  className="h-12 rounded-2xl border border-slate-200 bg-white px-4 font-semibold text-slate-700 shadow-sm outline-none"
+                />
+              </>
+            ) : null}
             <button
               type="button"
               onClick={() => setActiveTab("seya")}
@@ -464,21 +631,21 @@ export default function StatisticsPage() {
               />
               <MetricCard
                 title="Taux de RDV posé"
-                value={`${practitionerTotals.rdvRate}%`}
-                detail="Leads passés en rendez-vous"
+                value={formatRate(practitionerTotals.rdvLeads, practitionerTotals.leads)}
+                detail={`${practitionerTotals.rdvLeads}/${practitionerTotals.leads} leads attribués · ${period.from} → ${period.to}`}
                 icon={<CalendarClock />}
                 tone={rateTone(practitionerTotals.rdvRate)}
               />
               <MetricCard
                 title="Taux de transformation"
-                value={`${practitionerTotals.conversionRate}%`}
-                detail="Leads devenus clients"
+                value={formatRate(practitionerTotals.sold, practitionerTotals.honored)}
+                detail={`${practitionerTotals.sold} ventes / ${practitionerTotals.honored} RDV honorés`}
                 icon={<TrendingUp />}
                 tone={rateTone(practitionerTotals.conversionRate)}
               />
               <MetricCard
                 title="Taux de présentiel"
-                value={`${practitionerTotals.attendanceRate}%`}
+                value={formatRate(practitionerTotals.honored, practitionerTotals.pastAppointments)}
                 detail={`${practitionerTotals.honored} honorés sur ${practitionerTotals.pastAppointments} RDV passés`}
                 icon={<CheckCircle2 />}
                 tone={rateTone(practitionerTotals.attendanceRate)}
@@ -486,14 +653,14 @@ export default function StatisticsPage() {
               <MetricCard
                 title="NB devis"
                 value={practitionerTotals.devis}
-                detail="Ventes de plus de 100 €"
+                detail="Leads au statut Devis"
                 icon={<FileText />}
                 color="text-amber-600"
               />
               <MetricCard
-                title="NB factures"
-                value={practitionerTotals.invoices}
-                detail="Ventes de plus de 100 €"
+                title="NB ventes"
+                value={practitionerTotals.sold}
+                detail="Leads Vendu ou Client converti"
                 icon={<Receipt />}
                 color="text-cyan-600"
               />
@@ -501,7 +668,7 @@ export default function StatisticsPage() {
 
             <Panel
               title="Statistiques par praticien(ne)"
-              subtitle="Chaque praticien(ne) a son taux de transformation, son taux de présentiel, ses RDV posés, ses devis et ses factures de plus de 100 €."
+              subtitle={`Période ${period.from} → ${period.to}. Transformation, présentiel, RDV posés, devis et ventes selon les statuts CRM.`}
               icon={<Users className="h-6 w-6 text-violet-600" />}
             >
               {practitionerStats.length === 0 ? (
@@ -535,13 +702,13 @@ export default function StatisticsPage() {
                             tone={row.pastAppointments ? rateTone(row.attendanceRate) : "orange"}
                           >
                             {row.pastAppointments
-                              ? `${row.attendanceRate}% présentiel`
+                              ? `${formatRate(row.honored, row.pastAppointments)} présentiel`
                               : "Pas encore de RDV passé"}
                           </Badge>
-                          <Badge tone={row.leads ? rateTone(row.conversionRate) : "orange"}>
-                            {row.leads
-                              ? `${row.conversionRate}% transfo`
-                              : "Pas encore de vente"}
+                          <Badge tone={row.honored ? rateTone(row.conversionRate) : "orange"}>
+                            {row.honored
+                              ? `${formatRate(row.sold, row.honored)} transfo`
+                              : "Non disponible"}
                           </Badge>
                         </div>
                       </div>
@@ -568,10 +735,10 @@ export default function StatisticsPage() {
                           <p
                             className={`mt-2 text-2xl font-semibold ${toneTextClass[rateTone(row.conversionRate)]}`}
                           >
-                            {row.conversionRate}%
+                              {formatRate(row.sold, row.honored)}
                           </p>
                           <p className="mt-1 text-xs font-semibold text-slate-500">
-                            {row.sold}/{row.leads || 0} vendu
+                            {row.sold}/{row.honored || 0} vendu
                             {row.sold > 1 ? "s" : ""}
                           </p>
                         </div>
@@ -582,7 +749,7 @@ export default function StatisticsPage() {
                           <p
                             className={`mt-2 text-2xl font-semibold ${toneTextClass[rateTone(row.attendanceRate)]}`}
                           >
-                            {row.attendanceRate}%
+                            {formatRate(row.honored, row.pastAppointments)}
                           </p>
                           <p className="mt-1 text-xs font-semibold text-slate-500">
                             sur les RDV passés
@@ -596,18 +763,18 @@ export default function StatisticsPage() {
                             {row.devis}
                           </p>
                           <p className="mt-1 text-xs font-semibold text-slate-500">
-                            +100 €
+                            Statut Devis
                           </p>
                         </div>
                         <div className="rounded-2xl border border-white bg-white p-3">
                           <p className="text-xs font-bold uppercase text-slate-400">
-                            NB factures
+                            NB ventes
                           </p>
                           <p className="mt-2 text-2xl font-semibold text-cyan-600">
-                            {row.invoices}
+                            {row.sold}
                           </p>
                           <p className="mt-1 text-xs font-semibold text-slate-500">
-                            +100 €
+                            Vendu ou Client converti
                           </p>
                         </div>
                       </div>
@@ -617,11 +784,13 @@ export default function StatisticsPage() {
                           <div className="mb-1 flex items-center justify-between text-sm font-bold text-slate-500">
                             <span>Taux de RDV posé</span>
                             <span>
-                              {row.rdvLeads}/{row.leads || 0}
+                              {row.leads
+                                ? `${row.rdvLeads}/${row.leads}`
+                                : "Non disponible"}
                             </span>
                           </div>
                           <Progress
-                            value={row.rdvRate}
+                            value={row.leads ? row.rdvRate : 0}
                             color={toneBarClass[rateTone(row.rdvRate)]}
                           />
                         </div>
@@ -629,11 +798,13 @@ export default function StatisticsPage() {
                           <div className="mb-1 flex items-center justify-between text-sm font-bold text-slate-500">
                             <span>Taux de transformation</span>
                             <span>
-                              {row.sold}/{row.leads || 0}
+                              {row.honored
+                                ? `${row.sold}/${row.honored}`
+                                : "Non disponible"}
                             </span>
                           </div>
                           <Progress
-                            value={row.conversionRate}
+                            value={row.honored ? row.conversionRate : 0}
                             color={toneBarClass[rateTone(row.conversionRate)]}
                           />
                         </div>
@@ -641,11 +812,13 @@ export default function StatisticsPage() {
                           <div className="mb-1 flex items-center justify-between text-sm font-bold text-slate-500">
                             <span>Taux de présentiel</span>
                             <span>
-                              {row.honored}/{row.pastAppointments || 0}
+                              {row.pastAppointments
+                                ? `${row.honored}/${row.pastAppointments}`
+                                : "Non disponible"}
                             </span>
                           </div>
                           <Progress
-                            value={row.attendanceRate}
+                            value={row.pastAppointments ? row.attendanceRate : 0}
                             color={toneBarClass[rateTone(row.attendanceRate)]}
                           />
                         </div>
@@ -662,27 +835,32 @@ export default function StatisticsPage() {
           <>
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-          <MetricCard title="Leads CRM" value={leadCount} detail="Prospects des campagnes, hors imports" icon={<Users />} color="text-blue-600" />
-          <MetricCard title="Prospects importés" value={importedCount} detail={`${importedRdv} passé${importedRdv > 1 ? "s" : ""} en RDV · détail dans CRM > KPI > Imports`} icon={<Users />} color="text-slate-600" />
-          <MetricCard title="RDV via leads" value={rdvLeads} detail="Leads passés en RDV" icon={<CalendarClock />} color="text-violet-600" />
-          <MetricCard title="Organique Bookea" value={organicBookings} detail="Réservations directes" icon={<MousePointerClick />} color="text-cyan-600" />
+          <MetricCard title="Leads CRM" value={leadCount} detail={`Prospects des campagnes, hors imports · ${period.from} → ${period.to}`} icon={<Users />} color="text-blue-600" />
+          <MetricCard title="Prospects importés" value={importedCount} detail={`${importedRdv} passé${importedRdv > 1 ? "s" : ""} en RDV · ${period.from} → ${period.to}`} icon={<Users />} color="text-slate-600" />
+          <MetricCard title="RDV via leads" value={rdvLeads} detail={`Leads passés en RDV · ${period.from} → ${period.to}`} icon={<CalendarClock />} color="text-violet-600" />
+          <MetricCard title="Organique Bookea" value={organicBookings} detail={`Réservations organiques · Facebook ${facebookLeads} · source inconnue ${unknownSourceLeads}`} icon={<MousePointerClick />} color="text-cyan-600" />
           <MetricCard
             title="Conversion leads"
-            value={`${conversionRate}%`}
+            value={formatRate(soldLeads, leadCount)}
             detail="Leads devenus clients"
             icon={<TrendingUp />}
             tone={rateTone(conversionRate)}
           />
           <MetricCard
             title="Présentiel"
-            value={`${attendanceRate}%`}
+            value={formatRate(
+              periodAppointments.filter((appointment) =>
+                ["Confirmé", "Présent", "Terminé", "Vendu", "En cours"].includes(appointment.status),
+              ).length,
+              periodAppointments.filter((appointment) => appointment.status !== "Annulation").length,
+            )}
             detail="RDV honorés"
             icon={<CheckCircle2 />}
             tone={rateTone(attendanceRate)}
           />
           <MetricCard
             title="No-show / rouge"
-            value={`${noShowRate}%`}
+            value={formatRate(redLeads, leadCount)}
             detail="À réduire"
             icon={<XCircle />}
             tone={rateTone(noShowRate, true)}
@@ -690,8 +868,8 @@ export default function StatisticsPage() {
           <MetricCard title="CA leads" value={formatCurrency(revenue)} detail="Depuis CRM + factures" icon={<Euro />} color="text-emerald-600" />
           <MetricCard
             title="Remplissage"
-            value={`${fillRate}%`}
-            detail="Planning jour"
+            value={capacityMinutes ? `${Math.max(0, fillRate)}%` : "Non disponible"}
+            detail={`Planning du ${today}`}
             icon={<BarChart3 />}
             tone={rateTone(fillRate)}
           />
@@ -705,6 +883,16 @@ export default function StatisticsPage() {
         >
           <YearlyTtcChart invoices={invoices} />
         </Panel>
+
+        {yearlyLeads.length > 0 ? (
+          <Panel
+            title="Évolution annuelle"
+            subtitle="Leads et RDV pris par mois, une courbe par année."
+            icon={<TrendingUp className="h-6 w-6 text-violet-600" />}
+          >
+            <YearlyKpiCurves leads={yearlyLeads} />
+          </Panel>
+        ) : null}
 
         <section className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
           <Panel
@@ -774,42 +962,50 @@ export default function StatisticsPage() {
             icon={<AlertTriangle className="h-6 w-6 text-amber-500" />}
           >
             <div className="grid gap-3">
-              <InsightCard
-                title="Prestation la plus réservée"
-                value={topService.name}
-                detail={`${topService.reservations} réservations, ${formatCurrency(topService.revenue)} de CA potentiel`}
-                tone="blue"
-              />
-              <InsightCard
-                title="Prestation la moins honorée"
-                value={weakestService.name}
-                detail={`${weakestService.missed} absences ou pertes à relancer`}
-                tone="red"
-              />
-              <InsightCard
-                title="Créneau le plus demandé"
-                value={requestedSlots[0]?.slot || "Aucun créneau"}
-                detail={
-                  requestedSlots[0]
-                    ? `${requestedSlots[0].bookings} réservations · ${requestedSlots[0].missed} absences`
-                    : "Pas encore assez de rendez-vous pour lire la demande."
-                }
-                tone="violet"
-              />
-              <InsightCard
-                title="Action recommandée"
-                value={
-                  weakestService.missed > 0
-                    ? `Sécuriser ${weakestService.name}`
-                    : "Continuer le suivi"
-                }
-                detail={
-                  weakestService.missed > 0
-                    ? `${weakestService.missed} rendez-vous non honorés à relancer.`
-                    : "Aucun no-show enregistré pour le moment."
-                }
-                tone="orange"
-              />
+              {topService.reservations > 0 ? (
+                <InsightCard
+                  title="Prestation la plus réservée"
+                  value={topService.name}
+                  detail={`${topService.reservations} réservations · période ${period.from} → ${period.to}`}
+                  tone="blue"
+                />
+              ) : null}
+              {weakestService.missed > 0 ? (
+                <InsightCard
+                  title="Prestation la moins honorée"
+                  value={weakestService.name}
+                  detail={`${weakestService.missed} absences ou pertes à relancer`}
+                  tone="red"
+                />
+              ) : null}
+              {reminderCount > 0 || overdueReminderCount > 0 ? (
+                <a href="/dashboard/crm-leads?status=%C3%80%20relancer">
+                  <InsightCard
+                    title="Relances"
+                    value={`${reminderCount} aujourd'hui · ${overdueReminderCount} en retard`}
+                    detail="Ouvrir les prospects à relancer"
+                    tone="orange"
+                  />
+                </a>
+              ) : null}
+              <a
+                href="/dashboard/crm-leads?status=Devis"
+                className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700"
+              >
+                Voir les devis
+              </a>
+              <a
+                href="/dashboard/crm-leads?status=No%20show"
+                className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700"
+              >
+                Voir les no-show
+              </a>
+              <a
+                href="/dashboard/crm-leads?status=%C3%80%20relancer"
+                className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700"
+              >
+                Voir les relances
+              </a>
             </div>
           </Panel>
         </section>
@@ -887,6 +1083,24 @@ export default function StatisticsPage() {
           </Panel>
         </section>
 
+        {familyRows.length > 0 ? (
+          <Panel
+            title="Familles de prestations"
+            subtitle="Minceur, visage, épilation définitive et autres catégories du centre. Le détail des campagnes reste disponible."
+            icon={<Flame className="h-6 w-6 text-orange-500" />}
+          >
+            <RankList
+              rows={familyRows.map((row) => ({
+                label: row.label,
+                value: `${row.count} lead${row.count > 1 ? "s" : ""}`,
+                sub: `${row.devis} devis · ${row.sold} vente${row.sold > 1 ? "s" : ""} · ${formatCurrency(row.revenue)} CA`,
+                percent: Math.round((row.count / Math.max(leadCount, 1)) * 100),
+                progressLabel: `${row.count} lead${row.count > 1 ? "s" : ""}`,
+              }))}
+            />
+          </Panel>
+        ) : null}
+
         <section className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
           <Panel
             title="Activité Seya"
@@ -914,31 +1128,35 @@ export default function StatisticsPage() {
             </div>
           </Panel>
 
+          {capacityMinutes > 0 ||
+          weakestService.missed > 0 ||
+          reminderCount > 0 ||
+          overdueReminderCount > 0 ||
+          duplicateCount > 0 ? (
           <Panel
             title="Diagnostic activité"
-            subtitle="Lecture rapide pour piloter le centre."
+            subtitle={`Indicateurs du ${today}, hors période des statistiques si précisé.`}
             icon={<TrendingDown className="h-6 w-6 text-rose-500" />}
           >
             <div className="grid gap-3">
               {(
                 [
-                  fillRate < 50
-                    ? `Le planning du jour n'est rempli qu'à ${Math.max(0, fillRate)}% : relancer les nouveaux leads.`
-                    : `Le planning du jour est rempli à ${fillRate}%.`,
-                  topService.reservations > 0
-                    ? `Mettre en avant ${topService.name} : ${topService.reservations} réservations.`
-                    : "Aucune prestation réservée pour l'instant.",
+                  capacityMinutes > 0
+                    ? `Planning du ${today} rempli à ${Math.max(0, fillRate)}% (${totalAppointmentMinutes} min réservées sur ${capacityMinutes} min ouvertes).`
+                    : "",
                   weakestService.missed > 0
-                    ? `Sécuriser ${weakestService.name} avec un acompte : ${weakestService.missed} absences.`
-                    : "Pas de no-show à surveiller pour le moment.",
-                  reminderCount > 0
-                    ? `${reminderCount} relance${reminderCount > 1 ? "s" : ""} prévue${reminderCount > 1 ? "s" : ""} aujourd'hui.`
-                    : "Aucune relance planifiée aujourd'hui.",
+                    ? `${weakestService.name} : ${weakestService.missed} absence${weakestService.missed > 1 ? "s" : ""} sur la période ${period.from} → ${period.to}.`
+                    : "",
+                  reminderCount > 0 || overdueReminderCount > 0
+                    ? `${reminderCount} relance${reminderCount > 1 ? "s" : ""} aujourd'hui · ${overdueReminderCount} en retard.`
+                    : "",
                   duplicateCount > 0
-                    ? `${duplicateCount} groupe${duplicateCount > 1 ? "s" : ""} de doublons à fusionner avant un envoi SMS.`
-                    : "Aucun doublon détecté.",
+                    ? `${duplicateCount} groupe${duplicateCount > 1 ? "s" : ""} de doublons à fusionner.`
+                    : "",
                 ] as string[]
-              ).map((text, index) => (
+              )
+                .filter(Boolean)
+                .map((text, index) => (
                 <div key={text} className="flex gap-3 rounded-3xl border border-slate-200 bg-white p-4">
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-2xl bg-slate-950 text-sm font-medium text-white">
                     {index + 1}
@@ -948,6 +1166,7 @@ export default function StatisticsPage() {
               ))}
             </div>
           </Panel>
+          ) : null}
         </section>
           </>
         )}
@@ -1116,7 +1335,7 @@ function Progress({ value, color }: { value: number; color: string }) {
     <div className="h-3 overflow-hidden rounded-full bg-slate-200">
       <div
         className={`h-full rounded-full ${color}`}
-        style={{ width: `${Math.max(4, Math.min(value, 100))}%` }}
+        style={{ width: `${Math.max(0, Math.min(value, 100))}%` }}
       />
     </div>
   );
@@ -1224,6 +1443,12 @@ function StatsTabButton({
       {children}
     </button>
   );
+}
+
+function minutesBetween(start: string, end: string) {
+  const [startHour, startMinute] = String(start || "00:00").split(":").map(Number);
+  const [endHour, endMinute] = String(end || "00:00").split(":").map(Number);
+  return Math.max(0, endHour * 60 + endMinute - (startHour * 60 + startMinute));
 }
 
 function ratio(value: number, total: number) {

@@ -105,12 +105,13 @@ async function findOrCreateService(supabase, centerId, name, duration) {
     .select("id")
     .eq("center_id", centerId)
     .eq("name", treatment)
-    .maybeSingle();
+    .limit(1);
   if (existingError) {
     throw new Error(existingError.message);
   }
-  if (existing?.id) {
-    return existing.id;
+  const existingRow = Array.isArray(existing) ? existing[0] : existing;
+  if (existingRow?.id) {
+    return existingRow.id;
   }
   const { data, error } = await supabase
     .from("services")
@@ -129,18 +130,55 @@ async function findOrCreateService(supabase, centerId, name, duration) {
   return data.id;
 }
 
-async function firstRoomAndPractitioner(supabase, centerId) {
+function assignedNames(value) {
+  return String(value || "")
+    .split(/[,/;]+/)
+    .map((item) => item.trim())
+    .filter((item) => item && !/^(toutes?|tous)$/i.test(item));
+}
+
+function nameAllowed(assignment, name) {
+  const selected = assignedNames(assignment);
+  if (!selected.length) {
+    return true;
+  }
+  const needle = String(name || "").trim().toLowerCase();
+  return selected.some((item) => {
+    const current = item.toLowerCase();
+    return current === needle || current.includes(needle) || needle.includes(current);
+  });
+}
+
+function catalogService(settings, treatment) {
+  const services = settings?.public?.services || settings?.services || [];
+  if (!Array.isArray(services)) {
+    return null;
+  }
+  const needle = String(treatment || "").trim().toLowerCase();
+  return services.find((item) => String(item?.name || "").trim().toLowerCase() === needle) || null;
+}
+
+async function firstRoomAndPractitioner(supabase, centerId, settings, treatment) {
   const [{ data: rooms }, { data: staff }] = await Promise.all([
-    supabase.from("rooms").select("id").eq("center_id", centerId).limit(1),
-    supabase
-      .from("practitioners")
-      .select("id")
-      .eq("center_id", centerId)
-      .limit(1),
+    supabase.from("rooms").select("id,name").eq("center_id", centerId),
+    supabase.from("practitioners").select("id,first_name,last_name").eq("center_id", centerId),
   ]);
+  const catalog = catalogService(settings, treatment);
+  const assignedCabins = assignedNames(catalog?.cabins);
+  const assignedStaff = assignedNames(catalog?.practitioners);
+  const room =
+    (rooms || []).find((item) => nameAllowed(catalog?.cabins, item.name)) ||
+    (assignedCabins.length ? null : rooms?.[0]);
+  const practitioner =
+    (staff || []).find((item) =>
+      nameAllowed(
+        catalog?.practitioners,
+        `${item.first_name || ""} ${item.last_name || ""}`.trim(),
+      ),
+    ) || (assignedStaff.length ? null : staff?.[0]);
   return {
-    roomId: rooms?.[0]?.id || null,
-    practitionerId: staff?.[0]?.id || null,
+    roomId: room?.id || null,
+    practitionerId: practitioner?.id || null,
   };
 }
 
@@ -250,7 +288,7 @@ module.exports = async function handler(req, res) {
     const [clientId, serviceId, assignment] = await Promise.all([
       findOrCreateClient(supabase, center.id, { firstName, lastName, phone, email }),
       findOrCreateService(supabase, center.id, treatment, duration),
-      firstRoomAndPractitioner(supabase, center.id),
+      firstRoomAndPractitioner(supabase, center.id, center.settings, treatment),
     ]);
     const history = appendStatusHistory([], {
       at: now,

@@ -38,8 +38,12 @@ describe("déploiement progressif", () => {
   });
 
   it("reprend les mêmes statuts que le CRM pour les cartes et les relances", () => {
+    const current = fs.readFileSync(
+      path.join(root, "supabase/migrations/0024_followup_stats_period.sql"),
+      "utf8",
+    );
     for (const status of quotedStatuses(statuses, "followUpLeadStatuses")) {
-      assert.ok(migration.includes(`'${status}'`), status);
+      assert.ok(current.includes(`'${status}'`), status);
     }
     for (const status of ["RDV pris", "RDV confirmé", "Acompte envoyé", "Acompte reçu", "Acompte en attente"]) {
       assert.ok(migration.includes(`'${status}'`), status);

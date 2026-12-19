@@ -42,7 +42,7 @@ function namesList(value) {
   return String(value || "")
     .split(/[,/;]+/)
     .map((item) => normalize(item))
-    .filter((item) => item.length > 1);
+    .filter((item) => item.length > 1 && !/^(toutes?|tous)$/.test(item));
 }
 
 function pickByListedName(items, listed, textOf) {
@@ -87,16 +87,20 @@ function pickBookingResources({
     matchByFamily(services, family, (item) => item?.name) ||
     pickByListedName(services, catalog?.name, (item) => item?.name) ||
     null;
+  const listedCabins = namesList(catalog?.cabins);
+  const listedStaff = namesList(catalog?.practitioners);
   const room =
     pickByListedName(rooms, catalog?.cabins, (item) => item?.name) ||
-    matchByFamily(rooms, family, (item) => item?.name) ||
-    rooms?.[0] ||
-    null;
+    (listedCabins.length
+      ? null
+      : matchByFamily(rooms, family, (item) => item?.name) || rooms?.[0] || null);
   const practitioner =
     pickByListedName(practitioners, catalog?.practitioners, practitionerName) ||
-    matchByFamily(practitioners, family, practitionerName) ||
-    practitioners?.[0] ||
-    null;
+    (listedStaff.length
+      ? null
+      : matchByFamily(practitioners, family, practitionerName) ||
+        practitioners?.[0] ||
+        null);
   const catalogDuration = Number(catalog?.duration);
   return {
     catalog,

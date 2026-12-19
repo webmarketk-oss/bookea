@@ -44,3 +44,15 @@ test("chaque année a sa courbe mensuelle TTC", () => {
   assert.equal(year2025?.months[2], 200);
   assert.equal(year2026?.months[2], 300);
 });
+
+test("une date ISO avec heure reste lisible pour la courbe annuelle", () => {
+  const series = buildYearlyTtcSeries([
+    {
+      date: "2026-04-08T00:00:00+00:00",
+      type: "Facture finale",
+      status: "Payée",
+      total: 180,
+    },
+  ]);
+  assert.equal(series.find((row) => row.year === 2026)?.months[3], 180);
+});

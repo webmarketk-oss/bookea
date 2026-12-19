@@ -26,10 +26,17 @@ export type CenterStats = {
   importedCount: number;
   importedBooked: number;
   reminderCount: number;
+  overdueReminderCount: number;
   depositCount: number;
   sources: CenterStatGroup[];
   campaigns: CenterStatGroup[];
-  services: Array<{ name: string; revenue: number }>;
+  services: Array<{
+    name: string;
+    revenue: number;
+    count: number;
+    sold: number;
+    devis: number;
+  }>;
   cards: Record<string, number>;
   practitioners?: Array<{
     name: string;
@@ -118,13 +125,25 @@ export async function loadCenterStats(
   centerId: string,
   today: string,
   timeZone: string,
+  period?: { from?: string | null; to?: string | null },
 ): Promise<CenterStats> {
   const supabase = createClient();
-  const { data, error } = await supabase.rpc("bookea_center_stats", {
+  const baseArgs = {
     p_center_id: centerId,
     p_today: today,
     p_timezone: timeZone || "Europe/Paris",
+  };
+  const periodArgs =
+    period?.from || period?.to
+      ? { p_from: period.from || null, p_to: period.to || null }
+      : {};
+  let { data, error } = await supabase.rpc("bookea_center_stats", {
+    ...baseArgs,
+    ...periodArgs,
   });
+  if (error && Object.keys(periodArgs).length > 0) {
+    ({ data, error } = await supabase.rpc("bookea_center_stats", baseArgs));
+  }
   if (error) {
     throw new Error(error.message);
   }
@@ -138,7 +157,13 @@ export async function loadCenterStats(
   const services = Array.isArray(row.services)
     ? row.services.map((item) => {
         const service = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-        return { name: String(service.name || ""), revenue: asNumber(service.revenue) };
+        return {
+          name: String(service.name || ""),
+          revenue: asNumber(service.revenue),
+          count: asNumber(service.count),
+          sold: asNumber(service.sold),
+          devis: asNumber(service.devis),
+        };
       })
     : [];
   return {
@@ -150,6 +175,7 @@ export async function loadCenterStats(
     importedCount: asNumber(row.importedCount),
     importedBooked: asNumber(row.importedBooked),
     reminderCount: asNumber(row.reminderCount),
+    overdueReminderCount: asNumber(row.overdueReminderCount),
     depositCount: asNumber(row.depositCount),
     sources: asGroups(row.sources),
     campaigns: asGroups(row.campaigns),
@@ -159,12 +185,27 @@ export async function loadCenterStats(
 }
 
 /** null si la fonction n'est pas encore installée. N'est appelée que pour les statistiques. */
-export async function loadPractitionerStats(centerId: string, timeZone: string) {
+export async function loadPractitionerStats(
+  centerId: string,
+  timeZone: string,
+  period?: { from?: string | null; to?: string | null },
+) {
   const supabase = createClient();
-  const { data, error } = await supabase.rpc("bookea_practitioner_stats", {
+  const baseArgs = {
     p_center_id: centerId,
     p_timezone: timeZone || "Europe/Paris",
+  };
+  const periodArgs =
+    period?.from || period?.to
+      ? { p_from: period.from || null, p_to: period.to || null }
+      : {};
+  let { data, error } = await supabase.rpc("bookea_practitioner_stats", {
+    ...baseArgs,
+    ...periodArgs,
   });
+  if ((error || !Array.isArray(data)) && Object.keys(periodArgs).length > 0) {
+    ({ data, error } = await supabase.rpc("bookea_practitioner_stats", baseArgs));
+  }
   if (error || !Array.isArray(data)) {
     return null;
   }

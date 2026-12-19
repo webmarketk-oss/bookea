@@ -621,7 +621,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
   );
 }
 
-function YearlyKpiCurves({ leads }: { leads: Lead[] }) {
+export function YearlyKpiCurves({ leads }: { leads: Lead[] }) {
   const series = useMemo(() => getYearlyMonthlySeries(leads), [leads]);
   const [hiddenYears, setHiddenYears] = useState<number[]>([]);
   const visibleSeries = series.filter((row) => !hiddenYears.includes(row.year));

@@ -180,7 +180,7 @@ export default function DashboardCards({
           followUpLeadStatuses.includes(lead.status) &&
           isLeadCreatedSince(lead, threeMonthStart),
       ).length,
-      subtitle: "Sur 3 mois · nouveau, absents, SMS, mail, msg vocal",
+      subtitle: "Sur 3 mois · nouveau, absents, SMS, mail, WhatsApp, msg vocal",
       icon: Phone,
       color: "text-orange-500",
       status: "À relancer",

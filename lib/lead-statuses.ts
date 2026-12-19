@@ -108,6 +108,7 @@ export const followUpLeadStatuses: LeadStatus[] = [
   "Appel fixe",
   "SMS envoyé",
   "Mail envoyé",
+  "Message WhatsApp envoyé",
   "Message vocal envoyé",
   "Message vocal",
   "Msg vocal laissé + SMS envoyé",

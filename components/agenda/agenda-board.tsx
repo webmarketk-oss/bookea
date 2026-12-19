@@ -79,6 +79,7 @@ import {
   type CenterDepositLinkSetting,
   type CenterServiceSetting,
 } from "@/lib/center-settings";
+import { assignmentAllows } from "@/lib/service-assignment";
 import {
   formatSmsDate,
   isLaserTreatment,
@@ -1607,7 +1608,6 @@ export default function AgendaBoard() {
   }
 
   function moveAppointment(appointmentId: string, cabinId: string, start: string) {
-    const cabinTreatment = getCabinTreatment(cabinList, cabinId);
     const appointmentBeforeMove = appointmentList.find(
       (appointment) => appointment.id === appointmentId,
     );
@@ -1620,10 +1620,7 @@ export default function AgendaBoard() {
               cabinId,
               date: selectedDate,
               start,
-              treatment:
-                appointment.kind && appointment.kind !== "Rendez-vous"
-                  ? appointment.treatment
-                  : cabinTreatment,
+              treatment: appointment.treatment,
             })
           : appointment
       )
@@ -1638,10 +1635,7 @@ export default function AgendaBoard() {
       cabinId,
       date: selectedDate,
       start,
-      treatment:
-        appointmentBeforeMove.kind && appointmentBeforeMove.kind !== "Rendez-vous"
-          ? appointmentBeforeMove.treatment
-          : cabinTreatment,
+      treatment: appointmentBeforeMove.treatment,
     });
 
     beginAgendaWrite();
@@ -3349,7 +3343,11 @@ export default function AgendaBoard() {
               <Field label="Cabine">
                 <Select
                   value={appointmentForm.cabinId}
-                  options={cabinList.map((cabin) => cabin.id)}
+                  options={cabinsForTreatment(
+                    cabinList,
+                    appointmentForm.treatment,
+                    appointmentForm.cabinId,
+                  ).map((cabin) => cabin.id)}
                   labels={Object.fromEntries(
                     cabinList.map((cabin) => [cabin.id, cabin.name])
                   )}
@@ -3369,7 +3367,11 @@ export default function AgendaBoard() {
               <Field label="Praticienne">
                 <Select
                   value={appointmentForm.practitionerId}
-                  options={practitionerList.map((practitioner) => practitioner.id)}
+                  options={practitionersForTreatment(
+                    practitionerList,
+                    appointmentForm.treatment,
+                    appointmentForm.practitionerId,
+                  ).map((practitioner) => practitioner.id)}
                   labels={Object.fromEntries(
                     practitionerList.map((practitioner) => [
                       practitioner.id,
@@ -4503,9 +4505,7 @@ function TeamPractitionerCard({
                     const sourceHours = weekMode
                       ? editor.dayHours
                       : schedule.dayHours;
-                    const nextHours = checked
-                      ? sourceHours.filter((item) => item.weekday !== day.value)
-                      : sourceHours;
+                    const nextHours = sourceHours;
 
                     if (weekMode) {
                       applyDraft({
@@ -6364,7 +6364,11 @@ function AppointmentDetailsModal({
           <Field label="Cabine">
             <Select
               value={form.cabinId}
-              options={cabinList.map((cabin) => cabin.id)}
+              options={cabinsForTreatment(
+                cabinList,
+                form.treatment,
+                form.cabinId,
+              ).map((cabin) => cabin.id)}
               labels={Object.fromEntries(
                 cabinList.map((cabin) => [cabin.id, cabin.name])
               )}
@@ -6385,7 +6389,11 @@ function AppointmentDetailsModal({
           <Field label="Praticienne">
             <Select
               value={form.practitionerId}
-              options={practitionerList.map((practitioner) => practitioner.id)}
+              options={practitionersForTreatment(
+                practitionerList,
+                form.treatment,
+                form.practitionerId,
+              ).map((practitioner) => practitioner.id)}
               labels={Object.fromEntries(
                 practitionerList.map((practitioner) => [
                   practitioner.id,
@@ -6752,6 +6760,23 @@ function TreatmentPicker({
   }, []);
 
   const matchedService = services.find((service) => service.name === value);
+  const allowedPractitioners = practitionerList.filter((practitioner) =>
+    assignmentAllows(matchedService?.practitioners, practitioner.name),
+  );
+  const allowedCabins = cabinList.filter((cabin) =>
+    assignmentAllows(matchedService?.cabins, cabin.name),
+  );
+
+  function allowedForService(service: (typeof services)[number] | undefined) {
+    return {
+      practitioners: practitionerList.filter((practitioner) =>
+        assignmentAllows(service?.practitioners, practitioner.name),
+      ),
+      cabins: cabinList.filter((cabin) =>
+        assignmentAllows(service?.cabins, cabin.name),
+      ),
+    };
+  }
 
   useEffect(() => {
     if (mode === "new") {
@@ -6792,12 +6817,19 @@ function TreatmentPicker({
     }
 
     const service = services.find((item) => item.name === nextValue);
+    const allowed = allowedForService(service);
     setMode("list");
     onChange({
       treatment: nextValue,
       duration: service?.duration,
-      cabinId: findCabinIdForService(service, cabinList),
-      practitionerId: findPractitionerIdForService(service, practitionerList),
+      cabinId: findCabinIdForService(
+        service,
+        allowed.cabins.length ? allowed.cabins : cabinList,
+      ),
+      practitionerId: findPractitionerIdForService(
+        service,
+        allowed.practitioners.length ? allowed.practitioners : practitionerList,
+      ),
     });
   }
 
@@ -6914,6 +6946,46 @@ function getTreatmentPickerMode(
   }
 
   return "custom";
+}
+
+function serviceForTreatment(treatment: string) {
+  return getCenterServices().find((service) => service.name === treatment);
+}
+
+function cabinsForTreatment(
+  cabinList: Cabin[],
+  treatment: string,
+  currentId: string,
+) {
+  const service = serviceForTreatment(treatment);
+  const allowed = cabinList.filter((cabin) =>
+    assignmentAllows(service?.cabins, cabin.name),
+  );
+  if (allowed.some((cabin) => cabin.id === currentId) || !currentId) {
+    return allowed.length ? allowed : cabinList;
+  }
+  const current = cabinList.find((cabin) => cabin.id === currentId);
+  return current ? [current, ...allowed] : allowed.length ? allowed : cabinList;
+}
+
+function practitionersForTreatment(
+  practitionerList: Practitioner[],
+  treatment: string,
+  currentId: string,
+) {
+  const service = serviceForTreatment(treatment);
+  const allowed = practitionerList.filter((practitioner) =>
+    assignmentAllows(service?.practitioners, practitioner.name),
+  );
+  if (allowed.some((practitioner) => practitioner.id === currentId) || !currentId) {
+    return allowed.length ? allowed : practitionerList;
+  }
+  const current = practitionerList.find((practitioner) => practitioner.id === currentId);
+  return current
+    ? [current, ...allowed]
+    : allowed.length
+      ? allowed
+      : practitionerList;
 }
 
 function findAssignedName(value?: string) {
