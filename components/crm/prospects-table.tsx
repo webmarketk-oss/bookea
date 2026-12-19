@@ -16,7 +16,7 @@ import {
   DEPOSIT_REMINDER_LABELS,
   toDatetimeLocalValue,
 } from "@/lib/crm-deposit";
-import { isOpenReminderDue, todayIso, toDateOnlyIso } from "@/lib/crm-stats";
+import { isOpenReminderDue, toDateOnlyIso } from "@/lib/crm-stats";
 import { QuoteGlance } from "@/components/crm/quote-follow-up-dialog";
 import { WhatsAppConversationLink } from "@/components/crm/whatsapp-conversation-link";
 import { loadCrmLeadHistory } from "@/lib/crm-supabase";
@@ -188,33 +188,6 @@ export default function ProspectsTable({
   const sortedLeads = leads
     .map((lead, index) => ({ lead, index }))
     .sort((current, next) => {
-      const pins = (lead: Lead) =>
-        isOpenReminderDue(lead) && !isInactiveLeadStatus(lead.status);
-      const currentDue = pins(current.lead) ? 0 : 1;
-      const nextDue = pins(next.lead) ? 0 : 1;
-      if (currentDue !== nextDue) {
-        return currentDue - nextDue;
-      }
-
-      if (currentDue === 0) {
-        const today = todayIso();
-        const currentReminder = toDateOnlyIso(current.lead.reminderDate) ?? "";
-        const nextReminder = toDateOnlyIso(next.lead.reminderDate) ?? "";
-        const currentRank = currentReminder === today ? 0 : 1;
-        const nextRank = nextReminder === today ? 0 : 1;
-        if (currentRank !== nextRank) {
-          return currentRank - nextRank;
-        }
-        if (currentReminder !== nextReminder) {
-          return nextReminder.localeCompare(currentReminder);
-        }
-        const currentTime = current.lead.reminderTime || "";
-        const nextTime = next.lead.reminderTime || "";
-        if (currentTime !== nextTime) {
-          return currentTime.localeCompare(nextTime);
-        }
-      }
-
       const stamp = sortBy === "updated" ? leadUpdatedStamp : leadCreatedStamp;
       const dateDiff = stamp(current.lead).localeCompare(stamp(next.lead));
       if (dateDiff !== 0) {
@@ -1025,6 +998,10 @@ function QuickComment({
 }
 
 function leadCreatedStamp(lead: Lead) {
+  const acquired = String(lead.createdAtIso || "").trim();
+  if (acquired && !Number.isNaN(Date.parse(acquired))) {
+    return new Date(acquired).toISOString();
+  }
   const isoDate = String(lead.createdDate || "").slice(0, 10);
   const timeMatch = String(lead.createdAt || "").match(/(\d{1,2})\D(\d{2})\s*$/);
   if (isoDate && timeMatch) {

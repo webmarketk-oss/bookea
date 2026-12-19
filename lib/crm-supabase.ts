@@ -3254,6 +3254,7 @@ function toLead(
     dealAmount: Number(row.amount_cure_ttc ?? 0),
     commercial: assignedName || assignee?.full_name || "Équipe",
     createdAt: formatLeadDateTime(row.created_at, timeZone),
+    createdAtIso: row.created_at,
     createdDate: toLocalIsoDate(row.created_at),
     lastActivityAt: row.last_activity_at,
     updatedDate: row.updated_at?.slice(0, 10),

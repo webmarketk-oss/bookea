@@ -474,6 +474,8 @@ export default function CRMLeadsPage() {
             counts: stats.cards,
             importedCount: stats.importedCount,
             depositCount: stats.depositCount,
+            sourceLabels: stats.sources.map((item) => item.label).filter(Boolean),
+            campaignLabels: stats.campaigns.map((item) => item.label).filter(Boolean),
           };
         } catch {
           remote = null;

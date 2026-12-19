@@ -124,7 +124,7 @@ export function isOpenReminderDue(
   lead: Pick<Lead, "reminderDate">,
   today = todayIso(),
 ) {
-  // Tant que la date de relance est aujourd’hui ou dépassée, le prospect reste en haut.
+  // Un rappel dû reste visible dans la colonne Relance et le filtre À relancer.
   // Un changement de statut ce jour-là ne le cache plus : la date est retirée seulement
   // quand l’équipe enregistre un nouveau statut et que la relance était déjà due.
   return isReminderDueOn(lead.reminderDate, today);

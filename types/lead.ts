@@ -69,6 +69,7 @@ export interface Lead {
   dealAmount: number;
   commercial: string;
   createdAt: string;
+  createdAtIso?: string;
   createdDate: string;
   lastActivityAt?: string;
   updatedDate?: string;
