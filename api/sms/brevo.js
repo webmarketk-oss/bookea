@@ -559,8 +559,24 @@ function nextBirthdaySendAt(birthDate) {
   return sendAt;
 }
 
+function smsPatchUnchanged(currentSettings, smsPatch) {
+  const sms =
+    currentSettings && typeof currentSettings === "object" && currentSettings.sms && typeof currentSettings.sms === "object"
+      ? currentSettings.sms
+      : {};
+  const patch = smsPatch && typeof smsPatch === "object" ? smsPatch : {};
+  const keys = Object.keys(patch);
+  if (!keys.length) {
+    return true;
+  }
+  return keys.every((key) => JSON.stringify(sms[key] ?? null) === JSON.stringify(patch[key] ?? null));
+}
+
 async function commitCenterSmsSettings(supabase, centerId, smsPatch) {
   const data = await loadCenterSmsQuotaRow(supabase, centerId);
+  if (smsPatchUnchanged(data.settings, smsPatch)) {
+    return;
+  }
   const { error } = await supabase
     .from("centers")
     .update(centerSmsWrite(data.settings, smsPatch))

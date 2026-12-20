@@ -13,12 +13,18 @@ const { ensureSeyaQuotaProtection } = require("../seya/protect-quota-install");
 const { acquireRuntimeLock, releaseRuntimeLock } = require("../seya/runtime-lock");
 const { selectDueCampaignCenters } = require("./due-campaigns");
 
+function isCronCaller(req) {
+  const agent = String(req.headers["user-agent"] || "");
+  const cronHeader = String(req.headers["x-vercel-cron"] || "");
+  return cronHeader === "1" || agent.startsWith("vercel-cron/");
+}
+
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return true;
+  if (secret) {
+    return String(req.headers.authorization || "") === `Bearer ${secret}`;
   }
-  return String(req.headers.authorization || "") === `Bearer ${secret}`;
+  return isCronCaller(req);
 }
 
 function isDue(sendAt) {

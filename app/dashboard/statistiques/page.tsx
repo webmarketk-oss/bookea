@@ -694,8 +694,7 @@ export default function StatisticsPage() {
                           <div>
                             <h3 className="text-lg font-semibold">{row.name}</h3>
                             <p className="mt-1 text-sm font-bold text-slate-500">
-                              {row.appointments} RDV posé
-                              {row.appointments > 1 ? "s" : ""} · {row.leads}{" "}
+                              {row.appointments} RDV posé{row.appointments > 1 ? "s" : ""} · {row.leads}{" "}
                               lead{row.leads > 1 ? "s" : ""} ·{" "}
                               {formatCurrency(row.revenue)}
                             </p>
@@ -881,8 +880,8 @@ export default function StatisticsPage() {
         </section>
 
         <Panel
-          title="Chiffre TTC"
-          subtitle="Courbe annuelle TTC. Chaque nouvelle année ajoute une courbe d’une autre couleur."
+          title="Chiffre facturé TTC"
+          subtitle="Uniquement les factures finales et les avoirs. Le chiffre d’affaires commercial du CRM reste dans les indicateurs ci-dessus."
           icon={<Euro className="h-6 w-6 text-emerald-600" />}
         >
           <YearlyTtcChart invoices={invoices} />

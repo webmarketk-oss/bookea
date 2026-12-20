@@ -81,9 +81,9 @@ export function YearlyTtcChart({ invoices }: { invoices: BillingInvoice[] }) {
   if (invoices.length === 0) {
     return (
       <p className="rounded-xl bg-slate-50 p-5 text-sm font-medium text-slate-500">
-        Aucune facture TTC enregistrée. La courbe annuelle et la comparaison entre années
-        s’affichent dès qu’une facture finale ou un avoir est enregistré. Le chiffre
-        d’affaires CRM reste visible dans les indicateurs ci-dessus.
+        Aucune facture TTC enregistrée. Cette courbe montre uniquement le chiffre facturé
+        (factures finales et avoirs). Le chiffre d’affaires commercial du CRM n’y est pas
+        reporté : il reste visible dans les indicateurs ci-dessus.
       </p>
     );
   }

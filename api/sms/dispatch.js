@@ -19,15 +19,21 @@ const {
 const { ensureSeyaQuotaProtection } = require("../seya/protect-quota-install");
 const { acquireRuntimeLock, releaseRuntimeLock } = require("../seya/runtime-lock");
 
+function isCronCaller(req) {
+  const agent = String(req.headers["user-agent"] || "");
+  const cronHeader = String(req.headers["x-vercel-cron"] || "");
+  return cronHeader === "1" || agent.startsWith("vercel-cron/");
+}
+
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;
+  const header = String(req.headers.authorization || "");
 
-  if (!secret) {
-    return true;
+  if (secret) {
+    return header === `Bearer ${secret}`;
   }
 
-  const header = String(req.headers.authorization || "");
-  return header === `Bearer ${secret}`;
+  return isCronCaller(req);
 }
 
 function isDue(sendAt) {

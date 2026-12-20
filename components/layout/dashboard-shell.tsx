@@ -17,7 +17,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     useSidebarSlide(sidebarCollapsed, setSidebarCollapsed);
 
   useEffect(() => {
-    void fetch("/api/sms/dispatch").catch(() => null);
     void loadPublicCenterProfile().catch(() => null);
   }, []);
 

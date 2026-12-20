@@ -43,7 +43,7 @@ export function shouldWriteRemoteTeam(
   if (!stored?.practitioners.length || isPlaceholderTeam(stored.practitioners)) {
     return true;
   }
-  return (incoming.updatedAt || 0) >= (stored.updatedAt || 0);
+  return (incoming.updatedAt || 0) > (stored.updatedAt || 0);
 }
 
 export function pickTeamPlanning<

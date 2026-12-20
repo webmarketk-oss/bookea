@@ -1,6 +1,5 @@
 import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { getActiveCenterContext } from "@/lib/center-access";
-import { settingsWithRememberedHours } from "@/lib/center-hours";
 import { practitioners as defaultPractitioners } from "@/lib/agenda-data";
 import {
   isPlaceholderTeam,
@@ -620,7 +619,7 @@ async function flushRemoteTeamSave() {
   const { error } = await supabase
     .from("centers")
     .update({
-      settings: withSettingsBaseline(settingsWithRememberedHours(job.centerId, {
+      settings: withSettingsBaseline({
         ...currentSettings,
         agenda: {
           ...currentAgenda,
@@ -630,7 +629,7 @@ async function flushRemoteTeamSave() {
             updatedAt: job.snapshot.updatedAt,
           },
         },
-      }), currentSettings),
+      }, currentSettings),
     })
     .eq("id", job.centerId);
 
@@ -701,7 +700,6 @@ export async function loadTeamPlanning(centerId?: string) {
   const chosen = chooseTeamPlanning(local, remote);
 
   if (chosen.source === "local" && shouldWriteRemoteTeam(chosen, remote)) {
-    void queueRemoteTeamSave(resolvedId, chosen).catch(() => undefined);
     return {
       centerId: resolvedId,
       practitioners: chosen.practitioners,
@@ -712,7 +710,6 @@ export async function loadTeamPlanning(centerId?: string) {
 
   const freshest = readLocalTeamPlanning(resolvedId);
   if (freshest && shouldWriteRemoteTeam(freshest, chosen)) {
-    void queueRemoteTeamSave(resolvedId, freshest).catch(() => undefined);
     return {
       centerId: resolvedId,
       practitioners: freshest.practitioners,

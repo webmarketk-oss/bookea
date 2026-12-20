@@ -102,6 +102,33 @@ function withSettingsPatch(settings, patch) {
   return settings;
 }
 
+function teamUpdatedAt(team) {
+  const value = Number(asRecord(team).updatedAt || 0);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function dropStaleTeamPatch(patch, stored) {
+  const next = isPlain(patch) ? { ...patch } : patch;
+  if (!isPlain(next) || !isPlain(next.agenda) || !Object.prototype.hasOwnProperty.call(next.agenda, "team")) {
+    return next;
+  }
+  const incoming = asRecord(next.agenda.team);
+  const current = asRecord(asRecord(stored).agenda).team;
+  const storedTeam = asRecord(current);
+  const storedHasTeam =
+    Array.isArray(storedTeam.practitioners) && storedTeam.practitioners.length > 0;
+  if (storedHasTeam && teamUpdatedAt(incoming) <= teamUpdatedAt(storedTeam)) {
+    const agenda = { ...next.agenda };
+    delete agenda.team;
+    if (Object.keys(agenda).length === 0) {
+      delete next.agenda;
+    } else {
+      next.agenda = agenda;
+    }
+  }
+  return next;
+}
+
 function intendedPatch(values) {
   const settings = isPlain(values) ? values.settings : null;
   const markedPatch = isPlain(settings) ? patches.get(settings) : null;
@@ -222,7 +249,11 @@ function guardedUpdate(client, originalFrom, values, options) {
         return { data: null, error: { message: "center_not_found" } };
       }
       const latest = asRecord(read.data.settings);
-      const nextSettings = preserveCenterSettings(latest, deepMerge(latest, patch));
+      const safePatch = dropStaleTeamPatch(patch, latest);
+      if (!isPlain(safePatch) || Object.keys(safePatch).length === 0) {
+        return resultShape(id, mode, selectColumns);
+      }
+      const nextSettings = preserveCenterSettings(latest, deepMerge(latest, safePatch));
       const extras = columnPayload(values);
       const settingsChanged = stableStringify(nextSettings) !== stableStringify(latest);
       if (!settingsChanged && Object.keys(extras).length === 0) {
@@ -265,9 +296,17 @@ function guardedUpdate(client, originalFrom, values, options) {
     return { data: null, error: null };
   }
 
+  async function currentSettings(id) {
+    const read = await originalFrom("centers").select("settings").eq("id", id).maybeSingle();
+    if (read?.error) {
+      return { error: read.error };
+    }
+    return { settings: asRecord(read?.data?.settings) };
+  }
+
   async function execute() {
     const idFilter = filters.find((filter) => filter[0] === "eq" && filter[1] === "id");
-    const patch = intendedPatch(values);
+    let patch = intendedPatch(values);
     if (!idFilter) {
       return { data: null, error: { message: "center_id_required" } };
     }
@@ -275,6 +314,16 @@ function guardedUpdate(client, originalFrom, values, options) {
       return { data: null, error: { message: "settings_patch_required" } };
     }
     const id = idFilter[2];
+    if (isPlain(patch.agenda) && Object.prototype.hasOwnProperty.call(patch.agenda, "team")) {
+      const latest = await currentSettings(id);
+      if (latest.error) {
+        return { data: null, error: latest.error };
+      }
+      patch = dropStaleTeamPatch(patch, latest.settings);
+      if (!isPlain(patch) || Object.keys(patch).length === 0) {
+        return resultShape(id, mode, selectColumns);
+      }
+    }
     if (rpcMode !== "missing") {
       const rpc = await tryRpc(id, patch);
       if (rpc.ok) {
@@ -366,6 +415,7 @@ module.exports = {
   deepDiff,
   deepMerge,
   preserveCenterSettings,
+  dropStaleTeamPatch,
   withSettingsBaseline,
   withSettingsPatch,
   wrapCenterSettingsClient,

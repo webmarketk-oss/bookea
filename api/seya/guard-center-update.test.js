@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const {
+  dropStaleTeamPatch,
   preserveCenterSettings,
   withSettingsBaseline,
   wrapCenterSettingsClient,
@@ -191,6 +192,45 @@ test("un onglet ancien ne remplace que le champ qu'il a vraiment changé", async
   assert.equal(writes[0].settings.agenda.hours[0], "mardi");
   assert.equal(writes[0].settings.agenda.team.id, "equipe");
   assert.equal(writes[0].settings.sms.jobs[0].id, "autre");
+});
+
+test("une copie d'équipe à date égale n'écrase pas le planning déjà enregistré", async () => {
+  const stored = {
+    agenda: {
+      hours: ["lundi"],
+      team: {
+        updatedAt: 100,
+        practitioners: [{ id: "agathe", name: "AGATHE" }],
+        schedules: [{ practitionerId: "agathe", dayHours: [{ weekday: 6, startTime: "09:00", endTime: "14:00" }] }],
+      },
+    },
+    sms: { jobs: [] },
+  };
+  const { client, writes } = memoryClient(stored);
+  const baseline = {
+    agenda: {
+      hours: ["lundi"],
+      team: {
+        updatedAt: 100,
+        practitioners: [{ id: "agathe", name: "AGATHE" }],
+        schedules: [{ practitionerId: "agathe", dayHours: [{ weekday: 2, startTime: "12:00", endTime: "19:00" }] }],
+      },
+    },
+    sms: { jobs: [] },
+  };
+  const next = {
+    ...baseline,
+    agenda: {
+      ...baseline.agenda,
+      team: baseline.agenda.team,
+    },
+  };
+  withSettingsBaseline(next, { ...baseline, agenda: { ...baseline.agenda, team: { ...baseline.agenda.team, updatedAt: 90 } } });
+  const result = await client.from("centers").update({ settings: next }).eq("id", "center-1");
+
+  assert.equal(result.error, null);
+  assert.equal(writes.length, 0);
+  assert.equal(dropStaleTeamPatch({ agenda: { team: baseline.agenda.team } }, stored).agenda, undefined);
 });
 
 test("le verrou SQL refuse un objet complet et n'installe pas les autres migrations", () => {

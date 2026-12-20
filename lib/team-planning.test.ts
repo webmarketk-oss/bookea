@@ -121,4 +121,15 @@ describe("planning équipe", () => {
     assert.equal(shouldWriteRemoteTeam(snapshot(["Léa", "Chloé", "Inès"], 400), center), true);
     assert.equal(shouldWriteRemoteTeam(center, demo), true);
   });
+
+  it("n’écrase pas le planning du centre quand la copie locale a la même date", () => {
+    const stored = snapshot(["DONIA", "LAURA", "AGATHE"], 1797675705124);
+    const stale = snapshot(["DONIA", "LAURA", "AGATHE"], 1797675705124);
+
+    assert.equal(shouldWriteRemoteTeam(stale, stored), false);
+    assert.equal(
+      shouldWriteRemoteTeam(snapshot(["DONIA", "LAURA", "AGATHE"], 1797675705125), stored),
+      true,
+    );
+  });
 });

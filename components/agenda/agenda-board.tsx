@@ -1019,7 +1019,6 @@ export default function AgendaBoard() {
     void loadCenterSmsSettings()
       .then((result) => setSmsSettings(result.settings))
       .catch(() => null);
-    void fetch("/api/sms/dispatch").catch(() => null);
     void refreshAgendaContacts();
 
     function refreshDepositLinks() {

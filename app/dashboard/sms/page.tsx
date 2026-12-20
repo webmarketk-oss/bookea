@@ -125,8 +125,6 @@ export default function SmsPage() {
             })),
           ]);
 
-        void fetch("/api/sms/dispatch").catch(() => null);
-        void fetch("/api/sms/campaign-dispatch").catch(() => null);
         void fetch("/api/sms/inbound").catch(() => null);
 
         if (cancelled) {
