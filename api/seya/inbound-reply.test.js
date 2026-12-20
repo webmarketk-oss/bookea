@@ -219,7 +219,7 @@ test("une réponse V1 ou V2 n'utilise que la fiche du centre du prospect", async
   alphaDb.state.centers[beta.id] = beta;
   const answered = await handleIncoming(
     alphaDb,
-    { phone: "33601010101", text: "Je voudrais savoir le tarif", messageId: "in-alpha" },
+    { phone: "33601010101", text: "Combien coûte la cure ?", messageId: "in-alpha" },
     { stage: "start", centerId: null, sentTexts: [] },
   );
   assert.equal(answered.centerId, alpha.id);

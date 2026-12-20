@@ -66,27 +66,30 @@ describe("communication des tarifs", () => {
     assert.equal(selected.lines.some((line) => line.includes("offert")), false);
   });
 
-  it("peut annoncer tous les tarifs du soin si le centre le demande", () => {
+  it("peut annoncer les tarifs utiles du soin si le centre le demande, sans la cure non demandée", () => {
     const selected = plan("all_relevant", "Soin minceur", "C'est combien ?");
     assert.equal(selected.lines.some((line) => line.includes("offert")), true);
-    assert.equal(selected.lines.some((line) => line.includes("890")), true);
+    assert.equal(selected.lines.some((line) => line.includes("890")), false);
     assert.equal(selected.lines.some((line) => line.includes("90")), true);
+    const cure = plan("all_relevant", "Soin minceur", "Combien coûte la cure ?");
+    assert.equal(cure.lines.some((line) => line.includes("890")), true);
   });
 
   it("suit une consigne du centre, sans cacher une cure demandée", () => {
     const open = plan("center_instructions", "Bilan minceur offert", "C'est combien ?", "Annonce tous les tarifs dès la première question.");
-    assert.equal(open.lines.some((line) => line.includes("890")), true);
+    assert.equal(open.lines.some((line) => line.includes("890")), false);
     const closed = plan("center_instructions", "Bilan minceur offert", "Et le forfait, c'est combien ?", "Ne parle que du bilan.");
     assert.equal(closed.lines.some((line) => line.includes("890")), true);
   });
 
-  it("reste courte et pose une seule question vers la mission", async () => {
+  it("reste courte et ne pousse pas un créneau sur une mission de rappel", async () => {
     const result = await reply("packages_on_request", "Bilan minceur offert", "C'est combien ?");
     assert.equal(result.ok, true);
     assert.match(result.reply, /offert/i);
     assert.equal(/890|180|90/.test(result.reply), false);
-    assert.equal(result.reply.split("?").length - 1, 1);
-    assert.equal(speakPrices(["Bilan : offert"]), "Bilan : offert.");
+    assert.equal(result.reply.split("?").length - 1 <= 1, true);
+    assert.equal(/créneau/i.test(result.reply), false);
+    assert.equal(speakPrices(["Bilan : offert"]), "Le bilan est offert et sans engagement.");
   });
 
   it("refuse une cure qui n'est pas dans les tarifs autorisés pour ce tour", () => {

@@ -154,7 +154,7 @@ function scriptedComplete({ input }) {
   }
   const accepting = /d['’]?accord|je prends|je reserve|ok pour|oui pour|parfait pour/.test(value);
   const namesWhen = /\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/.test(value) || /\d{1,2}\s*h/.test(value);
-  const wantsTime = /dispo|creneau|apres \d{1,2}|venir/.test(value) || (accepting && namesWhen);
+  const wantsTime = /dispo|creneau|apres \d{1,2}|venir|reserv|rendez-vous|\brdv\b/.test(value) || (accepting && namesWhen);
   if (wantsTime && facts.missionCanBook && !done.search_slots) {
     return call("search_slots", { offer: "", ...constraintsFrom(text) });
   }
@@ -185,6 +185,21 @@ function scriptedComplete({ input }) {
   }
   const parts = [];
   const patch = { questionsAsked: [], factsTold: [], objections: [], hesitations: [], cares: [] };
+  const historyBlob = (input || [])
+    .filter((item) => item.role === "user")
+    .map((item) => String(item.content || ""))
+    .join("\n");
+  const previousSeya = [...historyBlob.matchAll(/Seya : ([^\n]+)/g)].map((item) => item[1]).at(-1) || "";
+  const callbackAsk = /rappel|rappeler|m'appeler|me contacter|par telephone|experte peut/.test(value);
+  const callbackYes = /^(oui|oui merci|avec plaisir|d'accord|je veux bien|ok|volontiers)\b/.test(value)
+    && /rappel|rappelle|experte|vous appeler|vous contacter/.test(plain(previousSeya));
+  if (callbackAsk || callbackYes) {
+    return call("commit", {
+      action: "handoff",
+      reply: "Très bien. Une experte du centre prendra contact avec vous prochainement pour faire le point ensemble et convenir d'un rendez-vous.",
+      memoryPatch: { stage: "callback", handoff: true },
+    });
+  }
   const asksTariff = /combien|prix|tarif|cher/.test(value);
   if (asksTariff) {
     parts.push(speakPrices(facts.prices));
@@ -236,6 +251,13 @@ function scriptedComplete({ input }) {
   }
   if (asksTariff && !slot && !/samedi/.test(value) && facts.nextQuestion) {
     parts.push(facts.nextQuestion);
+  }
+  if (asksTariff && facts.missionCanBook === false && /regarde un créneau/.test(parts.join(" "))) {
+    return call("commit", {
+      action: "reply",
+      reply: speakPrices(facts.prices),
+      memoryPatch: patch,
+    });
   }
   if (!parts.length) {
     parts.push(facts.known ? "Je reprends là où nous en étions." : "Dites-moi ce que vous souhaitez éclaircir.");

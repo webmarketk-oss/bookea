@@ -21,7 +21,7 @@ test("le préfixe commun reste identique d'un centre à l'autre", () => {
     relances: [{ afterDays: 1, message: "Une opératrice vous rappellera demain." }],
   });
   assert.equal(withText.includes("Une opératrice vous rappellera demain."), false);
-  assert.match(withText, /ne promets jamais qu'une opératrice/);
+  assert.match(withText, /créneau réel/);
   assert.equal(right.includes("search_slots"), false);
   assert.equal(prefix.includes("slice"), false);
 });

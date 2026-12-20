@@ -648,7 +648,8 @@ test("rappel accepté mais transmission en échec : Seya n’annonce pas de rapp
   assert.equal(replies[0], "Votre demande de rappel est bien notée 😊");
   const thread = storedThread();
   assert.equal(thread.teamHandoff?.status, "failed", JSON.stringify({ replies, status: thread.status, bookingState: thread.bookingState }));
-  assert.notEqual(thread.status, "À recontacter");
+  assert.equal(thread.status, "À recontacter");
+  assert.equal(thread.bookingState?.pendingQuestion, "callback");
 });
 
 test("mission rappel : accord donné, transmission en échec → réponse honnête, étape conservée", async () => {

@@ -232,7 +232,8 @@ test("vivre loin ne ferme pas, et un tarif inventé ne part pas", () => {
   });
   assert.doesNotMatch(invented.reply || "", /50/);
   assert.doesNotMatch(invented.reply || "", /rue de la Paix/);
-  assert.match(invented.reply || "", /890|offert/);
+  assert.match(invented.reply || "", /offert/);
+  assert.doesNotMatch(invented.reply || "", /890/);
 });
 
 test("une distance déclarée prime sur une commune inconnue", () => {
@@ -313,8 +314,9 @@ test("la conversation est répondue depuis la fiche, sans créneau ni promesse",
   assert.match(replies[4], /régimes/);
   assert.doesNotMatch(replies[4], /déplacer|jour/i);
   assert.equal(replies[5], COVERAGE);
-  assert.match(replies[6], /890/);
   assert.match(replies[6], /offert/);
+  assert.doesNotMatch(replies[6], /890/);
+  assert.doesNotMatch(replies[6], /créneau/);
   assert.match(replies[7], /12 rue des Tilleuls/);
   assert.match(replies[8], /Je reste disponible/);
   assert.deepEqual(replies.slice(9), ["", "", "", ""]);
@@ -431,7 +433,8 @@ test("une note déjà écrite par le centre n'est pas remplacée", async () => {
     summary: SUMMARY,
     facts: {},
   });
-  assert.equal(db.state.leads[0].latest_comment, "Note de la secrétaire");
+  assert.match(db.state.leads[0].latest_comment, /^Note de la secrétaire/);
+  assert.match(db.state.leads[0].latest_comment, /Résumé prospect/);
   assert.equal(db.state.events.length, 1);
 });
 
@@ -511,7 +514,8 @@ test("un devis, un no-show ou une annulation laissent Seya répondre", () => {
       firstName: "Camille",
     });
     assert.equal(price.silence, false, status);
-    assert.match(price.reply, /890 €/);
+    assert.match(price.reply, /offert/i);
+    assert.doesNotMatch(price.reply, /890/);
     const missing = advanceProspectTurn({
       text: "Je voudrais savoir le tarif",
       previousSeya: "Bonjour.",

@@ -71,7 +71,8 @@ test("un message de l'équipe n'est pas présenté comme une phrase de Seya", ()
 
 test("la préqualification ne pousse pas un rendez-vous", () => {
   const text = instructionsFor(policyFromCenter(center("qualify_callback")));
-  assert.match(text, /proposer qu'une experte du centre rappelle/);
+  assert.match(text, /experte/);
+  assert.match(text, /aucun créneau/);
   assert.match(text, /Tu ne pousses pas un rendez-vous/);
   assert.equal(text.includes("search_slots"), false);
 });

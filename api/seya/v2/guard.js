@@ -64,6 +64,9 @@ function guardReply({ reply, policy, facts, slots, action, stopped, health, adva
   if (!policy?.canBook && (action === "hold" || action === "offer_slots" || timesIn(text).length)) {
     errors.push("la mission du centre ne permet pas de proposer un créneau");
   }
+  if (!policy?.canBook && /regarde un cr[eé]neau|proposer un cr[eé]neau|quel cr[eé]neau vous/i.test(text)) {
+    errors.push("la mission du centre ne permet pas de proposer un créneau");
+  }
   const allowed = new Set(allowedAmounts(facts));
   for (const amount of amountsIn(text)) {
     if (![...allowed].some((item) => Math.abs(item - amount) < 0.01)) {

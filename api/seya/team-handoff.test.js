@@ -30,13 +30,13 @@ test("Transmission envoyée : statut « À recontacter »", () => {
   assert.equal(next.teamHandoff.attempts, 1);
 });
 
-test("Transmission en échec : pas « À recontacter », erreur visible", () => {
+test("Transmission en échec : la demande reste enregistrée, erreur visible", () => {
   const next = withTeamHandoffResult(
     handedOff(),
     { sent: false, reason: "send_failed", results: [{ error: "Brevo 500" }] },
     NOW,
   );
-  assert.equal(next.status, "Qualifié");
+  assert.equal(next.status, "À recontacter");
   assert.equal(next.teamHandoff.status, "failed");
   assert.match(next.teamHandoff.error, /L’envoi du mail a échoué \(Brevo 500\)/);
   assert.equal(next.teamHandoff.lastAttemptAt, NOW.toISOString());
@@ -49,7 +49,7 @@ test("Centre sans email : échec signalé, nouvelle tentative possible", async (
     conversation: handedOff(),
     now: NOW,
   });
-  assert.notEqual(next.status, "À recontacter");
+  assert.equal(next.status, "À recontacter");
   assert.equal(next.teamHandoff.status, "failed");
   assert.ok(next.teamHandoff.error);
 });

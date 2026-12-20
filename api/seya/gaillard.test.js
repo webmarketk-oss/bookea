@@ -586,7 +586,7 @@ test("Gaillard : disponibilité spontanée gardée pour l’équipe, sans promes
   assert.equal(prefs[0].context, "pour venir au centre");
   assert.equal(prefs[1].context, "pour être rappelé(e)");
   const mail = centerNotifyCopy({ kind: "callback", centerName: GAILLARD, conversation }).text;
-  assert.match(mail, /Un expert ou une experte doit le rappeler/);
+  assert.match(mail, /demande à être rappelé/);
   assert.match(mail, /« Je suis dispo mardi après-midi pour venir » \(pour venir au centre\)/);
   assert.match(mail, /Aucun rappel ni rendez-vous n’a été promis/);
   assert.doesNotMatch(mail, /opératrice/i);

@@ -5,7 +5,8 @@ const { CATCHMENT_RADIUS_KM, travelFromText } = require("./catchment");
 const { pushesBooking, withLeadPause } = require("./lead-pause");
 const { applyMemoryPatch } = require("./v2/memory");
 const { policyFromCenter } = require("./v2/policy");
-const { recordedPriceLines } = require("./v2/price-talk");
+const { callbackAccepted } = require("./callback-handoff");
+const { draftKeepsSelectedPrices, recordedPriceLines, selectPriceLines, speakPrices } = require("./v2/price-talk");
 
 const ZONES = [
   "poignees d'amour",
@@ -92,12 +93,13 @@ function knownAmounts(policy, offer) {
   return plain(recordedPriceLines(policy, offer).join(" ")).replace(/\s/g, "");
 }
 
-function inventedDraft(draft, policy, offer) {
+function inventedDraft(draft, policy, offer, text) {
   const value = plain(draft);
   if (!value) {
     return "";
   }
-  const known = knownAmounts(policy, offer);
+  const selected = selectPriceLines({ policy, offer, text }).lines;
+  const known = plain((selected.length ? selected : recordedPriceLines(policy, offer)).join(" ")).replace(/\s/g, "");
   const amounts = value.match(/\d+\s*(?:€|euros?)/g) || [];
   if (amounts.some((amount) => !known.includes(plain(amount).replace(/\s/g, "")))) {
     return "tarif";
@@ -224,18 +226,8 @@ function travelQuestion(facts, policy) {
   return `Pouvez-vous vous déplacer${place} ?`;
 }
 
-function priceReply(lines, facts) {
-  const spoken = lines
-    .map((line) => {
-      const [label, ...rest] = String(line).split(" : ");
-      const value = rest.join(" : ");
-      return value ? `${label} : ${value}.` : `${line}.`;
-    })
-    .join(" ");
-  if (blocksBooking(facts)) {
-    return spoken;
-  }
-  return `${spoken} Souhaitez-vous que je regarde un créneau ?`;
+function priceReply(lines) {
+  return speakPrices(lines);
 }
 
 function prospectSummary(name, facts, intervention) {
@@ -412,9 +404,17 @@ function advanceProspectTurn(input = {}) {
   }
   if (price) {
     facts.askedPrice = true;
-    const lines = recordedPriceLines(policy, offer);
+    const plan = selectPriceLines({ policy, offer, text });
+    const lines = plan.lines;
     if (lines.length) {
-      return pack(facts, { reply: priceReply(lines, facts), crmStatus: "Demande de renseignement" }, status, text);
+      if (draftKeepsSelectedPrices(draft, plan) && inventedDraft(draft, policy, offer, text) !== "tarif") {
+        return pack(facts, { reply: null, crmStatus: "Demande de renseignement" }, status, text);
+      }
+      return pack(facts, { reply: priceReply(lines), crmStatus: "Demande de renseignement" }, status, text);
+    }
+    if (plan.nextQuestion) {
+      const clarified = /\?/.test(draft) && /soin|offre|tarif/.test(plain(draft));
+      return pack(facts, { reply: clarified ? null : plan.nextQuestion, crmStatus: "Demande de renseignement" }, status, text);
     }
     return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
   }
@@ -474,6 +474,10 @@ function advanceProspectTurn(input = {}) {
     return pack(facts, { reply: "Je note que plusieurs régimes n'ont pas donné de résultat." }, status, text);
   }
 
+  if (callbackAccepted(text, previous)) {
+    return pack(facts, { reply: null }, status, text);
+  }
+
   const keepOpen = input.bookingOpen === true || input.commercialOpen === true;
   if (keepOpen && (isBareAck(text) || /^merci\b/.test(plain(text)))) {
     return pack(facts, { reply: null }, status, text);
@@ -518,14 +522,14 @@ function advanceProspectTurn(input = {}) {
     }, status, text);
   }
 
-  const invented = inventedDraft(draft, policy, offer);
+  const invented = inventedDraft(draft, policy, offer, text);
   if (invented === "remboursement" && coverageSentence(policy)) {
     return pack(facts, { reply: coverageSentence(policy) }, status, text);
   }
   if (invented === "tarif") {
-    const lines = recordedPriceLines(policy, offer);
+    const lines = selectPriceLines({ policy, offer, text }).lines;
     if (lines.length) {
-      return pack(facts, { reply: priceReply(lines, facts) }, status, text);
+      return pack(facts, { reply: priceReply(lines) }, status, text);
     }
   }
   if (invented === "adresse" && policy.address) {
@@ -547,9 +551,9 @@ function advanceProspectTurn(input = {}) {
       facts.askedAddress = true;
       return pack(facts, { reply: `Nous sommes au ${policy.address}.` }, status, text);
     }
-    const lines = recordedPriceLines(policy, offer);
+    const lines = selectPriceLines({ policy, offer, text }).lines;
     if (/tarif|prix|combien/.test(plain(draft)) && lines.length) {
-      return pack(facts, { reply: priceReply(lines, facts) }, status, text);
+      return pack(facts, { reply: priceReply(lines) }, status, text);
     }
     const handed = handoffFor(facts, policy, offer, firstName);
     if (handed) {
@@ -673,10 +677,15 @@ async function rememberSummary(supabase, centerId, leadId, summary) {
     .maybeSingle();
   const current = String(data?.latest_comment || "").trim();
   const text = String(summary || "").slice(0, 2000);
-  if (!text || (current && !current.startsWith("Résumé prospect")) || current === text) {
+  if (!text || current === text || current.includes(text)) {
     return;
   }
-  await supabase.from("leads").update({ latest_comment: text }).eq("id", leadId).eq("center_id", centerId);
+  const next = !current
+    ? text
+    : current.startsWith("Résumé prospect")
+      ? text
+      : `${current}\n${text}`.slice(0, 2000);
+  await supabase.from("leads").update({ latest_comment: next }).eq("id", leadId).eq("center_id", centerId);
 }
 
 async function syncHandoffRecord({ supabase, centerId, leadId, summary, facts }) {

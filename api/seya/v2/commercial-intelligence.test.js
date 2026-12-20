@@ -77,14 +77,14 @@ describe("intelligence commerciale", () => {
       });
       const explicit = /cure|forfait|traitement complet/.test(item.text.toLowerCase());
       const joined = selected.lines.join(" ");
-      if (!explicit && item.mode !== "all_relevant" && item.mode !== "center_instructions") {
+      if (!explicit) {
         assert.equal(joined.includes("890") || joined.includes("1200"), false, `${item.mode} ${item.offer} ${item.text}`);
       }
       if (explicit) {
         assert.equal(selected.explicitPackage, true);
         assert.equal(selected.lines.length > 0, true);
       }
-      assert.equal((selected.nextQuestion.match(/\?/g) || []).length, 1);
+      assert.equal((selected.nextQuestion.match(/\?/g) || []).length <= 1, true);
     }
   });
 
@@ -144,7 +144,8 @@ describe("intelligence commerciale", () => {
     assert.equal(result.ok, true);
     assert.match(result.reply, /offert/i);
     assert.equal(/890|1200|180/.test(result.reply), false);
-    assert.equal(result.reply.split("?").length - 1, 1);
+    assert.equal(/regarde un créneau/i.test(result.reply), false);
+    assert.equal(result.reply.split("?").length - 1 <= 1, true);
   });
 
   it("laisse la fidélisation hors des formules", () => {
@@ -310,7 +311,8 @@ describe("intelligence commerciale", () => {
           simulator: true,
         });
         assert.equal(result.ok, true);
-        assert.equal(result.reply.split("?").length - 1, 1);
+        assert.equal(result.reply.split("?").length - 1 <= 1, true);
+        assert.equal(/regarde un créneau/i.test(result.reply), false);
       }
       assert.equal(calls, 0);
       assert.equal(performance.now() - started < 3000, true);

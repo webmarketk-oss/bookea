@@ -242,44 +242,59 @@ function centerNotifyCopy({ kind, centerName, conversation, slot, previousSlot, 
       ].join("\n"),
     };
   }
-  if (notes.handedOffAt) {
-    const preferences = (Array.isArray(notes.preferences) ? notes.preferences : [])
-      .map((item) => `« ${String(item?.text || "").trim()} » (${item?.context || "contexte non précisé"})`)
-      .filter((item) => !item.startsWith("«  »"));
-    return {
-      subject: `Seya : à rappeler — ${name}`,
-      text: [
-        `Seya a recueilli la demande d’un prospect pour ${centre}. Un expert ou une experte doit le rappeler.`,
-        "",
-        `Prospect : ${name}`,
-        `Téléphone : ${phone}`,
-        `Soin : ${care}`,
-        `Besoin : ${String(notes.need || "").trim() || "à préciser lors du rappel"}`,
-        `Déjà testé : ${String(notes.tried || "").trim() || "non précisé"}`,
-        String(conversation?.healthReview?.note || "").trim()
-          ? `Information santé donnée par le prospect (à vérifier par l’équipe) : « ${String(conversation.healthReview.note).trim()} »`
-          : "",
-        preferences.length
-          ? `Préférence donnée spontanément : ${preferences.join(" ; ")}. Aucun rappel ni rendez-vous n’a été promis à cette heure.`
-          : "Aucune disponibilité demandée au prospect.",
-        "",
-        "Aucun rendez-vous n’a été posé dans l’agenda.",
-      ].join("\n"),
-    };
-  }
-
+  const preferences = (Array.isArray(notes.preferences) ? notes.preferences : [])
+    .map((item) => {
+      const said = String(item?.text || "").trim();
+      if (!said) {
+        return "";
+      }
+      return item?.context ? `« ${said} » (${item.context})` : said;
+    })
+    .filter(Boolean);
+  const facts = asRecord(conversation?.prospectFacts);
+  const memory = asRecord(conversation?.v2Memory);
+  const firstName = String(conversation?.firstName || "").trim();
+  const lastName = String(conversation?.lastName || "").trim();
+  const offer = String(conversation?.offerLabel || conversation?.campaign || "").trim();
+  const leadId = String(conversation?.leadId || "").trim();
+  const summary = (conversation?.messages || [])
+    .slice(-8)
+    .map((item) => {
+      const who = item?.author === "lead" ? "Prospect" : item?.author === "centre" ? "Équipe" : "Seya";
+      return `${who} : ${String(item?.text || "").trim()}`;
+    })
+    .filter((line) => line.length > 8)
+    .join("\n");
   return {
-    subject: `Seya : à rappeler — ${name}`,
+    subject: "Nouveau prospect qualifié — Rappel demandé",
     text: [
-      `Seya a qualifié un prospect. Une opératrice doit le rappeler pour ${centre}.`,
+      `Un prospect qualifié demande à être rappelé pour ${centre}.`,
       "",
-      `Prospect : ${name}`,
+      `Prénom : ${firstName || "non renseigné"}`,
+      `Nom : ${lastName || "non renseigné"}`,
       `Téléphone : ${phone}`,
-      `Soin : ${care}`,
-      `Rappel convenu : ${when}`,
+      `Centre : ${centre}`,
+      `Soin recherché : ${care}`,
+      `Offre publicitaire : ${offer || "non précisée"}`,
+      `Besoins et objectifs : ${String(notes.need || facts.goal || "").trim() || "à préciser lors du rappel"}`,
+      (memory.objections || []).length ? `Objections : ${memory.objections.join(", ")}` : "Objections : aucune relevée",
+      facts.tried || notes.tried ? `Informations utiles : ${String(facts.tried || notes.tried).trim()}` : "",
+      facts.zone ? `Zone : ${facts.zone}` : "",
+      preferences.length
+        ? `Préférences horaires de rappel : ${preferences.join(" ; ")}. Aucun rappel ni rendez-vous n’a été promis à cette heure.`
+        : "Préférences horaires de rappel : non communiquées.",
+      String(conversation?.healthReview?.note || "").trim()
+        ? `Information santé donnée par le prospect (à vérifier par l’équipe) : « ${String(conversation.healthReview.note).trim()} »`
+        : "",
+      "",
+      "Résumé de la conversation :",
+      summary || "Conversation en cours.",
+      leadId ? `Fiche prospect : https://www.bookeai.fr/dashboard/crm-leads?lead=${encodeURIComponent(leadId)}` : "",
       "",
       "Aucun rendez-vous n’a été posé dans l’agenda.",
-    ].join("\n"),
+    ]
+      .filter((line) => line !== "")
+      .join("\n"),
   };
 }
 
@@ -550,7 +565,7 @@ function handoffErrorMessage(reason, detail) {
   return detail ? `L’envoi du mail a échoué (${detail}).` : "L’envoi du mail a échoué.";
 }
 
-// « À recontacter » seulement si l’équipe a réellement reçu la transmission.
+// La demande reste enregistrée même si l’e-mail n’est pas encore parti.
 function withTeamHandoffResult(conversation, mail, now = new Date()) {
   const at = now.toISOString();
   const attempts = Number(asRecord(conversation?.teamHandoff).attempts || 0) + 1;
@@ -567,7 +582,7 @@ function withTeamHandoffResult(conversation, mail, now = new Date()) {
   const detail = (mail?.results || []).find((item) => item?.error)?.error || mail?.error || "";
   return {
     ...conversation,
-    status: conversation?.qualification?.need ? "Qualifié" : "En cours",
+    status: conversation?.teamNotes?.handedOffAt ? "À recontacter" : conversation?.qualification?.need ? "Qualifié" : "En cours",
     teamHandoff: {
       status: "failed",
       reason,

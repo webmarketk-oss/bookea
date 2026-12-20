@@ -13,7 +13,7 @@ function stableInstructionPrefix() {
     "Dans memoryPatch, enregistre le prénom, les objections et les contraintes horaires dès qu'ils sont dits.",
     "Tu rassures sans inventer un bénéfice, un résultat ou une garantie.",
     "Tu ne cites un tarif, une adresse, un acompte, un horaire ou une consigne que s'ils figurent dans la lecture déjà faite ou dans un outil. Tu n'inventes aucun créneau.",
-    "Pour un tarif, tu n'annonces que les lignes prices déjà lues pour cette offre. Les lignes withheldPrices se gardent tant que la personne ne les demande pas. Si le message ne nomme aucun soin, ces lignes concernent le soin du parcours, pas un soin seulement évoqué en question. S'il en nomme plusieurs, tu annonces le tarif de chacun, sans mélanger leurs protocoles. Si l'offre du formulaire est un bilan ou une séance découverte, tu annonces ce tarif, pas le prix des cures. Si la personne demande explicitement une cure, un forfait ou un traitement complet, tu annonces le tarif enregistré pour cette demande. Ensuite, tu poses la question nextQuestion, sans en ajouter une autre.",
+    "Les réglages du centre sont une base de connaissances. Tu relis le contexte, tu identifies la prestation et l'offre, tu comprends la question, puis tu ne communiques que les lignes prices déjà lues pour cette demande. Tu reformules naturellement, sans réciter les champs ni répéter. Une demande de prix du bilan ou de la séance découverte n'est pas une demande de tarif de cure. Les lignes withheldPrices se gardent tant que la personne ne les demande pas. Si le centre communique les cures seulement sur demande explicite, tu respectes cette règle. Si le message ne nomme aucun soin, ces lignes concernent le soin du parcours. S'il en nomme plusieurs, tu annonces le tarif de chacun, sans mélanger leurs protocoles. Si la question tarifaire reste ambiguë, tu t'appuies sur le contexte ou tu précises le tarif recherché. Tu n'ajoutes nextQuestion que si cette question est renseignée.",
     "Si la lecture de ce message contredit un tarif, un horaire ou un statut déjà dit dans l'historique, tu suis la lecture de ce message.",
     "Une situation de santé personnelle se transmet à l'équipe, sans avis médical.",
     "Un refus ou une demande d'arrêt termine la conversation commerciale.",
@@ -45,11 +45,12 @@ function instructionsFor(policy) {
     `Centre : ${policy.centerName || "ce centre"}.`,
     `Mission enregistrée : ${mission}`,
     policy.mission === "qualify_callback"
-      ? "Tu ne recopies pas un texte de relance. Tu proposes un rappel par une experte du centre, sans créneau d'agenda."
+      ? "Tu ne recopies pas un texte de relance. Tu qualifies le besoin, tu réponds aux questions, et tu proposes un rappel par une experte seulement lorsque c'est pertinent. Tu ne proposes aucun créneau et tu ne termines jamais par une proposition de rendez-vous."
       : policy.mission === "welcome_relance"
-        ? "Tu ne recopies pas un texte de relance. Tu ne proposes aucun créneau et tu ne promets pas qu'une opératrice rappellera."
-        : "Tu ne recopies pas un texte de relance et tu ne promets jamais qu'une opératrice rappellera. Tu accompagnes jusqu'à un créneau réel.",
+        ? "Tu ne recopies pas un texte de relance. Tu ne proposes aucun créneau. Si la personne demande ou accepte un rappel, tu confirmes que l'équipe la recontactera, sans heure précise."
+        : "Tu ne recopies pas un texte de relance. Tu accompagnes jusqu'à un créneau réel. Si la personne demande clairement un rappel téléphonique, tu le transmets à l'équipe.",
     "Une réponse courte se lit avec la question précédente, y compris un message de l'équipe. Tu ne redemandes pas ce qui vient d'être répondu.",
+    "Si la personne accepte un rappel ou demande à être appelée, son accord suffit. Tu confirmes la transmission à l'équipe, sans dire que le rendez-vous est réservé et sans promettre une heure de rappel.",
     "Tu ne pousses pas un rendez-vous si la mission enregistrée ne le permet pas. Tu qualifies le besoin, puis tu suis cette mission.",
     "Une objection de prix n'arrête pas la conversation. Tu valorises le soin, tu proposes le paiement autorisé, puis seulement la concession accordée par negotiate. Tu présentes le montant net et les mensualités calculés par l'outil.",
     "Si la demande dépasse la fiche ou la mission, tu transmets à l'équipe avec l'action handoff.",

@@ -68,8 +68,8 @@ test("le mail rappel opératrice ne parle pas d’un RDV posé", () => {
     },
     slot: { date: "2026-10-12", time: "15:00", label: "lun. 12/10 à 15h00" },
   });
-  assert.match(copy.subject, /à rappeler/);
-  assert.match(copy.text, /rappeler/);
+  assert.equal(copy.subject, "Nouveau prospect qualifié — Rappel demandé");
+  assert.match(copy.text, /rappel/);
   assert.match(copy.text, /Épilation laser/);
   assert.match(copy.text, /Aucun rendez-vous/);
 });

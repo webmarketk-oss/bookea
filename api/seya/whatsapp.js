@@ -93,6 +93,14 @@ const {
   pendingQuestionToSend,
   syncHandoffRecord,
 } = require("./prospect-turn");
+const {
+  callbackAccepted,
+  callbackReply,
+  callbackSummary,
+  persistCallbackRecord,
+  recordCallbackRequest,
+  refusesRecordedCallback,
+} = require("./callback-handoff");
 const { claimInboundMessage, settleInboundClaim } = require("./inbound-claim");
 const { latestThreadForPhone, withConversationSource } = require("./conversation-source");
 const { staffCanUseCenter } = require("./_staff-auth");
@@ -1982,6 +1990,41 @@ async function handleIncoming(
     }
   }
 
+  if (callbackAccepted(incoming.text, previousSeya) || next.bookingState?.pendingQuestion === "callback") {
+    const recorded = recordCallbackRequest(next, {
+      text: incoming.text,
+      previousSeya,
+    });
+    Object.assign(next, recorded.conversation);
+    if (context.leadId) {
+      next.leadId = next.leadId || context.leadId;
+    }
+    if (recorded.recorded && !recorded.duplicate && context.leadId) {
+      const summary = callbackSummary(next, center.name);
+      const persisted = await persistCallbackRecord({
+        supabase,
+        centerId: center.id,
+        leadId: context.leadId,
+        conversation: next,
+        summary,
+      }).catch((error) => {
+        console.error("[seya/whatsapp] callback record", error);
+        return { saved: false };
+      });
+      if (persisted?.saved) {
+        next.callbackEventId = persisted.eventId;
+        next.callbackRecorded = true;
+        if (persisted.crm) {
+          Object.assign(next, withCrmStatus(next, next.prospectCrm || "À relancer", context.recall_date));
+        }
+      } else {
+        next.callbackRecorded = false;
+      }
+    } else if (recorded.duplicate) {
+      next.callbackRecorded = true;
+    }
+  }
+
   if (
     !wantedSlot &&
     next.status === "À recontacter" &&
@@ -1989,12 +2032,16 @@ async function handleIncoming(
     existing.bookingState?.pendingQuestion !== "callback"
   ) {
     Object.assign(next, await sendCallbackHandoff({ center, seya, conversation: next }));
-    if (next.teamHandoff?.status !== "sent") {
+    if (next.callbackRecorded === false) {
+      draftedReply = callbackReply(next, false);
+    } else if (next.teamHandoff?.status !== "sent") {
       draftedReply = CALLBACK_NOTED_REPLY;
-      const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
-      if (seyaIndex >= 0) {
-        next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
-      }
+    } else if (!draftedReply || refusesRecordedCallback(draftedReply)) {
+      draftedReply = callbackReply(next, true);
+    }
+    const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
+    if (seyaIndex >= 0) {
+      next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
     }
   } else if (
     !wantedSlot &&
@@ -2015,7 +2062,11 @@ async function handleIncoming(
       ...(next.teamHandoff || {}),
       lastUpdate: { status: update?.sent ? "sent" : "failed", at: new Date().toISOString() },
     };
-  } else if (next.teamHandoff?.status === "failed" && next.status === "À recontacter") {
+  } else if (
+    next.teamHandoff?.status === "failed" &&
+    next.status === "À recontacter" &&
+    !next.teamNotes?.handedOffAt
+  ) {
     next.status = next.qualification?.need ? "Qualifié" : "En cours";
   }
 
@@ -2044,7 +2095,25 @@ async function handleIncoming(
     followUps.length = 0;
     result.shouldBook = null;
   }
-  if (result?.via === "v2" && (result.action === "handoff" || next.v2Memory?.handoff === true)) {
+  if (next.callbackRecorded === true) {
+    next.prospectCrm = next.prospectCrm === "À relancer" || /rdv pris|rdv confirm|devis|vendu|acompte/i.test(String(next.crmStatus || ""))
+      ? next.prospectCrm
+      : "À relancer";
+    if (!draftedReply || refusesRecordedCallback(draftedReply) || steered.silence) {
+      draftedReply = next.teamHandoff?.status === "sent" ? callbackReply(next, true) : CALLBACK_NOTED_REPLY;
+      const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
+      if (seyaIndex >= 0) {
+        next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
+      } else if (draftedReply) {
+        next.messages = [...(next.messages || []), { author: "seya", text: draftedReply, at: new Date().toISOString() }];
+      }
+    }
+  }
+  if (
+    next.callbackRecorded !== true &&
+    result?.via === "v2" &&
+    (result.action === "handoff" || next.v2Memory?.handoff === true)
+  ) {
     const previous = next.teamNotes?.question;
     const asked = String(incoming.text || "").trim().slice(0, 500);
     const same = previous?.handoff === true && previous.text === asked;

@@ -169,7 +169,9 @@ for (const center of CALLBACK) {
       assert.equal(shouldSkipRelance(turn.conversation), true);
 
       const mail = centerNotifyCopy({ kind: "callback", centerName: center.name, conversation: turn.conversation });
-      assert.match(mail.text, /Un expert ou une experte doit le rappeler/);
+      assert.equal(mail.subject, "Nouveau prospect qualifié — Rappel demandé");
+      assert.match(mail.text, /demande à être rappelé/);
+      assert.match(mail.text, /Léa/);
       assert.doesNotMatch(mail.text, /opératrice|Rappel convenu/);
 
       turn = await say(center, turn.conversation, "Merci");
