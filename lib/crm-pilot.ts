@@ -43,7 +43,8 @@ type PilotFilters = {
 
 /**
  * L'onglet Prospects, sans recherche ni filtre avancé, se pagine.
- * Imports, acomptes, KPI et filtres qui dépendent de l'historique restent
+ * KPI lit l'agrégation SQL du centre, sans recharger les prospects.
+ * Imports, acomptes et filtres qui dépendent de l'historique restent
  * sur la lecture complète : les chiffres ne bougent pas.
  */
 /**
@@ -70,6 +71,9 @@ export function crmPilotNeedsFull(input: {
   filters: PilotFilters;
   quickFilter?: string;
 }) {
+  if (input.tab === "kpi") {
+    return false;
+  }
   if (input.tab !== "prospects") {
     return true;
   }

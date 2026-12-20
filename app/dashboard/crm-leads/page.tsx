@@ -86,6 +86,7 @@ import {
   leadWithVisitDate,
 } from "@/lib/crm-rdv";
 import {
+  depositTabCount,
   fromDatetimeLocalValue,
   isDepositManagedLead,
   matchesDepositPhaseFilter,
@@ -342,6 +343,9 @@ export default function CRMLeadsPage() {
   const [filters, setFilters] = useState<ProspectFilters>(defaultProspectFilters);
   const [remoteCrm, setRemoteCrm] = useState<RemoteCrm | null>(null);
   const remotePageRef = useRef(0);
+  const [crmLoadSettled, setCrmLoadSettled] = useState(false);
+  const [kpiReloadKey, setKpiReloadKey] = useState(0);
+  const [depositListReady, setDepositListReady] = useState(false);
   const pilotEnabledRef = useRef(false);
   const filtersRef = useRef(filters);
   const quickRef = useRef(quickDateFilter);
@@ -418,6 +422,9 @@ export default function CRMLeadsPage() {
     refreshesInFlightRef.current += 1;
     lastRefreshAtRef.current = Date.now();
     void refreshWhatsAppThreads();
+    if (tabRef.current === "deposits") {
+      setDepositListReady(false);
+    }
 
     try {
       const active = await getActiveCenterContext();
@@ -429,6 +436,51 @@ export default function CRMLeadsPage() {
         filters: currentFilters,
         quickFilter: currentQuick,
       });
+      if (tabRef.current === "kpi") {
+        const zone =
+          timezoneForCenter({
+            name: active.centerName,
+            slug: active.centerSlug,
+          }) || "Europe/Paris";
+        try {
+          const stats = await loadCenterStats(
+            active.centerId,
+            todayIso(),
+            zone,
+          );
+          setRemoteCrm((current) =>
+            current
+              ? {
+                  ...current,
+                  counts: stats.cards,
+                  importedCount: stats.importedCount,
+                  depositCount: stats.depositCount,
+                }
+              : {
+                  total: stats.leadCount,
+                  page: 0,
+                  pageSize: 20,
+                  counts: stats.cards,
+                  importedCount: stats.importedCount,
+                  depositCount: stats.depositCount,
+                },
+          );
+        } catch {
+          // Les totaux KPI restent lus par bookea_crm_kpi, sans recharger les prospects.
+        }
+        if (active.centerId !== centerIdRef.current) {
+          setBookedLeads(null);
+          setBookedCenterId("");
+          fullHistoryRef.current.clear();
+        }
+        centerNameRef.current = active.centerName;
+        centerIdRef.current = active.centerId;
+        setLeadsCenterName(active.centerName);
+        setLeadsCenterId(active.centerId);
+        setKpiReloadKey((key) => key + 1);
+        setCrmLoadSettled(true);
+        return;
+      }
       let loadedLeads: Lead[] = [];
       let center = {
         centerId: active.centerId,
@@ -568,7 +620,7 @@ export default function CRMLeadsPage() {
             pageSize: Math.max(loaded.leads.length, 1),
             counts: stats.cards,
             importedCount: stats.importedCount,
-            depositCount: loaded.leads.length,
+            depositCount: stats.depositCount,
           };
         } catch {
           remote = null;
@@ -634,6 +686,10 @@ export default function CRMLeadsPage() {
     } finally {
       refreshesInFlightRef.current -= 1;
       setIsLoadingCrm(false);
+      if (tabRef.current === "deposits") {
+        setDepositListReady(true);
+      }
+      setCrmLoadSettled(true);
     }
   }
 
@@ -712,6 +768,9 @@ export default function CRMLeadsPage() {
     });
     pilotWasFullRef.current = needsFull;
     remotePageRef.current = 0;
+    if (activeTab === "kpi") {
+      return;
+    }
     const serverSearch =
       crmPilotServerFilters({
         tab: activeTab,
@@ -719,7 +778,7 @@ export default function CRMLeadsPage() {
         quickFilter: quickDateFilter,
       }) && leadSearchReady();
     const run = () => {
-      // Imports, acomptes et KPI partagent needsFull : un changement d'onglet doit recharger la liste complète.
+      // Imports et acomptes rechargent leur liste. KPI relit seulement les agrégations SQL.
       void refreshCrmLeads();
     };
     if (serverSearch && needsFull) {
@@ -2487,13 +2546,15 @@ export default function CRMLeadsPage() {
             }}
           >
             Gestion des acomptes
-            {remoteProspects
-              ? remoteCrm && remoteCrm.depositCount > 0
-                ? ` (${remoteCrm.depositCount})`
-                : ""
-              : depositLeads.length > 0
-                ? ` (${depositLeads.length})`
-                : ""}
+            {depositTabCount(
+              remoteCrm ? remoteCrm.depositCount : null,
+              depositLeads.length,
+            ) > 0
+              ? ` (${depositTabCount(
+                  remoteCrm ? remoteCrm.depositCount : null,
+                  depositLeads.length,
+                )})`
+              : ""}
           </CRMTabButton>
           <CRMTabButton
             active={activeTab === "kpi"}
@@ -2626,6 +2687,17 @@ export default function CRMLeadsPage() {
                 <p className="mt-2 text-sm font-semibold text-slate-500">
                   Les prospects ajoutés par import de fichier apparaîtront ici,
                   séparés des prospects des campagnes.
+                </p>
+              </div>
+            ) : activeTab === "deposits" &&
+              remoteCrm &&
+              !depositListReady ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+                <p className="text-lg font-black text-slate-950">
+                  Chargement des acomptes...
+                </p>
+                <p className="mt-2 text-sm font-semibold text-slate-500">
+                  Bookea récupère les dossiers acompte du centre.
                 </p>
               </div>
             ) : activeTab === "deposits" && depositLeads.length === 0 ? (
@@ -2841,10 +2913,39 @@ export default function CRMLeadsPage() {
                 </button>
               ))}
             </div>
+            {!crmLoadSettled ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+                <p className="text-lg font-black text-slate-950">
+                  Chargement des statistiques...
+                </p>
+                <p className="mt-2 text-sm font-semibold text-slate-500">
+                  Bookea lit les totaux du centre.
+                </p>
+              </div>
+            ) : (
             <KPIDashboard
               key={kpiScope}
-              leads={kpiScope === "imports" ? importedLeads : campaignLeads}
+              leads={
+                remoteCrm
+                  ? []
+                  : kpiScope === "imports"
+                    ? importedLeads
+                    : campaignLeads
+              }
+              sqlStats={
+                remoteCrm && leadsCenterId
+                  ? {
+                      centerId: leadsCenterId,
+                      timeZone:
+                        timezoneForCenter({ name: leadsCenterName }) ||
+                        "Europe/Paris",
+                      scope: kpiScope,
+                      reloadKey: kpiReloadKey,
+                    }
+                  : null
+              }
             />
+            )}
           </div>
         )}
       </div>

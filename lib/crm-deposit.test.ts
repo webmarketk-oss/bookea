@@ -5,6 +5,7 @@ import {
   ACOMPTE_RELANCE_EVENT,
   ACOMPTE_SUIVI_EVENT,
   fromDatetimeLocalValue,
+  depositTabCount,
   isDepositManagedLead,
   matchesDepositPhaseFilter,
   parseDepositReminderNotes,
@@ -144,6 +145,12 @@ describe("crm-deposit", () => {
       ]),
       true,
     );
+  });
+
+  it("garde le compteur SQL même si la page n'a que quelques acomptes", () => {
+    assert.equal(depositTabCount(14, 2), 14);
+    assert.equal(depositTabCount(0, 2), 0);
+    assert.equal(depositTabCount(null, 2), 2);
   });
 
   it("convertit datetime-local ↔ ISO sans perdre la valeur", () => {

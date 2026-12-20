@@ -53,6 +53,14 @@ export function isDepositManagedLead(lead: Lead): boolean {
   );
 }
 
+/** Le compteur d'onglet reste sur l'agrégat SQL dès qu'il est connu. */
+export function depositTabCount(
+  sqlCount: number | null | undefined,
+  listedCount: number,
+) {
+  return sqlCount == null ? listedCount : sqlCount;
+}
+
 export function matchesDepositPhaseFilter(
   lead: Lead,
   phase: DepositPhaseFilter,

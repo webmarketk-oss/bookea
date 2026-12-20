@@ -28,7 +28,7 @@ describe("pagination CRM pilote", () => {
     assert.equal(crmPilotNeedsFull({ tab: "prospects", filters: {} }), false);
     assert.equal(crmPilotNeedsFull({ tab: "deposits", filters: {} }), true);
     assert.equal(crmPilotNeedsFull({ tab: "imports", filters: {} }), true);
-    assert.equal(crmPilotNeedsFull({ tab: "kpi", filters: {} }), true);
+    assert.equal(crmPilotNeedsFull({ tab: "kpi", filters: {} }), false);
     assert.equal(
       crmPilotNeedsFull({ tab: "prospects", filters: { search: "martin" } }),
       true,

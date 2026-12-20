@@ -184,6 +184,28 @@ export async function loadCenterStats(
   };
 }
 
+export async function loadCrmKpi(
+  centerId: string,
+  today: string,
+  timeZone: string,
+  period?: { from?: string | null; to?: string | null },
+  imported = false,
+) {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("bookea_crm_kpi", {
+    p_center_id: centerId,
+    p_today: today,
+    p_timezone: timeZone || "Europe/Paris",
+    p_from: period?.from || null,
+    p_to: period?.to || null,
+    p_imported: imported,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  return data;
+}
+
 /** null si la fonction n'est pas encore installée. N'est appelée que pour les statistiques. */
 export async function loadPractitionerStats(
   centerId: string,

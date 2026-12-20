@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { loadBillingInvoices, type BillingInvoice } from "@/lib/billing-supabase";
 import { buildCampaignKpiRows, invoicesOfArrivedLeads } from "@/lib/campaign-kpi";
+import { loadCrmKpi } from "@/lib/center-egress";
 import { isEverBookedLead } from "@/lib/crm-rdv";
 import {
   getLeadOutcomes,
@@ -15,6 +16,13 @@ import {
   countByInscriptionOutcome,
   inscriptionVisitRates,
 } from "@/lib/kpi-inscription-rates";
+import {
+  kpiSqlPeriodBounds,
+  kpiViewFromCrmKpi,
+  type KpiSqlScope,
+  type KpiSqlView,
+  type KpiSqlYearSeries,
+} from "@/lib/kpi-sql-stats";
 import { leadAxis, leadAxisLabels, leadAxisOrder } from "@/lib/lead-axis";
 import { followUpLeadStatuses, inactiveLeadStatuses } from "@/lib/lead-statuses";
 import { Lead } from "@/types/lead";
@@ -34,6 +42,12 @@ import {
 
 type KPIDashboardProps = {
   leads: Lead[];
+  sqlStats?: {
+    centerId: string;
+    timeZone: string;
+    scope: KpiSqlScope;
+    reloadKey: number;
+  } | null;
 };
 
 type KPIPeriod =
@@ -72,17 +86,73 @@ const openToTreatStatuses = [
   "Mail/SMS Injoignable",
 ];
 
-export default function KPIDashboard({ leads }: KPIDashboardProps) {
+export default function KPIDashboard({ leads, sqlStats = null }: KPIDashboardProps) {
   const [period, setPeriod] = useState<KPIPeriod>("month");
   const [customStartDate, setCustomStartDate] = useState(getMonthStartIso());
   const [customEndDate, setCustomEndDate] = useState(todayIso());
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
+  const [sqlSummary, setSqlSummary] = useState<KpiSqlView | null>(null);
+  const [sqlLoading, setSqlLoading] = useState(Boolean(sqlStats?.centerId));
+  const [sqlFailed, setSqlFailed] = useState(false);
 
   useEffect(() => {
+    if (sqlStats?.centerId) {
+      setInvoices([]);
+      return;
+    }
     void loadBillingInvoices()
       .then(setInvoices)
       .catch(() => setInvoices([]));
-  }, []);
+  }, [sqlStats?.centerId]);
+
+  useEffect(() => {
+    if (!sqlStats?.centerId) {
+      setSqlSummary(null);
+      setSqlLoading(false);
+      setSqlFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setSqlLoading(true);
+    setSqlFailed(false);
+    const bounds = kpiSqlPeriodBounds(
+      period,
+      customStartDate,
+      customEndDate,
+      todayIso(),
+    );
+    void loadCrmKpi(
+      sqlStats.centerId,
+      todayIso(),
+      sqlStats.timeZone,
+      bounds.from || bounds.to ? bounds : undefined,
+      sqlStats.scope === "imports",
+    )
+      .then((payload) => {
+        if (!cancelled) {
+          setSqlSummary(kpiViewFromCrmKpi(payload));
+          setSqlLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSqlSummary(null);
+          setSqlFailed(true);
+          setSqlLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    customEndDate,
+    customStartDate,
+    period,
+    sqlStats?.centerId,
+    sqlStats?.reloadKey,
+    sqlStats?.scope,
+    sqlStats?.timeZone,
+  ]);
   const periodLeads = useMemo(
     () =>
       leads.filter((lead) =>
@@ -131,20 +201,6 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
     (lead) => getLeadOutcomes(lead).some((item) => item.outcome === "Devis"),
   );
   const sourceRows = getSourceRows(periodLeads);
-  const campaignChartMax = Math.max(
-    1,
-    ...campaignStats.map((row) =>
-      Math.max(row.leads, row.rdv, row.devis, row.invoices),
-    ),
-  );
-  const campaignLeadTotal = campaignStats.reduce(
-    (total, row) => total + row.leads,
-    0,
-  );
-  const campaignRdvTotal = campaignStats.reduce(
-    (total, row) => total + row.rdv,
-    0,
-  );
   const campaignDevisTotal = campaignStats.reduce(
     (total, row) => total + row.devis,
     0,
@@ -189,86 +245,168 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
       };
     })
     .filter((row) => row.prospects > 0 || hasVisibleRate(row));
+  const sqlView = sqlStats?.centerId ? sqlSummary : null;
+  const displayProspects = sqlView ? sqlView.prospects : totalProspects;
+  const displayRdv = sqlView ? sqlView.rdv : rdvCount;
+  const displayDevis = sqlView ? sqlView.devis : campaignDevisTotal;
+  const displayInvoices = sqlView ? sqlView.invoices : campaignInvoiceTotal;
+  const displaySold = sqlView ? sqlView.sold : soldCount;
+  const displayCancelled = sqlView ? sqlView.cancelled : cancelledCount;
+  const displayPvpp = sqlView ? sqlView.pvpp : pvppCount;
+  const displayDeposit = sqlView ? sqlView.depositsValidated : depositCount;
+  const displayWaitingDeposit = sqlView
+    ? sqlView.depositsWaiting
+    : waitingDepositCount;
+  const displayLost = sqlView ? sqlView.lost : lostCount;
+  const displayRemaining = sqlView ? sqlView.remaining : remainingCount;
+  const displayRevenue = sqlView ? sqlView.revenue : revenue;
+  const displayConversion = sqlView ? sqlView.rates.conversion : conversionRate;
+  const displayAttendance = sqlView ? sqlView.rates.attendance : attendanceRate;
+  const displayRdvRate = sqlView ? sqlView.rates.rdv : rdvRate;
+  const displayDepositRate = sqlView ? sqlView.rates.deposit : depositRate;
+  const displayRedRate = sqlView ? sqlView.rates.red : redRate;
+  const displayOutOfZone = sqlView ? sqlView.rates.outOfZone : outOfZoneRate;
+  const displayRemainingRate = sqlView ? sqlView.rates.remaining : remainingRate;
+  const displayCampaignRows = sqlView ? sqlView.campaignRows : campaignRows;
+  const displaySourceRows = sqlView ? sqlView.sourceRows : sourceRows;
+  const displayCampaignStats = sqlView ? sqlView.campaignStats : campaignStats;
+  const displayAxisRows = sqlView
+    ? [...sqlView.axes].sort(
+        (left, right) =>
+          leadAxisOrder.indexOf(left.axis as (typeof leadAxisOrder)[number]) -
+          leadAxisOrder.indexOf(right.axis as (typeof leadAxisOrder)[number]),
+      )
+    : axisRows;
+  const displayAxisRateRows = sqlView
+    ? [...sqlView.axisRates]
+        .filter((row) => row.prospects > 0 || hasVisibleRate(row))
+        .sort(
+          (left, right) =>
+            leadAxisOrder.indexOf(left.axis as (typeof leadAxisOrder)[number]) -
+            leadAxisOrder.indexOf(right.axis as (typeof leadAxisOrder)[number]),
+        )
+    : axisRateRows;
+  const displayGlobalRates = sqlView ? sqlView.rates : globalRates;
+  const displayYearly = sqlView ? sqlView.yearly : undefined;
+  const displayCampaignChartMax = Math.max(
+    1,
+    ...displayCampaignStats.map((row) =>
+      Math.max(row.leads, row.rdv, row.devis, row.invoices),
+    ),
+  );
+  const displayCampaignLeadTotal = displayCampaignStats.reduce(
+    (total, row) => total + row.leads,
+    0,
+  );
+  const displayCampaignRdvTotal = displayCampaignStats.reduce(
+    (total, row) => total + row.rdv,
+    0,
+  );
+  const displayCampaignDevisTotal = displayCampaignStats.reduce(
+    (total, row) => total + row.devis,
+    0,
+  );
+  const displayCampaignInvoiceTotal = displayCampaignStats.reduce(
+    (total, row) => total + row.invoices,
+    0,
+  );
 
   const cards = [
     {
       title: "NB prospects",
-      value: totalProspects,
+      value: displayProspects,
       subtitle: "Total CRM leads",
       icon: Users,
       color: "text-violet-600",
     },
     {
       title: "NB RDV pris",
-      value: rdvCount,
+      value: displayRdv,
       subtitle: "Mois en cours, selon le filtre de date",
       icon: CalendarDays,
       color: "text-blue-600",
     },
     {
       title: "NB devis",
-      value: campaignDevisTotal,
+      value: displayDevis,
       subtitle: "À la date d’inscription",
       icon: FileText,
       color: "text-amber-600",
     },
     {
       title: "NB factures",
-      value: campaignInvoiceTotal,
+      value: displayInvoices,
       subtitle: "À la date d’inscription",
       icon: Receipt,
       color: "text-cyan-600",
     },
     {
       title: "NB ventes",
-      value: soldCount,
+      value: displaySold,
       subtitle: "À la date d’inscription",
       icon: ShoppingBag,
       color: "text-emerald-600",
     },
     {
       title: "Annulations",
-      value: cancelledCount,
+      value: displayCancelled,
       subtitle: "À la date d’inscription",
       icon: XCircle,
       color: "text-orange-600",
     },
     {
       title: "PVPP",
-      value: pvppCount,
+      value: displayPvpp,
       subtitle: "Pas venu pas prévenu, à la date d’inscription",
       icon: XCircle,
       color: "text-zinc-700",
     },
     {
       title: "Acomptes validés",
-      value: depositCount,
+      value: displayDeposit,
       subtitle: "Reçu ou validé",
       icon: CheckCircle2,
       color: "text-green-600",
     },
     {
       title: "Acomptes attente",
-      value: waitingDepositCount,
+      value: displayWaitingDeposit,
       subtitle: "À confirmer",
       icon: Clock3,
       color: "text-yellow-600",
     },
     {
       title: "Perdus",
-      value: lostCount,
+      value: displayLost,
       subtitle: "Leads rouge",
       icon: XCircle,
       color: "text-red-600",
     },
     {
       title: "Reste à traiter",
-      value: remainingCount,
+      value: displayRemaining,
       subtitle: "Nouveau, appels, SMS, mails, relances",
       icon: AlertCircle,
       color: "text-cyan-600",
     },
   ];
+
+  if (sqlStats?.centerId && (sqlLoading || !sqlView)) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+        <p className="text-lg font-black text-slate-950">
+          {sqlFailed
+            ? "Impossible de charger les statistiques"
+            : "Chargement des statistiques..."}
+        </p>
+        <p className="mt-2 text-sm font-semibold text-slate-500">
+          {sqlFailed
+            ? "Les agrégations du centre n'ont pas répondu."
+            : "Bookea lit les totaux du centre."}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -366,13 +504,13 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
               ne compte pas.
             </p>
             <div className="grid divide-y divide-slate-100 sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-3">
-              <Rate label="Taux de transformation" value={conversionRate} color="text-emerald-600" />
-              <Rate label="Taux de présentiel" value={attendanceRate} color="text-cyan-600" />
-              <Rate label="Taux de prise RDV" value={rdvRate} color="text-blue-600" />
-              <Rate label="% acompte validé" value={depositRate} color="text-green-600" />
-              <Rate label="% leads rouge" value={redRate} color="text-red-600" />
-              <Rate label="Taux hors zone" value={outOfZoneRate} color="text-rose-600" />
-              <Rate label="% reste à traiter" value={remainingRate} color="text-violet-600" />
+              <Rate label="Taux de transformation" value={displayConversion} color="text-emerald-600" />
+              <Rate label="Taux de présentiel" value={displayAttendance} color="text-cyan-600" />
+              <Rate label="Taux de prise RDV" value={displayRdvRate} color="text-blue-600" />
+              <Rate label="% acompte validé" value={displayDepositRate} color="text-green-600" />
+              <Rate label="% leads rouge" value={displayRedRate} color="text-red-600" />
+              <Rate label="Taux hors zone" value={displayOutOfZone} color="text-rose-600" />
+              <Rate label="% reste à traiter" value={displayRemainingRate} color="text-violet-600" />
             </div>
           </CardContent>
         </Card>
@@ -386,7 +524,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
               <Euro className="h-5 w-5 text-emerald-600" />
             </div>
             <p className="text-4xl font-black text-slate-950">
-              {formatCurrency(revenue)}
+              {formatCurrency(displayRevenue)}
             </p>
             <p className="mt-3 text-sm font-semibold text-emerald-600">
               Montant des ventes, à la date d’arrivée du lead
@@ -400,7 +538,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
               Répartition par campagne
             </h3>
             <div className="space-y-3">
-              {campaignRows.map((row) => (
+              {displayCampaignRows.map((row) => (
                 <div key={row.name}>
                   <div className="mb-1 flex items-start justify-between gap-3 text-sm">
                     <span className="font-semibold text-slate-700">
@@ -446,7 +584,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {sourceRows.map((row) => (
+                  {displaySourceRows.map((row) => (
                     <tr key={row.source}>
                       <td className="px-4 py-3 font-semibold text-slate-800">
                         {row.source}
@@ -467,7 +605,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
 
         <Card className="border-slate-200 py-0 shadow-sm xl:col-span-12">
           <CardContent className="p-5">
-            <YearlyKpiCurves leads={leads} />
+            <YearlyKpiCurves leads={leads} series={displayYearly} />
           </CardContent>
         </Card>
       </div>
@@ -482,7 +620,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
               Le soin décide de l’axe. Ventes, annulations et no-show suivent la date d’inscription, comme les cartes du haut.
             </p>
           </div>
-          {axisRows.length === 0 ? (
+          {displayAxisRows.length === 0 ? (
             <p className="mt-6 text-sm font-medium text-slate-500">
               Aucun lead sur cette période.
             </p>
@@ -502,7 +640,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {axisRows.map((row) => (
+                  {displayAxisRows.map((row) => (
                     <tr key={row.axis}>
                       <td className="px-4 py-3 font-semibold text-slate-800">{row.label}</td>
                       <td className="px-4 py-3">{row.prospects}</td>
@@ -548,8 +686,8 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                <RateAxisRow label="Global" rates={globalRates} emphasis />
-                {axisRateRows.map((row) => (
+                <RateAxisRow label="Global" rates={displayGlobalRates} emphasis />
+                {displayAxisRateRows.map((row) => (
                   <RateAxisRow key={row.axis} label={row.label} rates={row} />
                 ))}
               </tbody>
@@ -557,7 +695,6 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
           </div>
         </CardContent>
       </Card>
-
       <Card className="border-slate-200 py-0 shadow-sm">
         <CardContent className="p-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -575,7 +712,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
                   NB total leads
                 </p>
                 <p className="mt-1 text-2xl font-black text-violet-600">
-                  {campaignLeadTotal}
+                  {displayCampaignLeadTotal}
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
@@ -583,7 +720,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
                   NB total RDV pris
                 </p>
                 <p className="mt-1 text-2xl font-black text-blue-600">
-                  {campaignRdvTotal}
+                  {displayCampaignRdvTotal}
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
@@ -591,7 +728,7 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
                   NB devis
                 </p>
                 <p className="mt-1 text-2xl font-black text-amber-600">
-                  {campaignDevisTotal}
+                  {displayCampaignDevisTotal}
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
@@ -599,20 +736,20 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
                   NB factures
                 </p>
                 <p className="mt-1 text-2xl font-black text-cyan-600">
-                  {campaignInvoiceTotal}
+                  {displayCampaignInvoiceTotal}
                 </p>
               </div>
             </div>
           </div>
 
-          {campaignStats.length === 0 ? (
+          {displayCampaignStats.length === 0 ? (
             <p className="mt-6 text-sm font-medium text-slate-500">
               Aucune campagne sur cette période.
             </p>
           ) : (
             <CampaignBarChart
-              rows={campaignStats}
-              maxValue={campaignChartMax}
+              rows={displayCampaignStats}
+              maxValue={displayCampaignChartMax}
             />
           )}
         </CardContent>
@@ -621,8 +758,15 @@ export default function KPIDashboard({ leads }: KPIDashboardProps) {
   );
 }
 
-export function YearlyKpiCurves({ leads }: { leads: Lead[] }) {
-  const series = useMemo(() => getYearlyMonthlySeries(leads), [leads]);
+export function YearlyKpiCurves({
+  leads,
+  series: givenSeries,
+}: {
+  leads: Lead[];
+  series?: KpiSqlYearSeries[];
+}) {
+  const computed = useMemo(() => getYearlyMonthlySeries(leads), [leads]);
+  const series = givenSeries ?? computed;
   const [hiddenYears, setHiddenYears] = useState<number[]>([]);
   const visibleSeries = series.filter((row) => !hiddenYears.includes(row.year));
   const chartMax = niceChartMax(
