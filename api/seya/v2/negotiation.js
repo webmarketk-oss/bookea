@@ -94,15 +94,17 @@ function withService(quote, service, sessions, comment, now) {
     ...(quote || {}),
     advantages: Array.isArray(quote?.advantages) ? quote.advantages.slice() : [],
   };
+  const keepSheetAmount = next.source === "sheet" && next.amount != null && next.amount !== "";
   if (service?.name) {
     next.care = String(service.name);
   }
   const count = Math.floor(Number(sessions));
-  if (Number.isFinite(count) && count > 0) {
+  const sessionsChanged = Number.isFinite(count) && count > 0;
+  if (sessionsChanged) {
     next.sessions = Math.min(100, count);
   }
-  const unit = Number(service?.price);
-  if (Number.isFinite(unit) && unit >= 0) {
+  const unit = service?.price == null || service?.price === "" ? NaN : Number(service.price);
+  if ((!keepSheetAmount || sessionsChanged) && Number.isFinite(unit) && unit >= 0) {
     next.amount = next.sessions ? Math.round(unit * next.sessions * 100) / 100 : unit;
   }
   if (comment) {
@@ -121,6 +123,40 @@ function netAmount(quote) {
   }
   const percent = Math.min(100, grantedPercent(quote));
   return Math.round(amount * (100 - percent)) / 100;
+}
+
+function installmentCount(payment) {
+  const text = plain(payment);
+  const digit = text.match(/(\d+)\s*(?:fois|x|mensual)/i);
+  const words = {
+    deux: 2,
+    trois: 3,
+    quatre: 4,
+    cinq: 5,
+    six: 6,
+    dix: 10,
+  };
+  const word = text.match(/\b(deux|trois|quatre|cinq|six|dix)\s*(?:fois|mensual)/);
+  const count = digit ? Math.floor(Number(digit[1])) : word ? words[word[1]] : 0;
+  return count >= 2 && count <= 24 ? count : 0;
+}
+
+function installmentPlan(net, payment) {
+  const count = installmentCount(payment);
+  const amount = Number(net);
+  if (!count || !Number.isFinite(amount) || amount < 0) {
+    return null;
+  }
+  const cents = Math.round(amount * 100);
+  const base = Math.floor(cents / count);
+  const remainder = cents - base * count;
+  const amounts = Array.from({ length: count }, (_, index) => (base + (index < remainder ? 1 : 0)) / 100);
+  return {
+    count,
+    amounts,
+    monthly: amounts[0],
+    label: `${count} mensualités : ${amounts.map((item) => `${item.toFixed(2).replace(".", ",")} €`).join(" + ")}`,
+  };
 }
 
 function followupsFor(quote, negotiation) {
@@ -150,6 +186,7 @@ function result(rules, quote, extra) {
     enabled: rules.enabled,
     quote,
     net: netAmount(quote),
+    installments: installmentPlan(netAmount(quote), quote?.payment || rules.paymentOptions),
     followups: followupsFor(quote, rules),
     advantage: null,
     reason: "none",
@@ -214,9 +251,10 @@ function decideCommercial({ negotiation, quote, text, proposal, now, origin, ser
   if (kind === "discount") {
     const room = rules.maxDiscountPercent - grantedPercent(next);
     if (room <= 0) {
+      const payment = rules.paymentOptions ? ` ${rules.paymentOptions}` : "";
       return result(rules, next, {
         reason: "plafond",
-        replyHint: rules.maxDiscountPercent ? `Le plafond de ${rules.maxDiscountPercent} % est déjà atteint.` : "Ce centre n'autorise aucune remise.",
+        replyHint: `${rules.maxDiscountPercent ? `Le plafond de ${rules.maxDiscountPercent} % est déjà atteint.` : "Ce centre n'autorise aucune remise."}${payment}`.trim(),
       });
     }
     const asked = Math.floor(Number(request.percent));
@@ -295,6 +333,7 @@ module.exports = {
   followupsFor,
   grantedPercent,
   grantedSessions,
+  installmentPlan,
   isPriceObjection,
   netAmount,
   normalizeNegotiation,

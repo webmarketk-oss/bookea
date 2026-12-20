@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { commitCenterSmsSettings } = require("./brevo");
 
 const root = path.join(__dirname, "../..");
 
@@ -25,10 +26,37 @@ test("sans secret, seuls les crons Vercel peuvent lancer l'envoi SMS", () => {
   assert.equal(campaigns.includes("if (!secret) {\n    return true;"), false);
 });
 
-test("un envoi SMS inchangé ne réécrit pas les réglages du centre", () => {
+test("un envoi SMS inchangé ne réécrit pas les réglages du centre", async () => {
   const brevo = read("api/sms/brevo.js");
   assert.match(brevo, /function smsPatchUnchanged/);
   assert.match(brevo, /if \(smsPatchUnchanged\(data\.settings, smsPatch\)\)/);
+  let writes = 0;
+  const stored = {
+    sms: { remaining: 4, sender: "BOOKEA" },
+    seya: { brief: "Consigne conservée", seyaMission: "qualify_callback" },
+    agenda: { hours: [{ weekday: 6, startTime: "09:00", endTime: "14:00" }] },
+  };
+  const supabase = {
+    from() {
+      return {
+        select() {
+          return this;
+        },
+        eq() {
+          return this;
+        },
+        maybeSingle: async () => ({ data: { id: "center-test", settings: stored }, error: null }),
+        update() {
+          writes += 1;
+          return { eq: async () => ({ error: null }) };
+        },
+      };
+    },
+  };
+  await commitCenterSmsSettings(supabase, "center-test", { remaining: 4, sender: "BOOKEA" });
+  assert.equal(writes, 0);
+  await commitCenterSmsSettings(supabase, "center-test", { remaining: 3, sender: "BOOKEA" });
+  assert.equal(writes, 1);
 });
 
 test("le chargement du planning n'enregistre plus une copie locale sur le centre", () => {

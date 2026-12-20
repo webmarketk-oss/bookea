@@ -51,6 +51,15 @@ test("off : aucun accueil WhatsApp, même si le message auto est encore on", () 
   assert.equal(isSeyaWelcomeOff({ whatsappAgentEnabled: true, autoMessageOnNewLead: false }), true);
   assert.equal(isSeyaWelcomeOff({ whatsappAgentEnabled: true, autoMessageOnNewLead: true }), false);
   assert.equal(isSeyaWelcomeOff({}), false);
+  assert.equal(
+    isSeyaWelcomeOff({
+      whatsappAgentEnabled: true,
+      autoMessageOnNewLead: false,
+      bookAppointment: false,
+      seyaMission: "qualify_callback",
+    }),
+    false,
+  );
 });
 
 test("écrire les conversations ne doit pas recréer un flag manquant comme une activation", () => {

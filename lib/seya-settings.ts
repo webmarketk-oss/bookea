@@ -21,12 +21,14 @@ import {
   resolveSeyaMission as resolveSeyaMissionFromRecord,
 } from "@/api/seya/mission";
 import {
+  displayedMissionChoice,
   displayedSeyaSettings,
+  ensureMissionChangedKey,
   mergeTreatmentBriefLists as mergeTreatmentBriefListsFromPatch,
   recordedMissionChoice,
 } from "@/api/seya/settings-patch";
 
-export { recordedMissionChoice };
+export { displayedMissionChoice, ensureMissionChangedKey, recordedMissionChoice };
 import { normalizeAutomationServices } from "@/api/seya/v2/automation-services";
 import { normalizeConfirmation } from "@/api/seya/v2/confirmation";
 import { normalizeNegotiation } from "@/api/seya/v2/negotiation";

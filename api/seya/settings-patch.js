@@ -256,6 +256,26 @@ function recordedMissionChoice(stored) {
   return briefs || offers || brief ? "implicit" : "";
 }
 
+function displayedMissionChoice(stored) {
+  const recorded = recordedMissionChoice(stored);
+  return RECORDED_MISSIONS.includes(recorded) ? recorded : "";
+}
+
+function ensureMissionChangedKey(stored, chosenMission, changedKeys) {
+  const keys = Array.isArray(changedKeys) ? [...changedKeys] : [];
+  const chosen = String(chosenMission || "").trim();
+  if (!RECORDED_MISSIONS.includes(chosen)) {
+    return keys;
+  }
+  if (displayedMissionChoice(stored) === chosen) {
+    return keys;
+  }
+  if (!keys.includes("seyaMission")) {
+    keys.push("seyaMission");
+  }
+  return keys;
+}
+
 function displayedSeyaSettings(serverReadOk, remote) {
   if (serverReadOk !== true) {
     return {};
@@ -308,7 +328,9 @@ function applySettingsPatch(base, settings, changedKeys, removedNames) {
 
 module.exports = {
   applySettingsPatch,
+  displayedMissionChoice,
   displayedSeyaSettings,
+  ensureMissionChangedKey,
   recordedMissionChoice,
   keepFilledSeya,
   mergePricing,

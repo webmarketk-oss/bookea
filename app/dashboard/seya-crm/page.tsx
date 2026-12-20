@@ -54,11 +54,11 @@ import {
   defaultSeyaAgentSettings,
   emptySeyaCenterProfile,
   loadSeyaAgentSettings,
-  recordedMissionChoice,
+  displayedMissionChoice,
+  ensureMissionChangedKey,
   loadSeyaConversationBody,
   mergeInboxRefresh,
   refreshSeyaConversations,
-  resolveSeyaMission,
   SEYA_MISSION_OPTIONS,
   mergeSeyaConversations,
   isSameSeyaConversation,
@@ -477,6 +477,7 @@ export default function SeyaCrmPage() {
   const [settingsReadable, setSettingsReadable] = useState(false);
   const settingsEmptyRef = useRef(false);
   const [settingsEmpty, setSettingsEmpty] = useState(false);
+  const storedSeyaRef = useRef<Record<string, unknown>>({});
   const missionChoiceRef = useRef<SeyaMission | null>(null);
   const [missionChoice, setMissionChoice] = useState<SeyaMission | null>(null);
   const [conversations, setConversations] = useState<SeyaConversation[]>([]);
@@ -643,13 +644,12 @@ export default function SeyaCrmPage() {
         setSettingsReadable(settingsReadableRef.current);
         settingsEmptyRef.current = seya.settingsEmpty === true;
         setSettingsEmpty(settingsEmptyRef.current);
-        const storedMission = recordedMissionChoice(seya.storedSeya);
-        const nextMission =
-          storedMission === "implicit"
-            ? resolveSeyaMission(seya.settings)
-            : storedMission
-              ? (storedMission as SeyaMission)
-              : null;
+        storedSeyaRef.current =
+          seya.storedSeya && typeof seya.storedSeya === "object"
+            ? seya.storedSeya
+            : {};
+        const storedMission = displayedMissionChoice(seya.storedSeya);
+        const nextMission = storedMission ? (storedMission as SeyaMission) : null;
         missionChoiceRef.current = nextMission;
         setMissionChoice(nextMission);
         setFicheGaps(Array.isArray(seya.gaps) ? seya.gaps : []);
@@ -984,18 +984,26 @@ export default function SeyaCrmPage() {
         if (!baseline) {
           return;
         }
-        const changedKeys = changedSeyaSettingKeys(baseline, latest);
+        const changedKeys = ensureMissionChangedKey(
+          storedSeyaRef.current,
+          missionChoiceRef.current,
+          changedSeyaSettingKeys(baseline, latest),
+        );
         if (changedKeys.length === 0) {
           return;
         }
+        const settingsToSave =
+          missionChoiceRef.current && changedKeys.includes("seyaMission")
+            ? { ...latest, seyaMission: missionChoiceRef.current }
+            : latest;
         setSavingAgent(true);
         setAgentFeedback("Enregistrement…");
         const removedTreatmentNames = [...removedTreatmentNamesRef.current];
         try {
           const result = await saveSeyaAgentSettings(
-            latest,
+            settingsToSave,
             targetCenterId,
-            changedKeys,
+            changedKeys as (keyof SeyaAgentSettings)[],
             { removedTreatmentNames },
           );
           if (seq !== persistSeqRef.current) {
@@ -1008,6 +1016,12 @@ export default function SeyaCrmPage() {
             return;
           }
           savedAgentSettingsRef.current = result.settings;
+          if (missionChoiceRef.current) {
+            storedSeyaRef.current = {
+              ...storedSeyaRef.current,
+              seyaMission: missionChoiceRef.current,
+            };
+          }
           if (Array.isArray(result.gaps)) {
             setFicheGaps(result.gaps);
           }

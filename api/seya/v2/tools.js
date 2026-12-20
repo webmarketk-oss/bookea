@@ -1,7 +1,7 @@
 const { isSlotBusy, suggestAvailableSlots } = require("../agent");
 const { classifyHealthMessage } = require("../health");
 const { decideConfirmation, isStop } = require("./confirmation");
-const { decideCommercial } = require("./negotiation");
+const { decideCommercial, installmentPlan, netAmount } = require("./negotiation");
 const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
@@ -134,6 +134,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     }
     const practical = practicalInfo(policy);
     const coverage = coverageSentence(policy);
+    const quote = state.memory.quote && typeof state.memory.quote === "object" ? state.memory.quote : null;
+    const quoteNet = quote ? netAmount(quote) : null;
+    const quotePlan = quote ? installmentPlan(quoteNet, quote.payment) : null;
     facts = [
       ...lines,
       ...deposits.map((item) => `${item.name} : ${item.amount}`),
@@ -142,6 +145,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       policy.email ? `E-mail : ${policy.email}` : "",
       practical ? `Infos pratiques : ${practical}` : "",
       coverage ? `Prise en charge : ${coverage}` : "",
+      quote?.amount != null ? `Montant du devis : ${quote.amount} €` : "",
+      quoteNet != null ? `Montant net : ${quoteNet} €` : "",
+      quotePlan?.label || "",
     ].filter(Boolean);
     const saturday = (policy.hours || []).find((item) => Number(item.weekday) === 6);
     return {
@@ -223,6 +229,14 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     });
     state.memory = { ...state.memory, quote: plan.quote };
     state.commercial = plan;
+    const extras = [
+      plan.quote?.amount != null ? `Montant du devis : ${plan.quote.amount} €` : "",
+      plan.net != null ? `Montant net : ${plan.net} €` : "",
+      plan.installments?.label || "",
+    ].filter(Boolean);
+    if (extras.length) {
+      facts = [...facts, ...extras];
+    }
     return plan;
   }
 
@@ -411,6 +425,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
         appointments: [{ ...hold, recorded: false }],
         promises: [`Créneau proposé, non enregistré : ${hold.label}`],
       });
+    }
+    if (action === "handoff") {
+      state.memory = { ...state.memory, handoff: true };
     }
     return { accepted: true, reply, action, memory: state.memory };
   }

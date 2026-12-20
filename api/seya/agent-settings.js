@@ -167,6 +167,12 @@ function applyAgentSettings(currentSettings, payload, center) {
       changedKeys,
       removedTreatmentNames,
     );
+    if (Array.isArray(changedKeys) && changedKeys.includes("seyaMission")) {
+      const { applySeyaMissionFlags, SEYA_MISSIONS } = require("./mission");
+      if (SEYA_MISSIONS.includes(String(merged.seyaMission || "").trim())) {
+        merged = { ...merged, ...applySeyaMissionFlags(merged) };
+      }
+    }
     const { lockCenterSettings } = require("./v2/modules");
     merged = lockCenterSettings(currentSeya, merged);
   }

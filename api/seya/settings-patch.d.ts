@@ -18,3 +18,9 @@ export function displayedSeyaSettings(
   remote?: Record<string, unknown> | null,
 ): Record<string, unknown>;
 export function recordedMissionChoice(stored?: Record<string, unknown> | null): string;
+export function displayedMissionChoice(stored?: Record<string, unknown> | null): string;
+export function ensureMissionChangedKey(
+  stored: Record<string, unknown> | null | undefined,
+  chosenMission: string | null | undefined,
+  changedKeys?: string[],
+): string[];

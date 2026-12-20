@@ -49,6 +49,10 @@ function instructionsFor(policy) {
       : policy.mission === "welcome_relance"
         ? "Tu ne recopies pas un texte de relance. Tu ne proposes aucun créneau et tu ne promets pas qu'une opératrice rappellera."
         : "Tu ne recopies pas un texte de relance et tu ne promets jamais qu'une opératrice rappellera. Tu accompagnes jusqu'à un créneau réel.",
+    "Une réponse courte se lit avec la question précédente, y compris un message de l'équipe. Tu ne redemandes pas ce qui vient d'être répondu.",
+    "Tu ne pousses pas un rendez-vous si la mission enregistrée ne le permet pas. Tu qualifies le besoin, puis tu suis cette mission.",
+    "Une objection de prix n'arrête pas la conversation. Tu valorises le soin, tu proposes le paiement autorisé, puis seulement la concession accordée par negotiate. Tu présentes le montant net et les mensualités calculés par l'outil.",
+    "Si la demande dépasse la fiche ou la mission, tu transmets à l'équipe avec l'action handoff.",
     policy.centerInstructions ? `Consignes propres à ce centre :\n${policy.centerInstructions}` : "",
     "Si une adresse, un horaire, un téléphone, un tarif ou une phrase sur la Sécurité sociale figure dans les faits validés, tu la donnes telle quelle. Tu ne dis jamais que tu vas vérifier une information déjà écrite.",
   ]
@@ -61,20 +65,56 @@ function promptCacheKey() {
   return crypto.createHash("sha256").update(stableInstructionPrefix()).digest("hex").slice(0, 32);
 }
 
-function turnInput({ policy, memory, text, history, offer, quote }) {
+function authorLabel(author) {
+  if (author === "lead") {
+    return "Prospect";
+  }
+  if (author === "centre" || author === "human" || author === "staff") {
+    return "Équipe";
+  }
+  return "Seya";
+}
+
+function previousQuestion(history) {
+  const rows = Array.isArray(history) ? history : [];
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const item = rows[index];
+    if (item?.author && item.author !== "lead" && String(item.text || "").trim()) {
+      return `${authorLabel(item.author)} : ${String(item.text).trim().slice(0, 500)}`;
+    }
+  }
+  return "";
+}
+
+function isShortReply(text) {
+  const value = String(text || "").trim();
+  if (!value) {
+    return false;
+  }
+  const words = value.split(/\s+/).filter(Boolean);
+  return value.length <= 40 || words.length <= 4;
+}
+
+function turnInput({ policy, memory, text, history, offer, quote, crm }) {
   const thread = (history || [])
     .slice(-64)
-    .map((item) => `${item.author === "lead" ? "Prospect" : "Seya"} : ${String(item.text || "").slice(0, 2000)}`)
+    .map((item) => `${authorLabel(item.author)} : ${String(item.text || "").slice(0, 2000)}`)
     .join("\n");
   const quoteText = String(quote || "").trim();
+  const status = String(crm?.status || "").trim();
+  const comment = String(crm?.comment || "").trim();
+  const short = isShortReply(text) ? previousQuestion(history) : "";
   return [
     `Centre : ${policy.centerName}. Offre en cours : ${offer || "non précisée"}.`,
+    status ? `Statut CRM actuel : ${status}.` : "",
+    comment ? `Commentaire CRM : ${comment.slice(0, 500)}` : "",
     knownSummary(memory) ? `Mémoire : ${knownSummary(memory)}` : "Mémoire : rien encore.",
     factLines(policy) ? `Faits validés de ce centre :\n${factLines(policy)}` : "",
     quoteText
       ? `Devis enregistré par la secrétaire, à respecter dans les limites du centre :\n${quoteText}\nUn devis est en cours : tu poursuis ce devis. Tu n'envoies pas une relance d'acquisition.`
       : "",
     thread ? `Historique :\n${thread}` : "",
+    short ? `Question précédente à laquelle cette réponse courte se rattache : ${short}` : "",
     `Dernier message : ${String(text || "")}`,
   ]
     .filter(Boolean)
@@ -82,7 +122,10 @@ function turnInput({ policy, memory, text, history, offer, quote }) {
 }
 
 module.exports = {
+  authorLabel,
   instructionsFor,
+  isShortReply,
+  previousQuestion,
   promptCacheKey,
   stableInstructionPrefix,
   turnInput,

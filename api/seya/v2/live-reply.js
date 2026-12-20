@@ -10,6 +10,7 @@ const { decideTurn } = require("./decide");
 const { conversationEngine } = require("./engine");
 const { chooseModel, modelUsesReasoning } = require("./models");
 const { policyFromCenter } = require("./policy");
+const { quoteMemoryFromSheet } = require("./quote-record");
 const { createResponse } = require("./responses");
 
 async function liveRunner(env = process.env) {
@@ -49,6 +50,8 @@ async function tryLiveV2Reply({
   complete,
   env,
   quote,
+  quoteSheet,
+  crm,
 }) {
   const source = seya || (center && center.settings && center.settings.seya);
   if (conversationEngine(source) !== "v2") {
@@ -63,9 +66,13 @@ async function tryLiveV2Reply({
   );
   let result;
   try {
+    const seededQuote = conversation?.v2Memory?.quote || quoteMemoryFromSheet(quoteSheet);
     result = await decideTurn({
       policy,
-      memory: conversation?.v2Memory,
+      memory: {
+        ...(conversation?.v2Memory || {}),
+        ...(seededQuote ? { quote: seededQuote } : {}),
+      },
       text,
       history: (conversation?.messages || []).slice(-64).map((item) => ({
         author: item.author,
@@ -73,6 +80,7 @@ async function tryLiveV2Reply({
       })),
       offer: conversation?.qualification?.need || conversation?.treatment || "",
       quote: String(quote || ""),
+      crm: crm && typeof crm === "object" ? crm : null,
       agenda: { appointments: Array.isArray(appointments) ? appointments : [] },
       now: now instanceof Date ? now : new Date(),
       model: runner.model,
@@ -150,6 +158,9 @@ async function tryLiveV2Reply({
     presence,
     via: "v2",
     model: result.model || runner.model,
+    action: result.action || "reply",
+    crm: result.crm || null,
+    commercial: result.commercial || null,
   };
 }
 

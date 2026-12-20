@@ -4,7 +4,12 @@ const { generateSeyaReply, hasAiKey } = require("./ai");
 const { assignUsageFormula, conversationsForStore, snapshotPending, usageFormula } = require("./openai-usage");
 const { keepV2Memory, selectLiveReply, tryLiveV2Reply } = require("./v2/live-reply");
 const { moduleAllowed } = require("./v2/modules");
-const { loadLatestQuoteSheet, quoteFacts } = require("./v2/quote-sheet");
+const { loadLatestQuoteSheet } = require("./v2/quote-sheet");
+const {
+  negotiationShouldRecord,
+  quoteFactsForTurn,
+  recordNegotiatedQuote,
+} = require("./v2/quote-record");
 const {
   applyPresenceResult,
   cancelOwnedAppointment,
@@ -1473,9 +1478,11 @@ async function handleIncoming(
       seya,
     );
     let quote = "";
+    let quoteSheet = null;
     if (seya?.engine === "v2" && moduleAllowed(seya, "quotes") && context.leadId) {
       try {
-        quote = quoteFacts(await loadLatestQuoteSheet(supabase, context.leadId));
+        quoteSheet = await loadLatestQuoteSheet(supabase, context.leadId);
+        quote = quoteFactsForTurn(quoteSheet);
       } catch (quoteError) {
         console.error("[seya/whatsapp] quote", quoteError);
       }
@@ -1489,6 +1496,14 @@ async function handleIncoming(
       slots: offeredSlots,
       now: new Date(),
       quote,
+      quoteSheet,
+      crm: context.crmLoaded
+        ? {
+            status: context.status,
+            recall_date: context.recall_date,
+            comment: context.latestComment,
+          }
+        : null,
     }).catch((v2Error) => {
       console.error("[seya/whatsapp] v2", v2Error);
       return null;
@@ -2029,6 +2044,20 @@ async function handleIncoming(
     followUps.length = 0;
     result.shouldBook = null;
   }
+  if (result?.via === "v2" && (result.action === "handoff" || next.v2Memory?.handoff === true)) {
+    const previous = next.teamNotes?.question;
+    const asked = String(incoming.text || "").trim().slice(0, 500);
+    const same = previous?.handoff === true && previous.text === asked;
+    next.teamNotes = {
+      ...(next.teamNotes || {}),
+      question: {
+        text: asked,
+        at: same ? previous.at : new Date().toISOString(),
+        status: same && previous.status === "sent" ? "sent" : "pending",
+        handoff: true,
+      },
+    };
+  }
   if (next.teamNotes?.question?.handoff && context.leadId) {
     next.prospectFacts = await syncHandoffRecord({
       supabase,
@@ -2165,22 +2194,41 @@ async function handleIncoming(
     ? deliveryAlert("send", failed.error || failed.reason)
     : null;
   if (!result.shouldBook && !presenceApplied && !result?.cancelAppointment) {
-    const crmPatch = await syncCrmFromSeyaIntent(
-      supabase,
-      center.id,
-      context,
-      incoming.text,
-      existing,
-    ).catch((crmError) => {
-      console.error("[seya/whatsapp] crm intent failed", crmError);
-      return null;
-    });
+    let crmPatch = null;
+    if (result?.via === "v2" && result.crm?.applied) {
+      crmPatch = await applyV2CrmPlan(supabase, center.id, context, result.crm).catch((crmError) => {
+        console.error("[seya/whatsapp] crm v2 failed", crmError);
+        return null;
+      });
+    }
+    if (!crmPatch) {
+      crmPatch = await syncCrmFromSeyaIntent(
+        supabase,
+        center.id,
+        context,
+        incoming.text,
+        existing,
+      ).catch((crmError) => {
+        console.error("[seya/whatsapp] crm intent failed", crmError);
+        return null;
+      });
+    }
     if (crmPatch && context.crmLoaded) {
       Object.assign(
         next,
         withCrmStatus(next, crmPatch.status, crmPatch.recall_date || context.recall_date),
       );
     }
+  }
+  if (result?.via === "v2" && negotiationShouldRecord(result.commercial) && context.leadId) {
+    await recordNegotiatedQuote(supabase, {
+      centerId: center.id,
+      leadId: context.leadId,
+      quote: result.commercial.quote,
+      commercial: result.commercial,
+    }).catch((quoteError) => {
+      console.error("[seya/whatsapp] quote record", quoteError);
+    });
   }
   if (next.prospectCrm && context.leadId) {
     const written = await applyProspectStatus({
@@ -2242,6 +2290,52 @@ async function loadCenterAppointments(supabase, centerId) {
     cabinId: row.room_id || "",
     room_id: row.room_id || "",
   }));
+}
+
+async function applyV2CrmPlan(supabase, centerId, context, plan) {
+  if (!plan?.applied || !context?.leadId || !context.crmLoaded) {
+    return null;
+  }
+  const status = String(plan.status || plan.lead?.status || "").trim();
+  if (!status) {
+    return null;
+  }
+  const reminderDate = plan.recallDate || plan.lead?.recall_date || null;
+  const current = String(context.status || "");
+  if (
+    !canSeyaSetCrmStatus(
+      { status: current, recall_date: context.recall_date },
+      { status, reminderDate },
+    )
+  ) {
+    return null;
+  }
+  const patch = {
+    status,
+    last_activity_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    next_action: reminderDate ? `Recontacter le ${reminderDate}` : status,
+  };
+  if (reminderDate) {
+    patch.recall_date = reminderDate;
+  }
+  const { error } = await supabase
+    .from("leads")
+    .update(patch)
+    .eq("id", context.leadId)
+    .eq("center_id", centerId);
+  if (error) {
+    throw new Error(error.message);
+  }
+  await supabase.from("lead_events").insert({
+    center_id: centerId,
+    lead_id: context.leadId,
+    event_type: "status",
+    from_value: current,
+    to_value: status,
+    note: plan.comment ? `Seya WhatsApp · ${String(plan.comment).slice(0, 200)}` : "Seya WhatsApp.",
+  });
+  return patch;
 }
 
 async function syncCrmFromSeyaIntent(supabase, centerId, context, text, conversation) {

@@ -31,15 +31,20 @@ async function decideTurn({
   model,
   holds,
   simulator,
+  crm,
 }) {
-  const belt = createToolbelt({ policy, memory, agenda, now, holds, simulator: simulator === true, text, history });
+  const seeded = {
+    ...(memory || {}),
+    crm: crm && typeof crm === "object" ? crm : memory?.crm,
+  };
+  const belt = createToolbelt({ policy, memory: seeded, agenda, now, holds, simulator: simulator === true, text, history });
   belt.sync();
   belt.setOffer(offer || "");
   const health = belt.noteHealth(text);
   const preparedFacts = belt.execute("read_facts", { offer: offer || "" });
   const preparedCrm = belt.crm() || {};
   const tools = belt.definitions();
-  const asked = turnInput({ policy, memory, text, history, offer, quote });
+  const asked = turnInput({ policy, memory: seeded, text, history, offer, quote, crm });
   const marker = "Dernier message :";
   const at = asked.lastIndexOf(marker);
   const prepared = [

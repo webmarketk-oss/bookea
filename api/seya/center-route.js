@@ -319,6 +319,7 @@ async function resolveCenterFromPhone(supabase, phone, { preferCenterId } = {}) 
   let campaign = "";
   let status = "Nouveau";
   let recall_date = "";
+  let latestComment = "";
   let crmLoaded = false;
   let serviceId = null;
 
@@ -342,7 +343,7 @@ async function resolveCenterFromPhone(supabase, phone, { preferCenterId } = {}) 
     const { data: lead, error: leadError } = await supabase
       .from("leads")
       .select(
-        "id,center_id,client_id,status,recall_date,service_id,campaigns(name),clients(phone)",
+        "id,center_id,client_id,status,recall_date,latest_comment,service_id,campaigns(name),clients(phone)",
       )
       .eq("id", leadId)
       .eq("center_id", home.centerId)
@@ -354,6 +355,7 @@ async function resolveCenterFromPhone(supabase, phone, { preferCenterId } = {}) 
       crmLoaded = true;
       status = lead.status || status;
       recall_date = lead.recall_date || "";
+      latestComment = String(lead.latest_comment || "").trim();
       serviceId = lead.service_id || null;
       campaign = Array.isArray(lead.campaigns)
         ? lead.campaigns[0]?.name || ""
@@ -385,6 +387,7 @@ async function resolveCenterFromPhone(supabase, phone, { preferCenterId } = {}) 
     campaign,
     status,
     recall_date,
+    latestComment,
     crmLoaded,
   };
 }

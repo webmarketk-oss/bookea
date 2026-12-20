@@ -375,6 +375,8 @@ test("une fiche vide ne se crée pas depuis le formulaire, seulement par initial
   assert.equal(edited.seya.seyaMission, "welcome_relance");
   assert.equal(edited.seya.brief, "Consigne du centre");
   assert.equal(edited.seya.whatsappAgentEnabled, false);
+  assert.equal(edited.seya.autoMessageOnNewLead, true);
+  assert.equal(edited.seya.bookAppointment, false);
   assert.equal(edited.sms.remaining, 4);
 });
 

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { decideCommercial, grantedPercent, normalizeNegotiation } = require("./negotiation");
+const { decideCommercial, grantedPercent, installmentPlan, netAmount, normalizeNegotiation } = require("./negotiation");
 const { guardReply } = require("./guard");
 
 const NOW = new Date("2026-03-02T10:00:00.000Z");
@@ -73,6 +73,28 @@ describe("négociation commerciale", () => {
     const off = decide("C'est trop cher.", { percent: 10 }, null, rules({ enabled: false }));
     assert.equal(off.reason, "disabled");
     assert.equal(off.quote.advantages.length, 0);
+  });
+
+  it("calcule le net et les mensualités côté serveur, y compris en toutes lettres", () => {
+    const plan = decide("Je peux payer en plusieurs fois ?", null, { amount: 196, advantages: [], source: "sheet" });
+    assert.equal(plan.reason, "paiement");
+    assert.equal(plan.quote.amount, 196);
+    assert.equal(plan.net, 196);
+    assert.equal(plan.installments.count, 3);
+    assert.deepEqual(plan.installments.amounts, [65.34, 65.33, 65.33]);
+    assert.match(plan.installments.label, /3 mensualités/);
+    const words = installmentPlan(196, "Règlement en trois fois, sans frais.");
+    assert.equal(words.count, 3);
+    assert.equal(netAmount({ amount: 196, advantages: [{ kind: "discount", percent: 5 }] }), 186.2);
+  });
+
+  it("une objection de prix continue même quand le plafond de remise est atteint", () => {
+    const first = decide("C'est trop cher.", { kind: "discount", percent: 10 }, { amount: 196, advantages: [], source: "sheet" });
+    const capped = decide("Toujours trop cher.", { kind: "discount", percent: 10 }, first.quote, rules({ stackAdvantages: true, maxDiscountPercent: 5 }));
+    assert.equal(capped.reason, "plafond");
+    assert.match(capped.replyHint, /En 3 fois/);
+    assert.equal(capped.installments.count, 3);
+    assert.equal(capped.advantage, null);
   });
 
   it("le garde-fou refuse une remise absente de la décision", () => {
