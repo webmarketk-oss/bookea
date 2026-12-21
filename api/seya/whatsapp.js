@@ -77,7 +77,7 @@ const {
   visitAbsenceReplyWithoutMail,
 } = require("./conversation");
 const { canSeyaSetCrmStatus } = require("./crm-sync");
-const { withCrmStatus } = require("./booking-close");
+const { isCenterDiscussionStatus, withCrmStatus } = require("./booking-close");
 const {
   isNewSeyaConversationBlocked,
   isSeyaOff,
@@ -879,6 +879,7 @@ function inboundShouldAlert(result) {
     skip === "agent_disabled" ||
     skip === "conversation_cap" ||
     skip === "lead_pause" ||
+    skip === "center_discussion" ||
     skip === "unknown_contact" ||
     skip === "retried_send"
   ) {
@@ -1183,8 +1184,18 @@ async function recordInboundWithoutReply(supabase, center, seya, context, incomi
     welcomeSendAt: null,
     updatedAt: new Date().toISOString(),
   };
-  await saveCenterThreads(supabase, center, [next]);
+  const stamped = context.crmLoaded
+    ? withCrmStatus(next, context.status, context.recall_date)
+    : next;
+  await saveCenterThreads(supabase, center, [stamped]);
   return true;
+}
+
+function centerOwnsDiscussion(context, conversation) {
+  if (context?.crmLoaded) {
+    return isCenterDiscussionStatus(context.status);
+  }
+  return isCenterDiscussionStatus(conversation?.crmStatus);
 }
 
 async function handleIncoming(
@@ -1367,6 +1378,17 @@ async function handleIncoming(
       trace.claimMessageId = incoming.messageId;
       trace.claimVia = claim.via || "table";
     }
+  }
+
+  if (centerOwnsDiscussion(context, existing)) {
+    const recorded = await recordInboundWithoutReply(supabase, center, seya, context, incoming);
+    return {
+      phone: incoming.phone,
+      routed: true,
+      centerId: center.id,
+      skipped: "center_discussion",
+      recorded,
+    };
   }
 
   const sendExtras = {

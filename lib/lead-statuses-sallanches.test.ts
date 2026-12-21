@@ -42,4 +42,10 @@ describe("statut Pour Gaillard", () => {
     assert.equal(isGaillardCenter("JFG Clinic Gaillard"), true);
     assert.equal(normalizeLeadStatus("pour sallanches"), "Pour Sallanches");
   });
+
+  it("Discussion avec le centre est un statut commun", () => {
+    assert.equal(leadStatuses.includes("Discussion avec le centre"), true);
+    assert.equal(normalizeLeadStatus("discussion avec le centre"), "Discussion avec le centre");
+    assert.equal(normalizeLeadStatus("discussion avecle centre"), "Discussion avec le centre");
+  });
 });

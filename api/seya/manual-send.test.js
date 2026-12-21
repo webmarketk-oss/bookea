@@ -170,6 +170,16 @@ test("hors fenêtre de 24 h : le texte réellement parti (modèle Meta) est celu
   assert.equal(thread.messages[0].text, "Bonjour Salma, merci pour votre demande.");
 });
 
+test("Discussion avec le centre : l’équipe peut écrire, le statut reste inchangé", async () => {
+  const supabase = fakeDb({ seyaOff: false });
+  supabase.db.lead.status = "Discussion avec le centre";
+  const { res, sent } = await call(supabase);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(sent.length, 1);
+  assert.equal(supabase.db.leadUpdates[0].status, undefined);
+  assert.equal(supabase.db.center.settings.seya.conversations[0].messages.at(-1).author, "centre");
+});
+
 test("échec Meta : erreur claire, rien d'enregistré", async () => {
   const supabase = fakeDb();
   const { res } = await call(supabase, {

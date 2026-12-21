@@ -1091,6 +1091,7 @@ function lockedCrmStatuses() {
     "Acompte validé",
     "Acompte envoyé",
     "Devis",
+    "Discussion avec le centre",
   ];
 }
 

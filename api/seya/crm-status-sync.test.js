@@ -116,6 +116,7 @@ test("statuts sans relance : affichés tels quels, relances bloquées, conversat
     "Doublon",
     "Intraitable",
     "Numéro invalide",
+    "Discussion avec le centre",
   ];
   const closing = { "Pas intéressé": "Pas intéressé", "Hors zone": "Hors zone", "Prospect perdu": "Pas intéressé", Intraitable: "Pas intéressé" };
   for (const status of noRelance) {
@@ -396,9 +397,10 @@ test("Seya met à jour le CRM entre PI, En réflexion, Reviendra vers nous et Ho
       );
     }
   }
-  for (const from of ["RDV pris", "RDV confirmé", "Devis", "Vendu", "Acompte reçu", "Doublon", "Numéro invalide", "Intraitable", "Prospect perdu", "No show"]) {
+  for (const from of ["RDV pris", "RDV confirmé", "Devis", "Vendu", "Acompte reçu", "Doublon", "Numéro invalide", "Intraitable", "Prospect perdu", "No show", "Discussion avec le centre"]) {
     assert.equal(canSeyaSetCrmStatus({ status: from }, { status: "Pas intéressé" }), false, from);
   }
+  assert.equal(canSeyaSetCrmStatus({ status: "Nouveau" }, { status: "Discussion avec le centre" }), false);
   assert.equal(canSeyaSetCrmStatus({ status: "Reviendra vers nous" }, { status: "À relancer", reminderDate: null }), false);
 });
 

@@ -340,6 +340,7 @@ test("seuls les échecs techniques d'une réponse entrante alertent", () => {
   assert.equal(inboundShouldAlert({ error: "Seya n’a pas pu envoyer sa réponse WhatsApp.", sent: false }), true);
   assert.equal(inboundShouldAlert({ skipped: "lead_pause", sent: false }), false);
   assert.equal(inboundShouldAlert({ skipped: "agent_disabled", sent: false }), false);
+  assert.equal(inboundShouldAlert({ skipped: "center_discussion", sent: false }), false);
   assert.equal(inboundShouldAlert({ skipped: "duplicate", sent: false }), false);
   assert.equal(inboundShouldAlert({ sent: true }), false);
 });

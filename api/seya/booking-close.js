@@ -101,6 +101,7 @@ const CRM_LEAD_STATUSES = [
   "Pas intéressé",
   "Reviendra vers nous",
   "En réflexion",
+  "Discussion avec le centre",
   "Prospect froid",
   "Demande de renseignement",
   "À relancer",
@@ -163,7 +164,22 @@ const CRM_STATUS_ALIASES = {
   "Msg vocal + Mail": "Message vocal",
   "Message vocal + Mail": "Message vocal",
   "pour salanches": "Pour Sallanches",
+  "discussion avecle centre": "Discussion avec le centre",
 };
+
+function isCenterDiscussionStatus(value) {
+  const label = crmStatusLabel(value);
+  if (label === "Discussion avec le centre") {
+    return true;
+  }
+  const raw = String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ");
+  return raw === "discussion avec le centre" || raw === "discussion avecle centre";
+}
 
 function crmStatusLabel(value) {
   const raw = String(value || "").trim();
@@ -304,6 +320,7 @@ module.exports = {
   conversationHasStaffBooking,
   conversationMatchesBookedVisit,
   crmStatusLabel,
+  isCenterDiscussionStatus,
   CRM_LEAD_STATUSES,
   CRM_STATUS_ALIASES,
   matchesBookedLead,

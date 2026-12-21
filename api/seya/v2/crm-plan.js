@@ -1,4 +1,4 @@
-const { CRM_LEAD_STATUSES, crmStatusLabel } = require("../booking-close");
+const { CRM_LEAD_STATUSES, crmStatusLabel, isCenterDiscussionStatus } = require("../booking-close");
 const { crmStatusFromLeadMessage } = require("../conversation");
 const { canSeyaSetCrmStatus, isCrmRelanceHeld } = require("../crm-sync");
 
@@ -104,6 +104,7 @@ function staffStatuses() {
     "Mail envoyé",
     "Mail/SMS Injoignable",
     "Message vocal",
+    "Discussion avec le centre",
     ...TRANSFER_STATUSES,
   ]);
   for (const status of CRM_LEAD_STATUSES) {
@@ -232,6 +233,9 @@ function planCrmChange({
 
   if (current.updatedAt && Date.parse(current.updatedAt) > Date.parse(spokenAt)) {
     return { ...base, reason: "manual" };
+  }
+  if (isCenterDiscussionStatus(current.status)) {
+    return { ...base, reason: "equipe" };
   }
 
   const facts = evidence && typeof evidence === "object" ? evidence : null;

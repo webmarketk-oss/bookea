@@ -537,6 +537,7 @@ test("un devis déjà vendu ou un arrêt ne partent pas", async () => {
   assert.equal(quoteSendBlock("Vendu"), "vendu");
   assert.equal(quoteSendBlock("Pas intéressé"), "arret");
   assert.equal(quoteSendBlock("Devis"), "");
+  assert.equal(quoteSendBlock("Discussion avec le centre"), "discussion");
   const rights = quoteRights(grantedSeya({ negotiation: true }));
   const sheet = buildQuoteSheet({
     draft: { care: "Laser", amount: "890", seyaFollow: true },

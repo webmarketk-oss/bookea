@@ -2,6 +2,7 @@ const { crmStatusFromLeadMessage, lockedCrmStatuses } = require("./conversation"
 const {
   closeConversationForCrmStatus,
   crmStatusLabel,
+  isCenterDiscussionStatus,
   seyaStatusForCrmStatus,
   withCrmStatus,
 } = require("./booking-close");
@@ -95,7 +96,7 @@ async function markMessagedNouveauLeads(supabase, centerId, conversations) {
 }
 
 const CRM_HOLD_STATUS =
-  /reviendra vers nous|pas int[eé]ress|hors[- ]?zone|intraitable|contre[- ]?indication|revue sant[eé]|prospect perdu|client perdu|no[- ]?show|doublon|num[eé]ro invalide|pour gaillard|pour sall?anches/i;
+  /reviendra vers nous|pas int[eé]ress|hors[- ]?zone|intraitable|contre[- ]?indication|revue sant[eé]|prospect perdu|client perdu|no[- ]?show|doublon|num[eé]ro invalide|pour gaillard|pour sall?anches|discussion avec ?le centre/i;
 const CRM_RELANCE_HOLD_STATUS =
   /en r[eé]flexion|acompte|devis|vendu|rdv pris|rdv confirm|client converti/i;
 
@@ -258,10 +259,13 @@ const SEYA_PROSPECT_STATUSES = new Set([
   "Reviendra vers nous",
 ]);
 const STAFF_ONLY_STATUS =
-  /intraitable|prospect perdu|client perdu|no[- ]?show|doublon|num[eé]ro invalide|contre[- ]?indication|revue sant[eé]/i;
+  /intraitable|prospect perdu|client perdu|no[- ]?show|doublon|num[eé]ro invalide|contre[- ]?indication|revue sant[eé]|discussion avec ?le centre/i;
 
 function canSeyaSetCrmStatus(row, intent) {
   if (!row || !intent?.status) {
+    return false;
+  }
+  if (isCenterDiscussionStatus(intent.status) || isCenterDiscussionStatus(row.status)) {
     return false;
   }
   const current = crmStatusLabel(row.status);

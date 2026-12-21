@@ -628,6 +628,32 @@ test("Seya coupée sur le centre : aucune réponse, mais le message est gardé p
   assert.equal(storedThread().messages.filter((item) => item.text === "Les jambes").length, 1);
 });
 
+test("Discussion avec le centre : le message arrive, Seya ne répond pas, puis reprend si le statut change", async () => {
+  const data = seed();
+  data.leads[0].status = "Discussion avec le centre";
+  currentDb = createFakeDb(data);
+  const meta = installMeta();
+  const held = await post(webhook("Les jambes", "wamid.in.16"));
+  assert.equal(held.payload.results[0].skipped, "center_discussion");
+  assert.equal(held.payload.results[0].recorded, true);
+  assert.equal(meta.sent.length, 0);
+  const last = storedThread().messages.at(-1);
+  assert.equal(last.author, "lead");
+  assert.equal(last.text, "Les jambes");
+  assert.equal(storedThread().crmStatus, "Discussion avec le centre");
+  assert.equal(currentDb.db.leads[0].status, "Discussion avec le centre");
+
+  const again = await post(webhook("Les jambes", "wamid.in.16"));
+  assert.equal(again.payload.results[0].skipped, "duplicate");
+  assert.equal(meta.sent.length, 0);
+  assert.equal(storedThread().messages.filter((item) => item.text === "Les jambes").length, 1);
+
+  currentDb.db.leads[0].status = "Message WhatsApp envoyé";
+  const resumed = await post(webhook("Et le ventre ?", "wamid.in.17"));
+  assert.notEqual(resumed.payload.results[0].skipped, "center_discussion");
+  assert.equal(meta.sent.length > 0, true, JSON.stringify(resumed.payload.results[0]));
+});
+
 test("rappel accepté mais transmission en échec : Seya n’annonce pas de rappel", async () => {
   const asked = welcomeThread({
     qualification: { need: "Soin minceur", zone: "ventre", delay: "", availability: "" },

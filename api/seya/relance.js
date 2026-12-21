@@ -15,6 +15,7 @@ const {
   conversationHasStaffBooking,
   conversationMatchesBookedVisit,
   bookedVisitKeysFromAppointments,
+  isCenterDiscussionStatus,
   sealConfirmedConversation,
 } = require("./booking-close");
 const {
@@ -729,7 +730,11 @@ async function recoverGaillardCallbacks(center, seya, conversations, now) {
       current = await sendCallbackHandoff({ center, seya, conversation: current, now });
       changed = true;
     }
-    if (current.teamNotes?.callbackConfirmDue && !isRelanceQuietHours(now)) {
+    if (
+      current.teamNotes?.callbackConfirmDue &&
+      !isRelanceQuietHours(now) &&
+      !isCenterDiscussionStatus(current.crmStatus)
+    ) {
       const text = gaillard.closingReply(current.teamNotes?.family || recoveryFamily(current));
       const phone = String(current.phone || "").trim();
       const result = phone

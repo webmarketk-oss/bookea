@@ -327,6 +327,10 @@ test("pas de relance si stop, refus ou RDV confirmé", () => {
   assert.equal(shouldSkipRelance(conversation({ status: "Pas intéressé" })), true);
   assert.equal(shouldSkipRelance(conversation({ status: "Hors zone" })), true);
   assert.equal(
+    shouldSkipRelance(conversation({ status: "En cours", crmStatus: "Discussion avec le centre" })),
+    true,
+  );
+  assert.equal(
     shouldSkipRelance(
       conversation({
         status: "Qualifié",

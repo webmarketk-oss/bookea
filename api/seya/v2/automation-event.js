@@ -308,6 +308,9 @@ function applyPlanToConversation(conversation, plan) {
 
 function outboundStop(leadStatus, conversation) {
   const value = plain(leadStatus);
+  if (/discussion avec ?le centre/.test(value)) {
+    return "discussion";
+  }
   if (/pas interesse|prospect perdu|client perdu|intraitable|hors[- ]?zone|doublon|numero invalide|contre[- ]?indication/.test(value)) {
     return "arret";
   }
@@ -325,6 +328,14 @@ function prepareAutomationSend({ now = new Date(), seya = {}, conversation = {},
   const refused = outboundStop(lead?.status, conversation);
   const dueConfirmation = confirmationJobs.find((item) => Date.parse(item.dueAt || "") <= moment.getTime());
   const dueRecovery = recoveryJobs.find((item) => Date.parse(item.dueAt || "") <= moment.getTime());
+  if (refused === "discussion" && (dueConfirmation || dueRecovery)) {
+    return {
+      send: false,
+      reason: "discussion",
+      confirmationJobs,
+      recoveryJobs,
+    };
+  }
   if (refused && (dueConfirmation || dueRecovery)) {
     return {
       send: false,

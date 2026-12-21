@@ -31,6 +31,16 @@ describe("synchronisation CRM de Seya V2", () => {
     }
     assert.equal(catalog.includes("Pour Gaillard"), true);
     assert.equal(catalog.includes("Pour Sallanches"), true);
+    assert.equal(catalog.includes("Discussion avec le centre"), true);
+  });
+
+  it("Discussion avec le centre : Seya ne change pas la fiche", () => {
+    const result = plan("pas intéressée merci", {
+      lead: { status: "Discussion avec le centre" },
+    });
+    assert.equal(result.applied, false);
+    assert.equal(result.status, "Discussion avec le centre");
+    assert.equal(result.reason, "equipe");
   });
 
   it("reprend les intentions déjà reconnues par Seya V1", () => {

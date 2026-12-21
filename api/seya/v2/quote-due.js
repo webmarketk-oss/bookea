@@ -44,6 +44,9 @@ function quoteSendBlock(status) {
   if (/pas interesse|prospect perdu|client perdu|intraitable|hors[- ]?zone|doublon|numero invalide|contre[- ]?indication/.test(value)) {
     return "arret";
   }
+  if (/discussion avec ?le centre/.test(value)) {
+    return "discussion";
+  }
   return "";
 }
 
@@ -150,6 +153,9 @@ async function sendDueQuoteFollowUps({ supabase, now, isQuiet, deliver, budget }
         continue;
       }
       const blocked = quoteSendBlock(lead?.status);
+      if (blocked === "discussion") {
+        continue;
+      }
       if (blocked) {
         const closed = { ...sheet, seyaFollow: false, nextDueOn: "", nextMessage: "" };
         await supabase

@@ -20,6 +20,7 @@ export const leadStatuses: LeadStatus[] = [
   "Pas intéressé",
   "Reviendra vers nous",
   "En réflexion",
+  "Discussion avec le centre",
   "Prospect froid",
   "Demande de renseignement",
   "À relancer",
@@ -159,6 +160,7 @@ const leadStatusAliasMap: Record<string, LeadStatus> = {
   "Msg vocal + Mail": "Message vocal",
   "Message vocal + Mail": "Message vocal",
   "pour salanches": "Pour Sallanches",
+  "discussion avecle centre": "Discussion avec le centre",
 };
 
 export const leadStatusClasses: Record<LeadStatus, string> = {
@@ -181,6 +183,7 @@ export const leadStatusClasses: Record<LeadStatus, string> = {
   "Pas intéressé": "bg-red-700 text-white ring-red-700",
   "Reviendra vers nous": "bg-indigo-100 text-indigo-700 ring-indigo-200",
   "En réflexion": "bg-yellow-100 text-yellow-800 ring-yellow-200",
+  "Discussion avec le centre": "bg-purple-100 text-purple-800 ring-purple-200",
   "Prospect froid": "bg-slate-200 text-slate-700 ring-slate-300",
   "Demande de renseignement": "bg-fuchsia-100 text-fuchsia-800 ring-fuchsia-200",
   "À relancer": "bg-orange-100 text-orange-700 ring-orange-200",
@@ -323,6 +326,7 @@ const leadStatusMenuClasses: Record<LeadStatus, string> = {
   "Pas intéressé": "border-red-600 text-red-700",
   "Reviendra vers nous": "border-indigo-400 text-indigo-700",
   "En réflexion": "border-yellow-500 text-yellow-800",
+  "Discussion avec le centre": "border-purple-400 text-purple-800",
   "Prospect froid": "border-slate-400 text-slate-700",
   "Demande de renseignement": "border-fuchsia-400 text-fuchsia-800",
   "À relancer": "border-orange-400 text-orange-700",

@@ -421,6 +421,16 @@ test("l'envoi lit le modèle du centre et s'arrête si le rendez-vous, le refus 
   assert.equal(soldStop.send, false);
   assert.equal(soldStop.reason, "arret");
   assert.equal(soldStop.confirmationJobs.length, 0);
+  const discussionStop = prepareAutomationSend({
+    now: NOW,
+    seya,
+    conversation: { confirmationJobs: [job] },
+    appointment: visit("rdv-1", "scheduled"),
+    lead: { id: "lead-1", status: "Discussion avec le centre" },
+  });
+  assert.equal(discussionStop.send, false);
+  assert.equal(discussionStop.reason, "discussion");
+  assert.equal(discussionStop.confirmationJobs.length, 1);
   const paused = prepareAutomationSend({
     now: NOW,
     seya,

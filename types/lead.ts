@@ -18,6 +18,7 @@ export type LeadStatus =
   | "Pas intéressé"
   | "Reviendra vers nous"
   | "En réflexion"
+  | "Discussion avec le centre"
   | "Prospect froid"
   | "Demande de renseignement"
   | "À relancer"
