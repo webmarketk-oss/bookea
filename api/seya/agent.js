@@ -2012,6 +2012,7 @@ function withPathResume(result, conversation, text, seya) {
     conversation?.teamNotes?.handedOffAt ||
     conversation?.leadPause ||
     threadIsPaused(conversation) ||
+    reply.includes(TEAM_QUESTION_MARK) ||
     /je peux demander|je (le )?v[ée]rifie|je me renseigne|je reviens vers vous|je (le )?transmets|transmettre|vous faire rappeler/i.test(
       reply.replace(TEAM_QUESTION_MARK, ""),
     )
@@ -3312,7 +3313,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
   };
   const withPending = (reply) => {
     const body = String(reply || "").trim();
-    const pending = body.includes("?") ? "" : pendingQuestion();
+    const pending = body.includes("?") || body.includes(TEAM_QUESTION_MARK) ? "" : pendingQuestion();
     return [body, pending].filter(Boolean).join(" ");
   };
   const followUp = () => pendingQuestion() || gaillard.keepConversationReply(family);

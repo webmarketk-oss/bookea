@@ -361,7 +361,8 @@ test("Gaillard minceur : zones seules → objectif, puis déjà testé (pas de c
     conversation,
     "Quel appareil utilisez-vous pour la minceur ?",
   );
-  assert.match(lastSeya(conversation), /fiche|machines|équipe|cryo|radio|technologie/i);
+  assert.match(lastSeya(conversation), /experte|fiche|machines|équipe|cryo|radio|technologie/i);
+  assert.doesNotMatch(lastSeya(conversation), /fiche du centre|réglages|pas cette information|pas disponible/i);
   assert.doesNotMatch(
     lastSeya(conversation),
     /C’est bien noté, je le transmets à l’équipe/,
@@ -601,7 +602,7 @@ test("Gaillard : pantalon et modalités non renseignées, réponse prudente", as
   conversation = await say(conversation, "Est-ce que je peux garder mon pantalon ?");
   assert.equal(
     lastSeya(conversation),
-    "Je n’ai pas cette information. Je transmets votre question à l’équipe du centre, qui vous répondra directement. Quelles zones souhaitez-vous traiter ?",
+    "Notre experte pourra vous renseigner plus précisément sur ce point et vous conseiller en fonction de vos besoins.",
   );
   assert.equal(conversation.teamNotes?.handedOffAt, undefined);
   assert.equal(conversation.teamNotes?.question?.status, "pending");

@@ -476,16 +476,50 @@ function bilanPriceConflict(policyBilan, sources) {
   return false;
 }
 
-// La phrase n’est envoyée telle quelle que si le mail au centre part (cf. whatsapp.js).
-const TEAM_QUESTION_MARK = "Je transmets votre question à l’équipe du centre";
-const TEAM_QUESTION_REPLY = `Je n’ai pas cette information. ${TEAM_QUESTION_MARK}, qui vous répondra directement.`;
-const TEAM_QUESTION_UNSURE_REPLY = `Je préfère ne pas vous donner une information inexacte. ${TEAM_QUESTION_MARK}, qui vous répondra directement.`;
-const TEAM_QUESTION_FAILED_REPLY = "Je n’ai pas cette information pour le moment, et je préfère ne pas vous répondre au hasard.";
+// Phrase commerciale : jamais de mention de fiche, de réglage ou d’information indisponible.
+const TEAM_QUESTION_MARK = "Notre experte pourra vous renseigner";
+const TEAM_QUESTION_REPLY =
+  "Notre experte pourra vous renseigner plus précisément sur ce point et vous conseiller en fonction de vos besoins.";
+const TEAM_QUESTION_UNSURE_REPLY = TEAM_QUESTION_REPLY;
+const TEAM_QUESTION_FAILED_REPLY = TEAM_QUESTION_REPLY;
+
+const TECHNICAL_MISSING =
+  /pas dans la fiche|pas cette information|dans mes reglages|dans les reglages|donnee n['’]?est pas disponible|information n['’]?est pas disponible|pas disponible dans/i;
+
+function plainReply(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
 
 function withoutTeamQuestion(reply) {
   return String(reply || "")
-    .replace(/Je n’ai pas cette information\. Je transmets votre question à l’équipe du centre, qui vous répondra directement\./, TEAM_QUESTION_FAILED_REPLY)
-    .replace(/Je préfère ne pas vous donner une information inexacte\. Je transmets votre question à l’équipe du centre, qui vous répondra directement\./, TEAM_QUESTION_FAILED_REPLY);
+    .replace(/Je n['’]ai pas cette information\. Je transmets votre question à l['’]équipe du centre, qui vous répondra directement\./g, TEAM_QUESTION_REPLY)
+    .replace(/Je préfère ne pas vous donner une information inexacte\. Je transmets votre question à l['’]équipe du centre, qui vous répondra directement\./g, TEAM_QUESTION_REPLY)
+    .replace(/Je n['’]ai pas cette information pour le moment, et je préfère ne pas vous répondre au hasard\./g, TEAM_QUESTION_REPLY)
+    .replace(/Cette information n['’]est pas dans la fiche du centre\./g, TEAM_QUESTION_REPLY)
+    .replace(/Cette information n['’]est pas dans la fiche\. L['’]équipe a déjà le résumé\./g, TEAM_QUESTION_REPLY);
+}
+
+function oneQuestion(reply) {
+  const text = String(reply || "").trim();
+  const first = text.indexOf("?");
+  if (first < 0 || text.indexOf("?", first + 1) < 0) {
+    return text;
+  }
+  return text.slice(0, first + 1).trim();
+}
+
+function commercialProspectReply(reply) {
+  const cleaned = withoutTeamQuestion(reply);
+  if (!cleaned) {
+    return cleaned;
+  }
+  if (TECHNICAL_MISSING.test(plainReply(cleaned))) {
+    return TEAM_QUESTION_REPLY;
+  }
+  return oneQuestion(cleaned);
 }
 
 module.exports = {
@@ -493,6 +527,8 @@ module.exports = {
   TEAM_QUESTION_MARK,
   TEAM_QUESTION_REPLY,
   TEAM_QUESTION_UNSURE_REPLY,
+  commercialProspectReply,
+  oneQuestion,
   withoutTeamQuestion,
   asksTechnology,
   bilanPriceConflict,

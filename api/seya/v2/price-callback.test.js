@@ -215,6 +215,14 @@ test("oui merci après une offre de rappel est un accord", () => {
     true,
   );
   assert.equal(callbackAccepted("Vous pouvez m'appeler.", "Le bilan est offert."), true);
+  assert.equal(
+    callbackAccepted("Oui", "Notre experte pourra vous renseigner plus précisément sur ce point et vous conseiller en fonction de vos besoins."),
+    false,
+  );
+  assert.equal(
+    callbackAccepted("Oui", "Quel est votre objectif ? Souhaitez-vous qu'une experte du centre vous rappelle ?"),
+    false,
+  );
   const steered = advanceProspectTurn({
     text: "Oui merci.",
     previousSeya: "Souhaitez-vous qu'une experte du centre vous rappelle ?",

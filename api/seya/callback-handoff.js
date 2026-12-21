@@ -15,7 +15,11 @@ function plain(text) {
 }
 
 function offeredCallback(previous) {
-  return /rappel|rappelle|vous appeler|vous contacter|experte|par telephone|equipe du centre/.test(plain(previous));
+  const raw = String(previous || "");
+  if ((raw.match(/\?/g) || []).length > 1) {
+    return false;
+  }
+  return /rappel|rappelle|rappeler|vous appeler|vous contacter|par telephone|etre rappelee?/.test(plain(previous));
 }
 
 function asksDirectCallback(text) {
@@ -39,7 +43,8 @@ function acceptsCallbackOffer(text) {
   if (isShortYes(text)) {
     return true;
   }
-  return /^(oui merci|avec plaisir|d'accord|je veux bien|dac|ok|okay|volontiers|bien sur)([ .!]|$)/.test(value);
+  return /^(oui merci|avec plaisir|d'accord|je veux bien|dac|ok|okay|volontiers|bien sur)([ .!]|$)/.test(value)
+    || /^(oui|ok|d'accord).{0,40}(rappel|rappeler|appelez|contacter)/.test(value);
 }
 
 function callbackAccepted(text, previousSeya) {

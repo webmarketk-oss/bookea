@@ -168,13 +168,13 @@ test("un autre centre garde ses propres appareils, sans répéter le bilan offer
 test("fiche contradictoire : ni tarif ni durée choisis au hasard, la question part à l’équipe", async () => {
   let turn = await say(CONFLICT, open(CONFLICT), "le ventre");
   turn = await say(CONFLICT, turn.conversation, "C'est combien le bilan ?");
-  assert.match(turn.said, /^Je préfère ne pas vous donner une information inexacte\. Je transmets votre question/);
-  assert.doesNotMatch(turn.said, /30 €|offert/);
+  assert.equal(turn.said, TEAM_QUESTION_REPLY);
+  assert.doesNotMatch(turn.said, /30 €|offert|fiche|réglage|pas cette information/i);
   assert.equal(turn.conversation.teamNotes.question.status, "pending");
   assert.equal(turn.conversation.teamNotes.question.text, "C'est combien le bilan ?");
   turn = await say(CONFLICT, turn.conversation, "Et ça dure combien de temps ?");
   assert.doesNotMatch(turn.said, /45 minutes|1h30|1 h 30/);
-  assert.match(turn.said, /Je transmets votre question/);
+  assert.equal(turn.said, TEAM_QUESTION_REPLY);
 });
 
 test("vérification avant envoi : consignes internes et autre soin retirés", () => {
@@ -205,7 +205,12 @@ test("question transmise : mail centre, et texte retiré si le mail n’est pas 
   });
   assert.match(copy.subject, /question à laquelle répondre/);
   assert.match(copy.text, /À traiter : « Je peux venir avec ma fille \? »/);
-  assert.equal(withoutTeamQuestion(`${TEAM_QUESTION_REPLY} Souhaitez-vous un rappel ?`), `${TEAM_QUESTION_FAILED_REPLY} Souhaitez-vous un rappel ?`);
+  assert.equal(withoutTeamQuestion(`${TEAM_QUESTION_REPLY} Souhaitez-vous un rappel ?`), `${TEAM_QUESTION_REPLY} Souhaitez-vous un rappel ?`);
+  assert.equal(
+    withoutTeamQuestion("Je n’ai pas cette information. Je transmets votre question à l’équipe du centre, qui vous répondra directement."),
+    TEAM_QUESTION_REPLY,
+  );
+  assert.doesNotMatch(TEAM_QUESTION_REPLY, /fiche|réglage|pas cette information|pas disponible/i);
 });
 
 test("sélection pure : sans appareil dans la fiche, rien n’est inventé", () => {

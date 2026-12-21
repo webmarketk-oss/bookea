@@ -526,8 +526,73 @@ test("un devis, un no-show ou une annulation laissent Seya répondre", () => {
       firstName: "Camille",
     });
     assert.equal(missing.silence, false, status);
-    assert.match(missing.reply, /Je transmets votre question/);
+    assert.equal(missing.reply, TEAM_QUESTION_REPLY);
+    assert.doesNotMatch(missing.reply, /fiche|réglage|pas cette information|pas disponible/i);
   }
+});
+
+test("un brouillon inventé sans sujet manquant ne parle jamais de la fiche", () => {
+  const invented = advanceProspectTurn({
+    text: "Est-ce que ça marche vraiment ?",
+    previousSeya: "Bonjour.",
+    policy: policyFromCenter(demoCenter()),
+    draft: "Je vous garantis un résultat, c'est 50 €.",
+    offer: OFFER,
+    firstName: "Camille",
+  });
+  assert.equal(invented.reply, TEAM_QUESTION_REPLY);
+  assert.doesNotMatch(invented.reply, /fiche|réglage|pas cette information|pas disponible/i);
+  assert.equal(invented.handoff.key, "intervention");
+});
+
+test("les besoins visage déjà dits ne sont pas redemandés", () => {
+  const policy = policyFromCenter(demoCenter());
+  const first = advanceProspectTurn({
+    text: "Le visage, grain de peau, boutons, points noirs et rides",
+    previousSeya: "Quelle zone souhaitez-vous travailler en priorité ?",
+    policy,
+    offer: "Soin visage",
+    history: [
+      { author: "seya", text: "Quelle zone souhaitez-vous travailler en priorité ?" },
+      { author: "lead", text: "Le visage, grain de peau, boutons, points noirs et rides" },
+    ],
+  });
+  assert.match(first.facts.goal, /grain de peau/);
+  assert.match(first.facts.goal, /boutons/);
+  assert.match(first.facts.goal, /points noirs/);
+  assert.match(first.facts.goal, /rides/);
+  assert.doesNotMatch(first.reply || "", /objectif/i);
+
+  const again = advanceProspectTurn({
+    text: "Oui",
+    previousSeya: "Je vous explique le soin visage.",
+    policy,
+    facts: first.facts,
+    offer: "Soin visage",
+    history: [
+      { author: "lead", text: "Le visage, grain de peau, boutons, points noirs et rides" },
+      { author: "seya", text: "Je vous explique le soin visage." },
+      { author: "lead", text: "Oui" },
+    ],
+  });
+  assert.match(again.facts.goal, /grain de peau/);
+  assert.match(again.facts.goal, /rides/);
+  assert.doesNotMatch(again.reply || "", /Quel est votre objectif/);
+});
+
+test("une phrase technique du modèle est remplacée par l'orientation experte", () => {
+  const steered = advanceProspectTurn({
+    text: "Vous utilisez quel appareil pour les pores ?",
+    previousSeya: "Bonjour.",
+    policy: policyFromCenter(demoCenter()),
+    draft: "Cette information n'est pas dans la fiche du centre.",
+    offer: "Soin visage",
+    firstName: "Camille",
+  });
+  assert.equal(steered.reply, TEAM_QUESTION_REPLY);
+  const conversation = { messages: [{ author: "seya", text: "Cette information n'est pas dans la fiche du centre." }] };
+  const reply = applySteeredTurn(conversation, "Cette information n'est pas dans la fiche du centre.", steered);
+  assert.equal(reply, TEAM_QUESTION_REPLY);
 });
 
 test("le parcours WhatsApp et la cloche lisent la même intervention", () => {

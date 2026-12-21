@@ -36,7 +36,7 @@ const {
   sendCallbackHandoff,
 } = require("./center-notify");
 const { TEMPLATE_ROLE_ORDER, templateSlotRoles } = require("./template-slots");
-const { withoutTeamQuestion } = require("./center-knowledge");
+const { commercialProspectReply, withoutTeamQuestion } = require("./center-knowledge");
 const { prospectText } = require("./vocabulary");
 const {
   graphFailure,
@@ -1678,6 +1678,7 @@ async function handleIncoming(
     status: next.crmStatus || context.status || "",
     firstName: next.firstName,
     offer: next.qualification?.need || next.treatment || "",
+    history: next.messages,
     ...prospectFlags,
   });
   if (earlySteer.blockBooking) {
@@ -2049,9 +2050,9 @@ async function handleIncoming(
 
   if (
     !wantedSlot &&
-    next.status === "À recontacter" &&
     next.bookingState?.pendingQuestion === "callback" &&
-    existing.bookingState?.pendingQuestion !== "callback"
+    next.teamNotes?.handedOffAt &&
+    next.teamHandoff?.status !== "sent"
   ) {
     Object.assign(next, await sendCallbackHandoff({ center, seya, conversation: next }));
     if (next.callbackRecorded === false) {
@@ -2101,6 +2102,7 @@ async function handleIncoming(
     status: next.crmStatus || context.status || "",
     firstName: next.firstName,
     offer: next.qualification?.need || next.treatment || "",
+    history: next.messages,
     bookingOpen: Boolean(
       (next.proposedSlots || []).length ||
       next.bookingState?.pendingQuestion ||
@@ -2112,7 +2114,7 @@ async function handleIncoming(
       || Boolean(next.quoteSheet)
       || next.v2Memory?.negotiationOpen === true,
   });
-  draftedReply = applySteeredTurn(next, draftedReply, steered);
+  draftedReply = commercialProspectReply(applySteeredTurn(next, draftedReply, steered));
   if (steered.blockBooking || steered.silence) {
     followUps.length = 0;
     result.shouldBook = null;
@@ -2185,7 +2187,7 @@ async function handleIncoming(
       next.prospectFacts = { ...(next.prospectFacts || {}), handoffMailed: true };
     }
     if (!asked?.sent) {
-      draftedReply = withoutTeamQuestion(draftedReply);
+      draftedReply = commercialProspectReply(withoutTeamQuestion(draftedReply));
       const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
       if (seyaIndex >= 0) {
         next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };

@@ -47,6 +47,7 @@ const {
   isNearDuplicate,
   resolvePricePolicy,
 } = require("./price");
+const { goalsFrom } = require("./prospect-turn");
 const {
   asksOtherDay,
   isRereadAsk,
@@ -681,6 +682,7 @@ function polishPrompt({
     "Tu réponds au dernier message, dans ce contexte. Interdit de reposer une question déjà traitée. Interdit de recoller le dernier message Seya.",
     "Un objectif esthétique n’est pas une information de santé : rides, ridules, relâchement, taches, éclat (visage) ; kilos, ventre, graisses, cellulite, silhouette (minceur) ; zones, poils, pilosité (laser). Tu t’en sers pour qualifier le besoin et tu poursuis la mission. Interdit de transférer à l’équipe, de parler de contre-indication ou de « vérifier sa situation » pour ça. Seule une vraie information de santé (grossesse en cours, traitement médical, maladie, pacemaker…) suit les consignes santé de la fiche du soin, sans diagnostic ni verdict de compatibilité. Tu ne poses une question de santé que si elle figure dans la fiche du soin de CE centre.",
     "Tu présentes uniquement l’offre, le prix, la durée et les modalités enregistrés pour CE centre et CE soin. Si une information manque, tu ne la prends jamais d’un autre centre et tu ne l’inventes pas.",
+    "Si une information manque, tu restes commerciale : « Notre experte pourra vous renseigner plus précisément sur ce point et vous conseiller en fonction de vos besoins. » Interdit de dire qu’une information n’est pas dans la fiche, dans les réglages, ou indisponible. Interdit de parler de Bookea, de la fiche ou des réglages. Tu relis tout le fil, tu gardes tous les besoins déjà dits, et tu ne reposes jamais une question déjà répondue. Une seule question par message.",
     "Les fiches du centre et des soins sont ta base de connaissances, pas un texte à réciter. Tu choisis seulement l’information utile à sa question et à l’étape en cours, et tu la reformules en phrases courtes. Interdit de recopier une fiche, d’énumérer tous les appareils sans nécessité, ou de citer une consigne interne, un réglage ou un nom de champ.",
     "Les faits restent exacts au mot près : prix, conditions de l’offre, durée, adresse, caractéristiques des prestations. Si une information manque ou se contredit, tu ne l’inventes pas et tu ne choisis pas entre deux versions. Tu ne mélanges jamais minceur, laser et visage.",
     "Si on te demande les appareils pour une zone, tu cites seulement ceux de CE centre utiles à cette zone, avec leur rôle en quelques mots et sans promesse de résultat. Tu ne reposes pas une question de rendez-vous ou de rappel que tu viens de poser ou à laquelle elle a déjà répondu.",
@@ -758,11 +760,25 @@ function threadContext(conversation, text, thread) {
   const qualification = conversation?.qualification || {};
   const state = conversation?.bookingState || {};
   const previousSeya = previousSeyaText(conversation);
+  const statedGoals = [];
+  for (const item of conversation?.messages || []) {
+    if (item.author !== "lead") {
+      continue;
+    }
+    for (const goal of goalsFrom(item.text)) {
+      if (!statedGoals.includes(goal)) {
+        statedGoals.push(goal);
+      }
+    }
+  }
   const known = [
     understood.need || qualification.need
       ? `soin ${understood.need || qualification.need}`
       : "",
     qualification.zone ? `zone ${qualification.zone}` : "",
+    conversation?.prospectFacts?.goal ? `besoins ${conversation.prospectFacts.goal}` : "",
+    conversation?.prospectFacts?.zone ? `zone ${conversation.prospectFacts.zone}` : "",
+    statedGoals.length ? `besoins déjà dits : ${statedGoals.join(", ")}` : "",
     state.weekHalf === "end"
       ? "fin de semaine"
       : state.weekHalf === "start"

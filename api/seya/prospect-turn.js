@@ -1,5 +1,5 @@
 const { canSeyaSetCrmStatus } = require("./crm-sync");
-const { TEAM_QUESTION_REPLY } = require("./center-knowledge");
+const { TEAM_QUESTION_MARK, TEAM_QUESTION_REPLY, commercialProspectReply } = require("./center-knowledge");
 const { coverageSentence, hoursFact, practicalInfo } = require("./center-facts");
 const { CATCHMENT_RADIUS_KM, travelFromText } = require("./catchment");
 const { pushesBooking, withLeadPause } = require("./lead-pause");
@@ -131,21 +131,76 @@ function zoneFrom(text) {
   return ZONES.find((zone) => value.includes(zone)) || "";
 }
 
-function goalFrom(text) {
+const GOAL_RULES = [
+  [/perdre (du |de la |des |le |la )?(poids|ventre|kilos?|cm|centimetres?)|perte de poids|maigrir|mincir/, "perte de poids"],
+  [/raffermir/, "raffermir"],
+  [/cellulite/, "cellulite"],
+  [/minceur/, "minceur"],
+  [/grain de peau/, "grain de peau"],
+  [/points? noirs?/, "points noirs"],
+  [/boutons?|\bacne\b/, "boutons"],
+  [/rides?|ridules?/, "rides"],
+  [/taches?/, "taches"],
+  [/relachement/, "relâchement"],
+  [/\beclat\b/, "éclat"],
+  [/cernes?/, "cernes"],
+  [/pilosite|\bpoils?\b|epilation/, "pilosité"],
+];
+
+function goalsFrom(text) {
   const value = plain(text);
-  if (/perdre du poids|perte de poids|maigrir|mincir/.test(value)) {
-    return "perte de poids";
+  return GOAL_RULES.filter(([pattern]) => pattern.test(value)).map(([, label]) => label);
+}
+
+function mergeGoals(current, incoming) {
+  const seen = new Set();
+  const next = [];
+  for (const item of [...String(current || "").split(","), ...(incoming || [])]) {
+    const value = String(item || "").trim();
+    if (!value) {
+      continue;
+    }
+    const key = plain(value);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    next.push(value);
   }
-  if (/raffermir/.test(value)) {
-    return "raffermir";
+  return next.join(", ");
+}
+
+function goalFrom(text) {
+  return mergeGoals("", goalsFrom(text));
+}
+
+function learnLeadText(facts, text) {
+  const zone = zoneFrom(text);
+  const goals = goalsFrom(text);
+  const tried = triedFrom(text);
+  if (zone) {
+    facts.zone = zone;
   }
-  if (/cellulite/.test(value)) {
-    return "cellulite";
+  if (goals.length) {
+    facts.goal = mergeGoals(facts.goal, goals);
   }
-  if (/minceur/.test(value)) {
-    return "minceur";
+  if (tried) {
+    facts.tried = tried;
   }
-  return "";
+}
+
+function learnHistory(facts, history) {
+  for (const item of history || []) {
+    if (item?.author === "lead") {
+      learnLeadText(facts, item.text);
+    }
+  }
+}
+
+function statedNeeds(history) {
+  const facts = { zone: "", goal: "" };
+  learnHistory(facts, history);
+  return facts;
 }
 
 function triedFrom(text) {
@@ -292,13 +347,14 @@ function handoffFor(facts, policy, offer, firstName) {
   if (!missingTopics(facts, policy, offer).length) {
     return null;
   }
-  const first = !facts.handoffAttempted;
+  return commercialHandoff(facts, firstName);
+}
+
+function commercialHandoff(facts, firstName) {
   facts.handoffKey = "intervention";
   facts.handoffAttempted = true;
   return {
-    reply: first
-      ? TEAM_QUESTION_REPLY
-      : "Cette information n'est pas dans la fiche. L'équipe a déjà le résumé.",
+    reply: TEAM_QUESTION_REPLY,
     handoff: {
       key: "intervention",
       summary: prospectSummary(firstName, facts, true),
@@ -343,6 +399,7 @@ function advanceProspectTurn(input = {}) {
   const status = input.status || "";
   const firstName = input.firstName || "";
   const facts = emptyFacts(input.facts);
+  learnHistory(facts, input.history);
   const beforeKm = facts.km;
   const beforeTried = facts.tried;
   const where = asksWhere(text);
@@ -374,15 +431,7 @@ function advanceProspectTurn(input = {}) {
   const zone = zoneFrom(text);
   const goal = goalFrom(text);
   const tried = triedFrom(text);
-  if (zone) {
-    facts.zone = zone;
-  }
-  if (goal) {
-    facts.goal = goal;
-  }
-  if (tried) {
-    facts.tried = tried;
-  }
+  learnLeadText(facts, text);
 
   if (where) {
     facts.askedAddress = true;
@@ -462,7 +511,11 @@ function advanceProspectTurn(input = {}) {
     return pack(facts, { reply: travelQuestion(facts, policy) }, status, text);
   }
 
-  if (zone && !facts.goal && !facts.promptedGoal) {
+  if (callbackAccepted(text, previous)) {
+    return pack(facts, { reply: null }, status, text);
+  }
+
+  if (zone && !facts.goal && !facts.promptedGoal && !asksQuestion(text)) {
     facts.promptedGoal = true;
     return pack(facts, { reply: "Quel est votre objectif ?" }, status, text);
   }
@@ -472,10 +525,6 @@ function advanceProspectTurn(input = {}) {
   }
   if (tried && beforeTried !== facts.tried) {
     return pack(facts, { reply: "Je note que plusieurs régimes n'ont pas donné de résultat." }, status, text);
-  }
-
-  if (callbackAccepted(text, previous)) {
-    return pack(facts, { reply: null }, status, text);
   }
 
   const keepOpen = input.bookingOpen === true || input.commercialOpen === true;
@@ -495,7 +544,7 @@ function advanceProspectTurn(input = {}) {
       facts.promptedZone = true;
       return pack(facts, { reply: "Quelle zone souhaitez-vous travailler en priorité ?" }, status, text);
     }
-    if (!facts.goal && facts.zone && !facts.promptedGoal) {
+    if (!facts.goal && facts.zone && !facts.promptedGoal && !callbackAccepted(text, previous)) {
       facts.promptedGoal = true;
       return pack(facts, { reply: "Quel est votre objectif ?" }, status, text);
     }
@@ -536,11 +585,8 @@ function advanceProspectTurn(input = {}) {
     return pack(facts, { reply: `Nous sommes au ${policy.address}.` }, status, text);
   }
   if (invented) {
-    const handed = handoffFor(facts, policy, offer, firstName);
-    if (handed) {
-      return pack(facts, handed, status, text);
-    }
-    return pack(facts, { reply: "Cette information n'est pas dans la fiche du centre." }, status, text);
+    const handed = handoffFor(facts, policy, offer, firstName) || commercialHandoff(facts, firstName);
+    return pack(facts, handed, status, text);
   }
   if (/verifier|aupres de l'equipe|n'ai pas l'adresse|vais demander/.test(plain(draft))) {
     const sentence = coverageSentence(policy);
@@ -565,6 +611,9 @@ function advanceProspectTurn(input = {}) {
       return pack(facts, { reply: "Je note votre message." }, status, text);
     }
     return pack(facts, { reply: travelQuestion(facts, policy) }, status, text);
+  }
+  if (commercialProspectReply(draft) === TEAM_QUESTION_REPLY && draft && commercialProspectReply(draft) !== String(draft).trim()) {
+    return pack(facts, commercialHandoff(facts, firstName), status, text);
   }
   return pack(facts, { reply: null }, status, text);
 }
@@ -613,7 +662,7 @@ function applySteeredTurn(conversation, draftedReply, steered) {
   if (steered.silence) {
     conversation.messages = dropDraft(conversation.messages, draftedReply);
   } else if (steered.reply) {
-    conversation.messages = writeReply(conversation.messages, steered.reply);
+    conversation.messages = writeReply(conversation.messages, commercialProspectReply(steered.reply));
   }
   if (steered.clearPause) {
     conversation.leadPause = null;
@@ -638,7 +687,7 @@ function applySteeredTurn(conversation, draftedReply, steered) {
     };
   } else if (
     conversation.teamNotes?.question?.status === "pending" &&
-    (steered.silence || (steered.reply && !String(steered.reply).includes("Je transmets votre question")))
+    (steered.silence || (steered.reply && !String(steered.reply).includes(TEAM_QUESTION_MARK) && !String(steered.reply).includes("Je transmets votre question")))
   ) {
     const notes = { ...conversation.teamNotes };
     delete notes.question;
@@ -647,7 +696,7 @@ function applySteeredTurn(conversation, draftedReply, steered) {
   if (conversation.v2Memory) {
     conversation.v2Memory = applyMemoryPatch(conversation.v2Memory, memoryFromFacts(steered.facts));
   }
-  return steered.silence ? "" : steered.reply || draftedReply;
+  return steered.silence ? "" : commercialProspectReply(steered.reply || draftedReply);
 }
 
 function pendingQuestionToSend(existing, next) {
@@ -759,7 +808,9 @@ module.exports = {
   advanceProspectTurn,
   applyProspectStatus,
   applySteeredTurn,
+  goalsFrom,
   pendingQuestionToSend,
   prospectSummary,
+  statedNeeds,
   syncHandoffRecord,
 };
