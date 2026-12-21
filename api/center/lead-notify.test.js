@@ -358,6 +358,79 @@ test("Ajout manuel : membre du centre → un e-mail ; sans session ou fiche anci
   assert.match(brevoCalls[0].textContent, /Offre demandée : Soin visage/);
 });
 
+test("Ajout manuel : Seya activée programme le premier message, même hors notification e-mail", async () => {
+  freshDb();
+  mockBrevo();
+  db.auth = {
+    getUser: async (token) => ({
+      data: { user: token === "member-token" ? { id: "profile-clermont" } : null },
+      error: null,
+    }),
+  };
+  db.tables.center_members = [
+    { center_id: "center-clermont", profile_id: "profile-clermont", is_active: true },
+  ];
+  db.tables.bookea_admins = [];
+  const clermont = db.tables.centers.find((center) => center.id === "center-clermont");
+  clermont.settings = {
+    seya: {
+      whatsappAgentEnabled: true,
+      autoMessageOnNewLead: true,
+      conversations: [],
+    },
+    seyaQuota: { conversationLimit: 50 },
+    leadNotify: { enabled: false, emails: [] },
+  };
+  db.tables.leads = [
+    {
+      id: "manual-seya",
+      center_id: "center-clermont",
+      created_at: new Date().toISOString(),
+      clients: { first_name: "Lina", last_name: "Morel", phone: "0611223344", email: "" },
+      campaigns: { name: "Soin minceur" },
+      services: { name: "Soin minceur" },
+    },
+  ];
+
+  const created = await callManual({ action: "lead", leadId: "manual-seya" }, "member-token");
+  assert.equal(created.statusCode, 200);
+  assert.equal(created.body.sent, false);
+  assert.equal(created.body.whatsapp.skipped, "scheduled");
+  const queued = clermont.settings.seya.conversations[0];
+  assert.equal(queued.leadId, "manual-seya");
+  assert.equal(queued.status, "À envoyer");
+  assert.ok(queued.welcomeSendAt);
+  assert.equal(brevoCalls.length, 0);
+});
+
+test("Ajout manuel : Seya coupée, aucun premier message", async () => {
+  freshDb();
+  mockBrevo();
+  db.auth = {
+    getUser: async (token) => ({
+      data: { user: token === "member-token" ? { id: "profile-clermont" } : null },
+      error: null,
+    }),
+  };
+  db.tables.center_members = [
+    { center_id: "center-clermont", profile_id: "profile-clermont", is_active: true },
+  ];
+  db.tables.bookea_admins = [];
+  db.tables.leads = [
+    {
+      id: "manual-off",
+      center_id: "center-clermont",
+      created_at: new Date().toISOString(),
+      clients: { first_name: "Lina", phone: "0611223344" },
+    },
+  ];
+
+  const created = await callManual({ action: "lead", leadId: "manual-off" }, "member-token");
+  assert.equal(created.statusCode, 200);
+  assert.equal(created.body.whatsapp.skipped, "disabled");
+  assert.equal((db.tables.centers.find((center) => center.id === "center-clermont").settings.seya.conversations || []).length, 0);
+});
+
 test("Allowlist : Chambly seulement pour l’instant", () => {
   assert.equal(leadNotifyAllowed(CHAMBLY), true);
   assert.equal(leadNotifyAllowed({ slug: "jfg-clinique-chambly" }), true);

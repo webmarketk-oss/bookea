@@ -129,7 +129,37 @@ async function notifyManualLead(supabase, req, res, payload) {
       offer: relationObject(lead.campaigns)?.name || relationObject(lead.services)?.name || "",
     },
   });
-  return res.status(200).json({ ok: true, sent: result.sent, reason: result.reason });
+  const whatsapp = await scheduleManualWelcome(supabase, center, lead, client);
+  return res.status(200).json({
+    ok: true,
+    sent: result.sent,
+    reason: result.reason,
+    whatsapp,
+  });
+}
+
+async function scheduleManualWelcome(supabase, center, lead, client) {
+  const phone = String(client?.phone || "").trim();
+  if (!center?.id) {
+    return { sent: false, skipped: "unknown_center" };
+  }
+  if (!phone) {
+    return { sent: false, skipped: "no_phone" };
+  }
+  try {
+    const { welcomeNewLead } = require("../seya/welcome");
+    return await welcomeNewLead(supabase, center, {
+      leadId: lead.id,
+      firstName: client.first_name,
+      lastName: client.last_name,
+      phone,
+      treatment: relationObject(lead.services)?.name || "",
+      campaign: relationObject(lead.campaigns)?.name || "",
+    });
+  } catch (error) {
+    console.error("[center/lead-notify] seya welcome", error);
+    return { sent: false, skipped: "welcome_failed" };
+  }
 }
 
 module.exports = async function handler(req, res) {

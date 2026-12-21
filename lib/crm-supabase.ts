@@ -1305,7 +1305,7 @@ async function createCrmLeadRecord(input: NewCrmLeadInput) {
     });
   }
   if (!input.skipNotify) {
-    void requestNewLeadNotification(supabase, lead.id);
+    await requestNewLeadNotification(supabase, lead.id);
   }
   if (input.skipReload) {
     return {
@@ -1334,7 +1334,7 @@ async function createCrmLeadRecord(input: NewCrmLeadInput) {
   };
 }
 
-// L’e-mail « Nouveau prospect » part côté serveur ; un échec ne doit jamais bloquer la création.
+// L’e-mail « Nouveau prospect » et l’accueil Seya partent côté serveur ; un échec ne doit jamais bloquer la création.
 async function requestNewLeadNotification(supabase: SupabaseClient, leadId: string) {
   try {
     const {
