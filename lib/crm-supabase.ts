@@ -674,11 +674,14 @@ export async function loadLeadIdentities(centerId: string) {
     id: string;
     created_at: string;
     status: string | null;
-    clients: { phone?: string | null; email?: string | null } | { phone?: string | null; email?: string | null }[] | null;
+    clients:
+      | { first_name?: string | null; last_name?: string | null; phone?: string | null; email?: string | null }
+      | { first_name?: string | null; last_name?: string | null; phone?: string | null; email?: string | null }[]
+      | null;
   }>((start, end) =>
     supabase
       .from("leads")
-      .select("id,created_at,status,clients(phone,email)")
+      .select("id,created_at,status,clients(first_name,last_name,phone,email)")
       .eq("center_id", centerId)
       .order("id", { ascending: true })
       .range(start, end) as PromiseLike<{
@@ -686,7 +689,10 @@ export async function loadLeadIdentities(centerId: string) {
         id: string;
         created_at: string;
         status: string | null;
-        clients: { phone?: string | null; email?: string | null } | { phone?: string | null; email?: string | null }[] | null;
+        clients:
+          | { first_name?: string | null; last_name?: string | null; phone?: string | null; email?: string | null }
+          | { first_name?: string | null; last_name?: string | null; phone?: string | null; email?: string | null }[]
+          | null;
       }> | null;
       error: { message: string } | null;
     }>,
@@ -695,9 +701,12 @@ export async function loadLeadIdentities(centerId: string) {
     const client = Array.isArray(row.clients) ? row.clients[0] : row.clients;
     return {
       id: row.id,
+      firstName: client?.first_name || "",
+      lastName: client?.last_name || "",
       phone: client?.phone || "",
       email: client?.email || "",
       createdAt: row.created_at,
+      createdDate: String(row.created_at || "").slice(0, 10),
       status: row.status || "",
     };
   });

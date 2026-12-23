@@ -17,7 +17,104 @@ function normalizePriceDisclosure(raw) {
 }
 
 function asksPrice(text) {
-  return /prix|tarif|combien|coute|\bcout\b/.test(plain(text));
+  const value = plain(text);
+  if (
+    /en fonction des tarifs|selon (?:les |vos )?tarifs|en fonction du prix|selon le prix/.test(value) &&
+    !/combien|quel(?:le)?s? (?:est|sont) (?:le |les |la )?(?:prix|tarif)|c'?est combien|prix pour|tarif pour|prix d|tarif d/.test(value)
+  ) {
+    return false;
+  }
+  return /prix|tarif|combien|coute|\bcout\b/.test(value);
+}
+
+const ZONE_PATTERNS = [
+  ["demi-jambes", /demi[- ]?jambes?|demies?[- ]?jambes?/],
+  ["trois-quarts jambes", /trois[- ]quarts? (?:des |de )?jambes?|3\s*\/\s*4 (?:des |de )?jambes?/],
+  ["jambes entières", /jambes? entieres?|jambes? completes?/],
+  ["aisselles", /aisselles?|dessous de bras/],
+  ["maillot intégral", /maillot[- ]integral|integrale? (?:du |de mon |le )?maillot/],
+  ["maillot brésilien", /maillot[- ]bresilien|bresilien/],
+  ["maillot", /maillot/],
+  ["jambes", /(?:^|[^a-z])jambes?(?=$|[^a-z])/],
+  ["bras", /(?:^|[^a-z])bras(?=$|[^a-z])/],
+  ["dos", /(?:^|[^a-z])dos(?=$|[^a-z])/],
+  ["ventre", /(?:^|[^a-z])ventre(?=$|[^a-z])/],
+  ["visage", /(?:^|[^a-z])visage(?=$|[^a-z])/],
+  ["lèvre", /levres?|moustache/],
+  ["menton", /menton/],
+  ["torse", /torse|pectoraux/],
+  ["fesses", /fesses|sillon/],
+];
+
+function leadContext(history) {
+  return (Array.isArray(history) ? history : [])
+    .filter((item) => {
+      const author = String(item?.author || item?.role || "").toLowerCase();
+      return !author || author === "lead" || author === "user" || author === "prospect";
+    })
+    .map((item) => String(item?.text || item?.content || ""))
+    .join(" ");
+}
+
+function askedZones(text) {
+  const value = ` ${plain(text)} `;
+  const found = [];
+  for (const [label, pattern] of ZONE_PATTERNS) {
+    if (pattern.test(value) && !found.includes(label)) {
+      found.push(label);
+    }
+  }
+  if (found.includes("demi-jambes") || found.includes("jambes entières") || found.includes("trois-quarts jambes")) {
+    return found.filter((item) => item !== "jambes");
+  }
+  if (found.includes("maillot intégral") || found.includes("maillot brésilien")) {
+    return found.filter((item) => item !== "maillot");
+  }
+  return found;
+}
+
+function isLaserCare(policy, offer, text) {
+  const brief = byName(policy?.briefs || [], offer);
+  const service = byName(policy?.services || [], offer);
+  const blob = plain(`${offer || ""} ${text || ""} ${brief?.name || ""} ${service?.name || ""}`);
+  return /epilation|laser/.test(blob);
+}
+
+function zoneGridLines(policy, offer, zones) {
+  const { parseZoneGrid } = require("../laser-zone-price");
+  const briefs = policy?.briefs || [];
+  const brief = byName(briefs, offer) || (briefs.length === 1 ? briefs[0] : null);
+  const sources = [
+    brief?.brief,
+    brief?.pricing?.package,
+    brief?.pricing?.session,
+    ...(briefs.map((item) => item.brief)),
+    policy?.centerInstructions,
+  ];
+  const entries = [];
+  for (const source of sources) {
+    for (const entry of parseZoneGrid(source)) {
+      if (!entries.some((item) => item.key === entry.key && item.amount === entry.amount)) {
+        entries.push(entry);
+      }
+    }
+  }
+  if (!entries.length || !zones.length) {
+    return [];
+  }
+  const lines = [];
+  for (const zone of zones) {
+    const needle = plain(zone);
+    const match = entries.find((entry) => entry.key.includes(needle) || needle.includes(entry.key));
+    if (match && match.amount != null) {
+      lines.push(`${match.label} : ${match.amount} €`);
+    }
+  }
+  return lines;
+}
+
+function genericLaserService(entry) {
+  return entry?.kind === "service" && /epilation|laser/.test(plain(entry.line)) && !askedZones(entry.line).length;
 }
 
 function asksPackagePrice(text) {
@@ -182,27 +279,33 @@ function briefForCatalog(policy, offer) {
   return byName(policy?.briefs || [], offer);
 }
 
-function selectPriceLines({ policy, offer, text }) {
+function selectPriceLines({ policy, offer, text, context }) {
   const disclosure = normalizePriceDisclosure(policy?.priceDisclosure);
   const mode = effectiveMode(disclosure, policy?.centerInstructions);
+  const hay = `${context || ""} ${text || ""}`.trim();
+  const zones = askedZones(hay);
+  const laser = isLaserCare(policy, offer, hay);
+  const zoneLines = zoneGridLines(policy, offer, zones);
   const several = namedCares(policy, text);
   if (several.length > 1) {
     const lines = [];
     for (const name of several) {
       const entries = catalog(policy, name);
-      const line = entries.find((item) => item.kind === "service")
+      const line = entries.find((item) => item.kind === "service" && !genericLaserService(item) && !(zones.length && isLaserCare(policy, name, hay)))
         || entries.find((item) => item.kind === "bilan" || item.kind === "discovery" || item.kind === "session");
-      if (line && !lines.includes(line.line)) {
+      if (line && !genericLaserService(line) && !lines.includes(line.line)) {
         lines.push(line.line);
       }
     }
+    const safeLines = zones.length && zoneLines.length ? zoneLines : lines;
     return {
       mode,
-      lines,
+      lines: safeLines,
       withheld: [],
       explicitPackage: false,
       discoveryOffer: false,
       nextQuestion: nextQuestion(policy, text, offer),
+      zones,
     };
   }
   const chosenOffer = offerForTurn(policy, offer, text);
@@ -262,13 +365,31 @@ function selectPriceLines({ policy, offer, text }) {
   if (withholdPackage && !explicitCure) {
     chosen = chosen.filter((item) => item.kind !== "package");
   }
+  if (zones.length && zoneLines.length) {
+    chosen = zoneLines.map((line) => ({ kind: "zone", line }));
+  } else if (zones.length && (laser || zoneLines.length)) {
+    chosen = chosen.filter((item) => !genericLaserService(item) && item.kind !== "service");
+    chosen = chosen.filter((item) => askedZones(item.line).some((zone) => zones.includes(zone)));
+  } else if (laser && !zones.length && !explicitBilan && !explicitDiscovery && !discovery) {
+    const sessionPolicy = String(brief?.pricing?.sessionPolicy || "").trim();
+    if (sessionPolicy === "after_bilan" || sessionPolicy === "callback") {
+      chosen = chosen.filter((item) => !genericLaserService(item) && item.kind !== "session");
+      if (!chosen.length) {
+        chosen = entries.filter((item) => item.kind === "bilan" || item.kind === "discovery");
+      }
+    }
+  }
+  const question = zones.length && !chosen.length
+    ? ""
+    : nextQuestion(policy, text, chosenOffer);
   return {
     mode,
     lines: chosen.map((item) => item.line),
     withheld: entries.filter((item) => !chosen.includes(item)).map((item) => item.line),
     explicitPackage: explicitCure,
     discoveryOffer: discovery,
-    nextQuestion: nextQuestion(policy, text, chosenOffer),
+    nextQuestion: question,
+    zones,
   };
 }
 
@@ -278,7 +399,7 @@ function recordedPriceLines(policy, offer) {
 
 function speakPrices(lines) {
   if (!lines?.length) {
-    return "Le tarif de cette offre n'est pas encore enregistré. Je le vérifie auprès de l'équipe.";
+    return "Notre experte pourra vous renseigner plus précisément sur ce point et vous conseiller en fonction de vos besoins.";
   }
   return lines
     .map((line) => {
@@ -288,11 +409,13 @@ function speakPrices(lines) {
         return `${line}.`;
       }
       const name = String(label || "tarif").toLowerCase();
-      const article = /^(séance|seance|cure)/i.test(name) ? "La" : "Le";
+      const article = /^(séance|seance|cure)/i.test(name) ? "La" : /^[aeiouyàâéèêëîïôùû]/i.test(name) ? "L'" : "Le";
+      const spokenName = article === "L'" ? `${article}${name}` : `${article} ${name}`;
       if (/offert|offerte|gratuit/i.test(value)) {
-        return `${article} ${name} est ${value} et sans engagement.`;
+        const offered = /^(séance|seance)/i.test(name) ? value.replace(/offert\b/i, "offerte") : value;
+        return `${spokenName} est ${offered} et sans engagement.`;
       }
-      return `${article} tarif ${article === "La" ? "de la" : "du"} ${name} est de ${value}.`;
+      return `${spokenName} est à ${value}.`;
     })
     .join(" ");
 }
@@ -327,6 +450,8 @@ function draftKeepsSelectedPrices(draft, plan) {
 
 module.exports = {
   MODES,
+  askedZones,
+  leadContext,
   asksAmbiguousTariffs,
   asksBilanPrice,
   asksDiscoveryPrice,
@@ -336,6 +461,7 @@ module.exports = {
   asksSessionPrice,
   draftKeepsSelectedPrices,
   isDiscoveryOffer,
+  isLaserCare,
   normalizePriceDisclosure,
   recordedPriceLines,
   selectPriceLines,

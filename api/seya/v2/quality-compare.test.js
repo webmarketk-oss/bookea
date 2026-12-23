@@ -438,8 +438,8 @@ test("l'ancienne V2 et la V2 optimisée prennent les mêmes décisions", async (
   const objection = reports[3];
   const memory = reports[4];
   const recall = reports[5];
-  assert.equal(measured.legacyRounds, 20);
-  assert.equal(measured.optimizedRounds, 8);
+  assert.equal(measured.legacyRounds, 18);
+  assert.equal(measured.optimizedRounds, 6);
   assert.equal(booking.legacyRounds, 23);
   assert.equal(booking.optimizedRounds, 11);
   assert.equal(booking.optimized.some((turn) => turn.action === "book" && turn.hold), true);

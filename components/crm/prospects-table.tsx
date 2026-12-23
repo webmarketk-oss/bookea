@@ -16,7 +16,7 @@ import {
   DEPOSIT_REMINDER_LABELS,
   toDatetimeLocalValue,
 } from "@/lib/crm-deposit";
-import { isOpenReminderDue, toDateOnlyIso } from "@/lib/crm-stats";
+import { compareDueFollowUp, isOpenReminderDue, toDateOnlyIso, todayIso } from "@/lib/crm-stats";
 import { QuoteGlance } from "@/components/crm/quote-follow-up-dialog";
 import { WhatsAppConversationLink } from "@/components/crm/whatsapp-conversation-link";
 import { loadCrmLeadHistory } from "@/lib/crm-supabase";
@@ -189,27 +189,13 @@ export default function ProspectsTable({
   const sortedLeads = leads
     .map((lead, index) => ({ lead, index }))
     .sort((current, next) => {
-      if (sortBy === "followup") {
-        if (usingRemote) {
-          return current.index - next.index;
-        }
-        const today = new Date().toISOString().slice(0, 10);
-        const currentDue = Boolean(
-          current.lead.reminderDate && current.lead.reminderDate <= today,
-        );
-        const nextDue = Boolean(
-          next.lead.reminderDate && next.lead.reminderDate <= today,
-        );
-        if (currentDue !== nextDue) {
-          return currentDue ? -1 : 1;
-        }
-        if (currentDue && nextDue) {
-          const dueDiff = String(current.lead.reminderDate).localeCompare(
-            String(next.lead.reminderDate),
-          );
-          if (dueDiff !== 0) {
-            return dueDiff;
-          }
+      if (usingRemote && sortBy === "followup") {
+        return current.index - next.index;
+      }
+      if (!usingRemote) {
+        const dueDiff = compareDueFollowUp(current.lead, next.lead, todayIso());
+        if (dueDiff !== 0) {
+          return dueDiff;
         }
       }
       const stamp = sortBy === "updated" ? leadUpdatedStamp : leadCreatedStamp;

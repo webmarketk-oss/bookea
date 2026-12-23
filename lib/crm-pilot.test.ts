@@ -17,6 +17,7 @@ const {
   createdFloorForStatus,
   crmPilotNeedsFull,
   crmPilotServerFilters,
+  crmProspectListSort,
   expandCrmStatuses,
   leadStaysOnStatusPage,
   quickCreatedRange,
@@ -69,6 +70,9 @@ describe("pagination CRM pilote", () => {
     assert.ok(follow?.includes("Message WhatsApp envoyé"));
     assert.equal(createdFloorForStatus("À relancer", "2026-12-15"), "2026-10-01");
     assert.equal(createdFloorForStatus("Nouveau", "2026-12-15"), null);
+    assert.equal(crmProspectListSort({ status: "Tous", sortBy: "created" }), "followup");
+    assert.equal(crmProspectListSort({ status: "À relancer", sortBy: "created" }), "followup");
+    assert.equal(crmProspectListSort({ status: "Tous", sortBy: "updated" }), "updated");
     assert.deepEqual(quickCreatedRange("Aujourd'hui", "2026-12-15"), {
       from: "2026-12-15",
       to: "2026-12-15",

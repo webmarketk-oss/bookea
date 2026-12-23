@@ -20,7 +20,9 @@ const {
   isLeadAcompteReceivedOn,
   isLeadRdvTakenBetween,
   isLeadRdvTakenOn,
+  isDueFollowUpLead,
   isOpenReminderDue,
+  compareDueFollowUp,
   monthEndIso,
   statusAfterDeletedStatus,
 } = await import("./crm-stats.ts");
@@ -209,6 +211,49 @@ describe("crm-stats relances dues", () => {
         "2026-03-15",
       ),
       false,
+    );
+  });
+
+  it("remonte les relances dues hors statuts clos, les plus anciennes d'abord", () => {
+    const today = "2026-03-15";
+    const overdue = lead({
+      id: "overdue",
+      status: "À relancer",
+      reminderDate: "2026-03-10",
+    });
+    const dueToday = lead({
+      id: "today",
+      status: "Message WhatsApp envoyé",
+      reminderDate: "2026-03-15",
+    });
+    const later = lead({
+      id: "later",
+      status: "À relancer",
+      reminderDate: "2026-03-20",
+    });
+    const closed = lead({
+      id: "closed",
+      status: "Prospect perdu",
+      reminderDate: "2026-03-01",
+    });
+    const fresh = lead({
+      id: "fresh",
+      status: "Nouveau",
+    });
+
+    assert.equal(isDueFollowUpLead(overdue, today), true);
+    assert.equal(isDueFollowUpLead(dueToday, today), true);
+    assert.equal(isDueFollowUpLead(later, today), false);
+    assert.equal(isDueFollowUpLead(closed, today), false);
+    assert.equal(isDueFollowUpLead(fresh, today), false);
+
+    const ordered = [fresh, later, dueToday, closed, overdue].sort((left, right) => {
+      const dueDiff = compareDueFollowUp(left, right, today);
+      return dueDiff !== 0 ? dueDiff : 0;
+    });
+    assert.deepEqual(
+      ordered.map((item) => item.id),
+      ["overdue", "today", "fresh", "later", "closed"],
     );
   });
 });

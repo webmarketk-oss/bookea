@@ -6,6 +6,7 @@ const { chooseModel, clearModelCache, modelUsesReasoning } = require("./models")
 const { hoursLine, policyFromCenter } = require("./policy");
 const { createResponse } = require("./responses");
 const { scriptedComplete } = require("./scripted-model");
+const { secureCommercialReply } = require("../commercial-guard");
 
 const WRITE_METHODS = new Set(["insert", "update", "delete", "upsert"]);
 
@@ -146,7 +147,13 @@ function v1Reply({ policy, seya, text, history, agenda, now, offer }) {
   const messages = result?.conversation?.messages || [];
   const last = [...messages].reverse().find((item) => item.author === "seya");
   return {
-    reply: String(last?.text || ""),
+    reply: secureCommercialReply({
+      reply: String(last?.text || ""),
+      policy,
+      offer,
+      text,
+      history,
+    }),
     ms: Date.now() - started,
     via: "v1",
   };
@@ -302,11 +309,20 @@ async function runTurn({ policy, seya, body, agenda, env }) {
   if (prospectKey) {
     writeLabMemory(policy.centerId, prospectKey, v2.memory || null);
   }
+  const safeV2Reply = secureCommercialReply({
+    reply: v2.reply,
+    policy: scenePolicy,
+    offer,
+    text,
+    history: v2History,
+    quote: v2.commercial?.quote || v2.memory?.quote || null,
+    advantages: v2.commercial?.quote?.advantages || v2.memory?.quote?.advantages || [],
+  });
   return {
     center: { id: policy.centerId, name: policy.centerName, mission: policy.mission },
     offer,
     v1,
-    v2: { ...v2, preview, modelError },
+    v2: { ...v2, reply: safeV2Reply, preview, modelError },
     slots: v2.slots || [],
     hold: v2.hold || null,
     memory: v2.memory || body.memory || null,

@@ -1,4 +1,4 @@
-const { speakPrices } = require("./price-talk");
+const { asksPrice, speakPrices } = require("./price-talk");
 const { CHECKING_REPLY, explicitSlotAccept } = require("./booking");
 
 function plain(text) {
@@ -131,7 +131,8 @@ function scriptedComplete({ input }) {
     return call("recover", { kind: /no show|no-show|pas venue|absente|absent/.test(value) ? "no_show" : "cancel" });
   }
   const commercialCue = /combien|prix|tarif|cher|plusieurs fois|paiement|seance offerte/;
-  if (commercialCue.test(value) && !done.negotiate) {
+  const quotesOpen = facts.negotiation?.quotesGranted === true || facts.negotiation?.commercialGranted === true || facts.negotiation?.enabled === true;
+  if (commercialCue.test(value) && !done.negotiate && quotesOpen) {
     const kind = /seance offerte/.test(value) ? "sessions" : /plusieurs fois|paiement/.test(value) ? "payment" : /cher/.test(value) ? "discount" : "none";
     return call("negotiate", { kind, percent: kind === "discount" ? 50 : 0, sessions: 1 });
   }
@@ -200,7 +201,7 @@ function scriptedComplete({ input }) {
       memoryPatch: { stage: "callback", handoff: true },
     });
   }
-  const asksTariff = /combien|prix|tarif|cher/.test(value);
+  const asksTariff = asksPrice(text) || /cher/.test(value);
   if (asksTariff) {
     parts.push(speakPrices(facts.prices));
     patch.questionsAsked.push("tarif");
@@ -228,7 +229,7 @@ function scriptedComplete({ input }) {
   } else if (done.negotiate?.reason === "paiement" && done.negotiate.quote?.payment) {
     parts.push(`Pour le règlement : ${done.negotiate.quote.payment}`);
   }
-  if (done.negotiate?.net != null && Number(done.negotiate.net) > 0) {
+  if (done.negotiate?.enabled && done.negotiate?.net != null && Number(done.negotiate.net) > 0) {
     parts.push(`Le montant net est de ${String(done.negotiate.net).replace(".", ",")} €.`);
   }
   if (done.negotiate?.installments?.label) {

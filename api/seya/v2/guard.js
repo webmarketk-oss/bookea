@@ -49,7 +49,9 @@ function concessionPercents(text) {
   return found;
 }
 
-function guardReply({ reply, policy, facts, slots, action, stopped, health, advantages }) {
+const { commercialGuard } = require("../commercial-guard");
+
+function guardReply({ reply, policy, facts, slots, action, stopped, health, advantages, offer, prospectText, history, selectedLines }) {
   const errors = [];
   const text = String(reply || "").trim();
   if (!text) {
@@ -67,6 +69,17 @@ function guardReply({ reply, policy, facts, slots, action, stopped, health, adva
   if (!policy?.canBook && /regarde un cr[eé]neau|proposer un cr[eé]neau|quel cr[eé]neau vous/i.test(text)) {
     errors.push("la mission du centre ne permet pas de proposer un créneau");
   }
+  const commercial = commercialGuard({
+    reply: text,
+    policy,
+    offer,
+    text: prospectText,
+    history,
+    selectedLines,
+    facts,
+    advantages,
+  });
+  errors.push(...commercial.errors);
   const allowed = new Set(allowedAmounts(facts));
   for (const amount of amountsIn(text)) {
     if (![...allowed].some((item) => Math.abs(item - amount) < 0.01)) {

@@ -582,6 +582,9 @@ function packageSentence(value) {
   if (text.length > 90) {
     return spokenDiscount(text);
   }
+  if (!/\d+\s*€/.test(text) && !/à partir|a partir|devis|sur demande/i.test(text)) {
+    return "";
+  }
   return `Nos cures commencent ${/à partir|a partir/i.test(text) ? text : `à partir de ${text}`}.`.replace(
     /à partir de à partir/i,
     "à partir",

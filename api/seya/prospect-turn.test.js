@@ -305,7 +305,7 @@ test("la conversation est répondue depuis la fiche, sans créneau ni promesse",
   const { replies, turns } = replay(policy);
   assert.match(replies[0], /zone/i);
   assert.match(replies[1], /objectif/i);
-  assert.doesNotMatch(replies[1], /ventre/i);
+  assert.match(replies[1], /ventre/i);
   assert.match(replies[2], /distance/i);
   assert.match(replies[3], /Valbonne/);
   assert.match(replies[3], /80/);

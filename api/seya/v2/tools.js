@@ -6,7 +6,7 @@ const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
 const { applyMemoryPatch, knownSummary } = require("./memory");
-const { selectPriceLines } = require("./price-talk");
+const { leadContext, selectPriceLines } = require("./price-talk");
 const { coverageSentence, practicalInfo } = require("../center-facts");
 const { briefForOffer, hoursLine, serviceForOffer } = require("./policy");
 const { normalizeAutomationServices } = require("./automation-services");
@@ -121,7 +121,12 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
 
   function readFacts() {
     const offer = String(state.offer || "");
-    const plan = selectPriceLines({ policy, offer, text: turnText });
+    const plan = selectPriceLines({
+      policy,
+      offer,
+      text: turnText,
+      context: leadContext(thread),
+    });
     const lines = plan.lines;
     const brief = briefForOffer(policy, offer);
     const service = serviceForOffer(policy, offer);
@@ -205,6 +210,8 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       negotiation: policy.negotiation
         ? {
             enabled: policy.negotiation.enabled,
+            quotesGranted: policy.negotiation.quotesGranted === true,
+            commercialGranted: policy.negotiation.commercialGranted === true,
             maxDiscountPercent: policy.negotiation.maxDiscountPercent,
             freeSessions: policy.negotiation.freeSessions,
             stackAdvantages: policy.negotiation.stackAdvantages,
@@ -229,11 +236,13 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     });
     state.memory = { ...state.memory, quote: plan.quote };
     state.commercial = plan;
-    const extras = [
-      plan.quote?.amount != null ? `Montant du devis : ${plan.quote.amount} €` : "",
-      plan.net != null ? `Montant net : ${plan.net} €` : "",
-      plan.installments?.label || "",
-    ].filter(Boolean);
+    const extras = plan.enabled
+      ? [
+          plan.quote?.amount != null ? `Montant du devis : ${plan.quote.amount} €` : "",
+          plan.net != null ? `Montant net : ${plan.net} €` : "",
+          plan.installments?.label || "",
+        ].filter(Boolean)
+      : [];
     if (extras.length) {
       facts = [...facts, ...extras];
     }
@@ -398,6 +407,12 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     const askedStop = state.memory.stopped === true || isStop(turnText);
     const action = askedStop ? "stop" : String(args.action || "reply");
     const reply = String(args.reply || "").trim();
+    const pricePlan = selectPriceLines({
+      policy,
+      offer: String(state.offer || ""),
+      text: turnText,
+      context: leadContext(thread),
+    });
     const verdict = guardReply({
       reply,
       policy,
@@ -410,6 +425,10 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
         ...(state.memory.quote?.advantages || []),
         ...(state.recovery?.advantage ? [state.recovery.advantage] : []),
       ],
+      offer: String(state.offer || ""),
+      prospectText: turnText,
+      history: thread,
+      selectedLines: pricePlan.lines,
     });
     if (!verdict.ok) {
       return { accepted: false, errors: verdict.errors };

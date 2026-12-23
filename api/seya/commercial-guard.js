@@ -1,0 +1,341 @@
+const { TEAM_QUESTION_REPLY } = require("./center-knowledge");
+const { policyFromCenter } = require("./v2/policy");
+const { askedZones, isLaserCare, leadContext, selectPriceLines } = require("./v2/price-talk");
+
+function plain(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’]/g, "'");
+}
+
+function amountsIn(text) {
+  const found = [];
+  for (const match of String(text || "").matchAll(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/gi)) {
+    found.push(Number(String(match[1]).replace(",", ".")));
+  }
+  return found;
+}
+
+function lineAmount(line) {
+  const match = String(line || "").match(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/i);
+  if (match) {
+    return Number(String(match[1]).replace(",", "."));
+  }
+  if (/offert|offerte|gratuit/i.test(String(line || ""))) {
+    return 0;
+  }
+  return null;
+}
+
+function lineLabel(line) {
+  return plain(String(line || "").split(" : ")[0] || "");
+}
+
+function historyText(history) {
+  return leadContext(history);
+}
+
+function recordedBlob(policy) {
+  const briefs = policy?.briefs || [];
+  const services = policy?.services || [];
+  return plain(
+    [
+      policy?.centerName,
+      policy?.centerInstructions,
+      ...(policy?.offerMaps || []).map((item) => `${item.label} ${item.match}`),
+      ...services.map((item) => `${item.name} ${item.price ?? ""}`),
+      ...briefs.map((item) => `${item.name} ${item.brief} ${JSON.stringify(item.pricing || {})}`),
+    ].join(" "),
+  );
+}
+
+function catalogNames(policy) {
+  return [
+    ...(policy?.services || []).map((item) => plain(item.name)),
+    ...(policy?.briefs || []).map((item) => plain(item.name)),
+    ...(policy?.offerMaps || []).map((item) => plain(item.label || item.match)),
+  ].filter((name) => name.length > 3);
+}
+
+function sessionCountsIn(text) {
+  const found = [];
+  for (const match of plain(text).matchAll(/\b(\d{1,2})\s*seances?\b/g)) {
+    found.push(Number(match[1]));
+  }
+  return found;
+}
+
+function recordedSessionCounts(policy) {
+  const blob = recordedBlob(policy);
+  const found = new Set();
+  for (const match of blob.matchAll(/\b(\d{1,2})\s*seances?\b/g)) {
+    found.add(Number(match[1]));
+  }
+  return found;
+}
+
+function discountPercents(text) {
+  const found = [];
+  const source = String(text || "");
+  const patterns = [
+    /(\d+(?:[.,]\d+)?)\s*%\s*(?:de\s+)?(?:remise|r[ée]duction)/gi,
+    /(?:remise|r[ée]duction)\s*(?:de\s+|accord[ée]e\s*:\s*)?(\d+(?:[.,]\d+)?)\s*%/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      found.push(Number(String(match[1]).replace(",", ".")));
+    }
+  }
+  return found;
+}
+
+function quoteFactLines(quote) {
+  if (!quote) {
+    return [];
+  }
+  if (typeof quote === "string") {
+    return quote.split("\n").map((line) => line.trim()).filter(Boolean);
+  }
+  if (typeof quote !== "object") {
+    return [];
+  }
+  const lines = [];
+  if (quote.amount != null) {
+    lines.push(`Montant du devis : ${quote.amount} €`);
+  }
+  if (quote.net != null) {
+    lines.push(`Montant net : ${quote.net} €`);
+  }
+  if (quote.installments?.label) {
+    lines.push(String(quote.installments.label));
+  }
+  return lines;
+}
+
+function depositFactLines(policy) {
+  const lines = [];
+  for (const service of policy?.services || []) {
+    if (service?.depositEnabled && service.depositAmount != null) {
+      lines.push(`Acompte ${service.name} : ${service.depositAmount} €`);
+    }
+  }
+  for (const link of policy?.depositLinks || []) {
+    const amounts = amountsIn(`${link?.message || ""} ${link?.url || ""}`);
+    if (amounts.length) {
+      lines.push(`Acompte ${link.name || "réservation"} : ${amounts[0]} €`);
+    }
+  }
+  return lines;
+}
+
+function commercialFacts(input = {}) {
+  return [
+    ...(Array.isArray(input.facts) ? input.facts : []),
+    ...quoteFactLines(input.quote),
+    ...depositFactLines(input.policy),
+  ].filter(Boolean);
+}
+
+function isSettlementLine(line) {
+  return /montant|mensual|acompte|depot/.test(lineLabel(line) || plain(line));
+}
+
+function isGenericLaserLine(line) {
+  const value = plain(line);
+  return /epilation|laser/.test(value) && !askedZones(line).length && !/bilan|decouverte|acompte|depot|montant|mensual/.test(value);
+}
+
+function namedCaresIn(text, policy) {
+  const value = plain(text);
+  return catalogNames(policy).filter((name) => value.includes(name));
+}
+
+function lineMatchesCare(line, care) {
+  const value = plain(line);
+  return Boolean(care) && (value.includes(care) || care.includes(lineLabel(line)));
+}
+
+function associatedAmount({ amount, replyPlain, offer, zones, policy, matches }) {
+  let candidates = matches.filter((line) => {
+    const value = lineAmount(line);
+    return value != null && Math.abs(value - amount) < 0.01;
+  });
+  if (!candidates.length) {
+    return false;
+  }
+  if (zones.length) {
+    candidates = candidates.filter((line) => {
+      if (isSettlementLine(line)) {
+        return true;
+      }
+      const lineZones = askedZones(line);
+      if (lineZones.length) {
+        return lineZones.some((zone) => zones.includes(zone));
+      }
+      return !isGenericLaserLine(line);
+    });
+  }
+  if (!candidates.length) {
+    return false;
+  }
+
+  const replyZones = askedZones(replyPlain);
+  if (replyZones.length) {
+    const zoneOk = candidates.some((line) => {
+      if (isSettlementLine(line)) {
+        return true;
+      }
+      const lineZones = askedZones(line);
+      if (lineZones.length) {
+        return lineZones.some((zone) => replyZones.includes(zone));
+      }
+      return !isGenericLaserLine(line);
+    });
+    if (!zoneOk) {
+      return false;
+    }
+  }
+
+  const replyCares = namedCaresIn(replyPlain, policy);
+  if (replyCares.length) {
+    const careOk = candidates.some((line) => isSettlementLine(line) || replyCares.some((care) => lineMatchesCare(line, care)));
+    if (!careOk) {
+      return false;
+    }
+  }
+
+  if (candidates.some((line) => isSettlementLine(line) && /montant|mensual|acompte|depot|net/.test(replyPlain))) {
+    return true;
+  }
+  if (candidates.length === 1) {
+    const only = candidates[0];
+    if (isGenericLaserLine(only) && zones.length) {
+      return false;
+    }
+    return true;
+  }
+  const offerPlain = plain(offer);
+  return candidates.some((line) => {
+    const label = lineLabel(line);
+    return (label && replyPlain.includes(label))
+      || askedZones(line).some((zone) => replyPlain.includes(plain(zone)))
+      || (offerPlain && plain(line).includes(offerPlain));
+  });
+}
+
+function commercialGuard({
+  reply,
+  policy,
+  offer,
+  text,
+  history,
+  selectedLines,
+  facts,
+  advantages,
+  quote,
+} = {}) {
+  const errors = [];
+  const spoken = String(reply || "").trim();
+  if (!spoken) {
+    return { ok: true, errors };
+  }
+  const context = historyText(history);
+  const plan = Array.isArray(selectedLines)
+    ? { lines: selectedLines }
+    : policy
+      ? selectPriceLines({
+          policy,
+          offer,
+          text,
+          context,
+        })
+      : { lines: [] };
+  const asked = `${context} ${text || ""}`;
+  const replyPlain = plain(spoken);
+  const zones = askedZones(asked);
+  const laserAsk = isLaserCare(policy, offer, asked);
+  const allowedLines = [...(plan.lines || []), ...commercialFacts({ policy, facts, quote })].filter((line) => {
+    if (laserAsk && zones.length && isGenericLaserLine(line)) {
+      return false;
+    }
+    return true;
+  });
+
+  for (const amount of amountsIn(spoken)) {
+    const matches = allowedLines.filter((line) => {
+      const value = lineAmount(line);
+      return value != null && Math.abs(value - amount) < 0.01;
+    });
+    if (!matches.length) {
+      errors.push(`tarif ${amount} hors contexte`);
+      continue;
+    }
+    if (!associatedAmount({ amount, replyPlain, offer, zones, policy, matches })) {
+      errors.push(`tarif ${amount} non associé à la prestation demandée`);
+    }
+  }
+
+  if (laserAsk && zones.length && amountsIn(spoken).length) {
+    const genericLaser = /tarif d[eu] l?[e']? ?epilation laser|tarif du epilation laser|epilation laser est (?:de|a)/.test(replyPlain);
+    if (genericLaser) {
+      errors.push("tarif laser générique présenté pour une zone");
+    }
+  }
+
+  const grantedDiscount = (advantages || [])
+    .filter((item) => item?.kind === "discount")
+    .reduce((sum, item) => sum + Number(item.percent || 0), 0);
+  if (discountPercents(spoken).some((percent) => percent > grantedDiscount + 0.01)) {
+    errors.push("remise inventée");
+  }
+
+  const recordedCounts = recordedSessionCounts(policy);
+  for (const count of sessionCountsIn(spoken)) {
+    if (!recordedCounts.has(count)) {
+      errors.push("nombre de séances non confirmé");
+    }
+  }
+
+  const names = catalogNames(policy);
+  const inventedCare = ["hydrafacial", "cryolipolyse", "radiofrequence", "lumiere pulsee", "botox", "acide hyaluronique"]
+    .filter((name) => replyPlain.includes(name) && !names.some((item) => item.includes(name) || name.includes(item)));
+  if (inventedCare.length) {
+    errors.push("prestation inventée");
+  }
+
+  const centerName = plain(policy?.centerName);
+  if (centerName && /chez |au centre |a l'institut |institut /.test(replyPlain)) {
+    const other = replyPlain.match(/(?:chez|au centre|a l'institut|institut)\s+([a-z0-9' -]{4,40})/);
+    if (other && !centerName.includes(plain(other[1])) && !plain(other[1]).includes(centerName)) {
+      errors.push("offre d'un autre centre");
+    }
+  }
+
+  const deniesGuarantee = /ne (?:peux|peut|pouvons) pas .{0,40}garanti|pas vous garantir|aucune garantie/.test(replyPlain);
+  if (!deniesGuarantee && /garanti|sans risque|aucun risque|100\s*%|resultat definitif|poils? ne reviendront/.test(replyPlain)) {
+    const source = recordedBlob(policy);
+    if (!/garanti|sans risque|resultat definitif/.test(source)) {
+      errors.push("promesse de résultat non autorisée");
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+function secureCommercialReply(input = {}) {
+  const reply = String(input.reply || "").trim();
+  if (!reply) {
+    return reply;
+  }
+  const policy = input.policy || policyFromCenter(input.center || {});
+  const verdict = commercialGuard({ ...input, policy, reply });
+  return verdict.ok ? reply : TEAM_QUESTION_REPLY;
+}
+
+module.exports = {
+  amountsIn,
+  commercialGuard,
+  secureCommercialReply,
+};

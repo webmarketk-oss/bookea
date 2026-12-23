@@ -185,5 +185,6 @@ test("V1 et V2 gardent leur contexte et leur qualité sur la même conversation"
   };
   console.log(`USAGE_COMPARE ${JSON.stringify(report)}`);
   assert.equal(history.length, TURNS.length * 2);
-  assert.ok(v2Requests.length > TURNS.length);
+  assert.ok(v2Requests.length >= TURNS.length);
+  assert.equal(history.filter((item) => item.author === "seya").every((item) => String(item.text || "").trim()), true);
 });

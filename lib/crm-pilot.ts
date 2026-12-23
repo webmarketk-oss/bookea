@@ -136,6 +136,21 @@ export function createdFloorForStatus(status: string, today: string) {
   return null;
 }
 
+/** Les relances dues doivent être choisies avant la pagination, sinon elles restent plus loin. */
+export function crmProspectListSort(filters: {
+  status?: string;
+  statuses?: string[];
+  sortBy?: string;
+}): "created" | "updated" | "followup" {
+  if (filters.status === "À relancer" || filters.statuses?.includes("À relancer")) {
+    return "followup";
+  }
+  if (filters.sortBy === "updated") {
+    return "updated";
+  }
+  return "followup";
+}
+
 const pendingDeposits = new Set<string>(DEPOSIT_PENDING_STATUSES);
 const depositStatuses = new Set<string>(DEPOSIT_STATUSES);
 const followUpStatuses = new Set<string>(followUpLeadStatuses);

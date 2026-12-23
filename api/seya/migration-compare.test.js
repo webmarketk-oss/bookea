@@ -186,8 +186,8 @@ test("les options de filtre CRM lisent les libellés du centre entier", () => {
   const campaigns = page.match(/campaignLabels: stats\.campaigns\.map\(\(item\) => item\.label\)\.filter\(Boolean\)/g) || [];
   assert.equal(labels.length, 2);
   assert.equal(campaigns.length, 2);
-  const table = source("components/crm/prospects-table.tsx");
-  assert.equal(/isOpenReminderDue\(lead\) && !isInactiveLeadStatus/.test(table), false);
+  const reminderTable = source("components/crm/prospects-table.tsx");
+  assert.equal(/isOpenReminderDue\(lead\) && !isInactiveLeadStatus/.test(reminderTable), false);
   const order = source("supabase/migrations/0023_lead_acquisition_order.sql");
   assert.equal(/recall_date desc/.test(order), false);
   assert.match(order, /f\.created_at end desc nulls last/);
@@ -198,6 +198,21 @@ test("les options de filtre CRM lisent les libellés du centre entier", () => {
   assert.match(follow, /Non renseignée/);
   assert.equal(/\bupdate\s+public\.leads\b/.test(follow), false);
   assert.equal(/recall_date desc/.test(follow), false);
+  const dueFirst = source("supabase/migrations/0026_due_reminder_order.sql");
+  assert.match(dueFirst, /f\.recall_date <= p_today/);
+  assert.match(dueFirst, /Prospect perdu/);
+  assert.match(dueFirst, /No show/);
+  assert.equal(/p_sort = 'followup' and f\.recall_date/.test(dueFirst), false);
+  assert.equal(/\bupdate\s+public\.leads\b/.test(dueFirst), false);
+  assert.equal(/recall_date desc/.test(dueFirst), false);
+  const crmPage = source("app/dashboard/crm-leads/page.tsx");
+  assert.match(crmPage, /crmProspectListSort\(currentFilters\)/);
+  assert.match(crmPage, /sortBy=\{crmProspectListSort\(filters\)\}/);
+  assert.match(crmPage, /Rappel enregistré/);
+  assert.match(crmPage, /await refreshCrmLeads\(\);/);
+  assert.match(reminderTable, /compareDueFollowUp/);
+  assert.match(reminderTable, /todayIso\(\)/);
+  assert.equal(/toISOString\(\)\.slice\(0, 10\)/.test(reminderTable), false);
 });
 
 test("les trois lectures restent éteintes tant que les fonctions sont absentes", () => {

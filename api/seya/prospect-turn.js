@@ -6,7 +6,8 @@ const { pushesBooking, withLeadPause } = require("./lead-pause");
 const { applyMemoryPatch } = require("./v2/memory");
 const { policyFromCenter } = require("./v2/policy");
 const { callbackAccepted } = require("./callback-handoff");
-const { draftKeepsSelectedPrices, recordedPriceLines, selectPriceLines, speakPrices } = require("./v2/price-talk");
+const { askedZones, asksPrice, draftKeepsSelectedPrices, leadContext, recordedPriceLines, selectPriceLines, speakPrices } = require("./v2/price-talk");
+const { commercialGuard } = require("./commercial-guard");
 
 const ZONES = [
   "poignees d'amour",
@@ -52,9 +53,6 @@ function asksCoverage(text) {
   return /securite sociale|rembours|prise en charge|mutuelle/.test(plain(text));
 }
 
-function asksPrice(text) {
-  return /prix|tarif|combien|coute|\bcout\b/.test(plain(text));
-}
 
 function asksHours(text) {
   return /horaire|heure d'ouverture|etes vous ouvert|vous etes ouvert/.test(plain(text));
@@ -93,13 +91,18 @@ function knownAmounts(policy, offer) {
   return plain(recordedPriceLines(policy, offer).join(" ")).replace(/\s/g, "");
 }
 
-function inventedDraft(draft, policy, offer, text) {
+function inventedDraft(draft, policy, offer, text, history) {
   const value = plain(draft);
   if (!value) {
     return "";
   }
-  const selected = selectPriceLines({ policy, offer, text }).lines;
-  const known = plain((selected.length ? selected : recordedPriceLines(policy, offer)).join(" ")).replace(/\s/g, "");
+  const context = leadContext(history);
+  const selected = selectPriceLines({ policy, offer, text, context }).lines;
+  const guarded = commercialGuard({ reply: draft, policy, offer, text, history, selectedLines: selected });
+  if (!guarded.ok && guarded.errors.some((item) => /tarif|laser|séance|seance|remise|prestation|centre|promesse/.test(item))) {
+    return "tarif";
+  }
+  const known = plain((selected.length ? selected : []).join(" ")).replace(/\s/g, "");
   const amounts = value.match(/\d+\s*(?:€|euros?)/g) || [];
   if (amounts.some((amount) => !known.includes(plain(amount).replace(/\s/g, "")))) {
     return "tarif";
@@ -453,19 +456,35 @@ function advanceProspectTurn(input = {}) {
   }
   if (price) {
     facts.askedPrice = true;
-    const plan = selectPriceLines({ policy, offer, text });
+    const context = leadContext(input.history);
+    const plan = selectPriceLines({ policy, offer, text, context });
     const lines = plan.lines;
     if (lines.length) {
-      if (draftKeepsSelectedPrices(draft, plan) && inventedDraft(draft, policy, offer, text) !== "tarif") {
+      if (draftKeepsSelectedPrices(draft, plan) && inventedDraft(draft, policy, offer, text, input.history) !== "tarif") {
         return pack(facts, { reply: null, crmStatus: "Demande de renseignement" }, status, text);
       }
-      return pack(facts, { reply: priceReply(lines), crmStatus: "Demande de renseignement" }, status, text);
+      const spoken = priceReply(lines);
+      const guarded = commercialGuard({ reply: spoken, policy, offer, text, history: input.history, selectedLines: lines });
+      return pack(facts, { reply: guarded.ok ? spoken : (handoffFor(facts, policy, offer, firstName) || commercialHandoff(facts, firstName)).reply, crmStatus: "Demande de renseignement" }, status, text);
     }
     if (plan.nextQuestion) {
       const clarified = /\?/.test(draft) && /soin|offre|tarif/.test(plain(draft));
       return pack(facts, { reply: clarified ? null : plan.nextQuestion, crmStatus: "Demande de renseignement" }, status, text);
     }
-    return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
+    const recordedStart = recordedPriceLines(policy, offer).filter((line) => /bilan|découverte|decouverte|offert|offerte/i.test(line));
+    if (recordedStart.length) {
+      const spoken = `${speakPrices(recordedStart)} ${TEAM_QUESTION_REPLY}`;
+      const guarded = commercialGuard({ reply: spoken, policy, offer, text, history: input.history, selectedLines: recordedStart });
+      if (guarded.ok) {
+        return pack(facts, { reply: spoken, crmStatus: "Demande de renseignement" }, status, text);
+      }
+    }
+    const kept = draft && commercialGuard({ reply: draft, policy, offer, text, history: input.history, selectedLines: lines }).ok
+      && !/\d+\s*(?:€|euros?)/i.test(draft);
+    if (kept) {
+      return pack(facts, { reply: null, crmStatus: "Demande de renseignement" }, status, text);
+    }
+    return pack(facts, commercialHandoff(facts, firstName), status, text);
   }
   if (hours) {
     facts.askedHours = true;
@@ -517,7 +536,11 @@ function advanceProspectTurn(input = {}) {
 
   if (zone && !facts.goal && !facts.promptedGoal && !asksQuestion(text)) {
     facts.promptedGoal = true;
-    return pack(facts, { reply: "Quel est votre objectif ?" }, status, text);
+    const named = askedZones(`${leadContext(input.history)} ${text}`);
+    const zoneLabel = named.length ? named.join(" et ") : (facts.zone || zone);
+    const offerLabel = String(offer || "").trim();
+    const offerBit = offerLabel ? ` dans le cadre de votre demande ${offerLabel}` : "";
+    return pack(facts, { reply: `Je note ${zoneLabel}${offerBit}. Quel est votre objectif ?` }, status, text);
   }
   if (goal && facts.travel !== "yes" && facts.travel !== "asked" && facts.km == null && !facts.promptedDistance) {
     facts.promptedDistance = true;
@@ -571,15 +594,12 @@ function advanceProspectTurn(input = {}) {
     }, status, text);
   }
 
-  const invented = inventedDraft(draft, policy, offer, text);
+  const invented = inventedDraft(draft, policy, offer, text, input.history);
   if (invented === "remboursement" && coverageSentence(policy)) {
     return pack(facts, { reply: coverageSentence(policy) }, status, text);
   }
   if (invented === "tarif") {
-    const lines = selectPriceLines({ policy, offer, text }).lines;
-    if (lines.length) {
-      return pack(facts, { reply: priceReply(lines) }, status, text);
-    }
+    return pack(facts, commercialHandoff(facts, firstName), status, text);
   }
   if (invented === "adresse" && policy.address) {
     return pack(facts, { reply: `Nous sommes au ${policy.address}.` }, status, text);
@@ -597,9 +617,12 @@ function advanceProspectTurn(input = {}) {
       facts.askedAddress = true;
       return pack(facts, { reply: `Nous sommes au ${policy.address}.` }, status, text);
     }
-    const lines = selectPriceLines({ policy, offer, text }).lines;
+    const context = leadContext(input.history);
+    const lines = selectPriceLines({ policy, offer, text, context }).lines;
     if (/tarif|prix|combien/.test(plain(draft)) && lines.length) {
-      return pack(facts, { reply: priceReply(lines) }, status, text);
+      const spoken = priceReply(lines);
+      const guarded = commercialGuard({ reply: spoken, policy, offer, text, history: input.history, selectedLines: lines });
+      return pack(facts, { reply: guarded.ok ? spoken : TEAM_QUESTION_REPLY }, status, text);
     }
     const handed = handoffFor(facts, policy, offer, firstName);
     if (handed) {

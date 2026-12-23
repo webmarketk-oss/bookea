@@ -37,6 +37,8 @@ const {
 } = require("./center-notify");
 const { TEMPLATE_ROLE_ORDER, templateSlotRoles } = require("./template-slots");
 const { commercialProspectReply, withoutTeamQuestion } = require("./center-knowledge");
+const { secureCommercialReply } = require("./commercial-guard");
+const { policyFromCenter } = require("./v2/policy");
 const { prospectText } = require("./vocabulary");
 const {
   graphFailure,
@@ -2114,7 +2116,16 @@ async function handleIncoming(
       || Boolean(next.quoteSheet)
       || next.v2Memory?.negotiationOpen === true,
   });
-  draftedReply = commercialProspectReply(applySteeredTurn(next, draftedReply, steered));
+  draftedReply = secureCommercialReply({
+    reply: commercialProspectReply(applySteeredTurn(next, draftedReply, steered)),
+    policy: policyFromCenter(center),
+    offer: next.qualification?.need || next.treatment || "",
+    text: incoming.text,
+    history: next.messages,
+    quote: next.quoteSheet || next.v2Memory?.quote || null,
+    advantages: next.v2Memory?.quote?.advantages || [],
+    center,
+  });
   if (steered.blockBooking || steered.silence) {
     followUps.length = 0;
     result.shouldBook = null;

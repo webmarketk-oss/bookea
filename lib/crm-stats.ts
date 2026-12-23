@@ -1,4 +1,4 @@
-import { normalizeLeadStatus } from "@/lib/lead-statuses";
+import { isInactiveLeadStatus, normalizeLeadStatus } from "@/lib/lead-statuses";
 import type {
   Lead,
   LeadActivity,
@@ -128,6 +128,32 @@ export function isOpenReminderDue(
   // Un changement de statut ce jour-là ne le cache plus : la date est retirée seulement
   // quand l’équipe enregistre un nouveau statut et que la relance était déjà due.
   return isReminderDueOn(lead.reminderDate, today);
+}
+
+/** Relance due ou en retard, hors statuts clos : elle doit remonter en tête de liste. */
+export function isDueFollowUpLead(
+  lead: Pick<Lead, "reminderDate" | "status">,
+  today = todayIso(),
+) {
+  return isOpenReminderDue(lead, today) && !isInactiveLeadStatus(lead.status);
+}
+
+export function compareDueFollowUp(
+  left: Pick<Lead, "reminderDate" | "status">,
+  right: Pick<Lead, "reminderDate" | "status">,
+  today = todayIso(),
+) {
+  const leftDue = isDueFollowUpLead(left, today);
+  const rightDue = isDueFollowUpLead(right, today);
+  if (leftDue !== rightDue) {
+    return leftDue ? -1 : 1;
+  }
+  if (leftDue && rightDue) {
+    return String(toDateOnlyIso(left.reminderDate) || "").localeCompare(
+      String(toDateOnlyIso(right.reminderDate) || ""),
+    );
+  }
+  return 0;
 }
 
 export function reminderDateAfterStatusChange(

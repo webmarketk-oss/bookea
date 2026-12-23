@@ -24,6 +24,7 @@ import {
   createdFloorForStatus,
   crmPilotNeedsFull,
   crmPilotServerFilters,
+  crmProspectListSort,
   expandCrmStatuses,
   leadMatchesStatusFilter,
   leadStaysOnStatusPage,
@@ -55,6 +56,7 @@ import {
   loadCrmLeadHistory,
   loadCrmLeadPage,
   loadCrmLeadSearch,
+  loadLeadIdentities,
   leadSearchReady,
   leadSearchUnavailable,
   loadCenterQuoteRights,
@@ -359,9 +361,22 @@ export default function CRMLeadsPage() {
     () => commercialSelectOptions(commercialNames),
     [commercialNames],
   );
+  const [duplicateIdentities, setDuplicateIdentities] = useState<
+    Array<{
+      id: string;
+      firstName: string;
+      lastName: string;
+      phone: string;
+      email: string;
+      treatment: string;
+      campaign: string;
+      createdAt: string;
+      createdDate: string;
+    }>
+  >([]);
   const duplicateLeadGroups = useMemo(
-    () => findDuplicateLeadGroups(leadList),
-    [leadList]
+    () => findDuplicateLeadGroups(remoteCrm ? duplicateIdentities : leadList),
+    [duplicateIdentities, leadList, remoteCrm]
   );
   const visibleDuplicateGroups = useMemo(
     () =>
@@ -515,11 +530,7 @@ export default function CRMLeadsPage() {
             rdvTo: rdv.to,
             today,
             timeZone: zone,
-            sortBy:
-              currentFilters.status === "À relancer" ||
-              currentFilters.statuses?.includes("À relancer")
-                ? "followup"
-                : currentFilters.sortBy,
+            sortBy: crmProspectListSort(currentFilters),
           });
           loadedLeads = page.leads;
           center = page.center;
@@ -571,11 +582,7 @@ export default function CRMLeadsPage() {
             rdvTo: rdv.to,
             today,
             timeZone: zone,
-            sortBy:
-              currentFilters.status === "À relancer" ||
-              currentFilters.statuses?.includes("À relancer")
-                ? "followup"
-                : currentFilters.sortBy,
+            sortBy: crmProspectListSort(currentFilters),
             search: currentFilters.search,
             sources: currentFilters.sources,
             campaigns: currentFilters.campaigns,
@@ -730,6 +737,44 @@ export default function CRMLeadsPage() {
       leads: leadList,
     });
   }, [leadList, remoteCrm]);
+
+  useEffect(() => {
+    if (!remoteCrm || !leadsCenterId) {
+      setDuplicateIdentities([]);
+      return;
+    }
+    if (activeTab !== "prospects") {
+      return;
+    }
+    let cancelled = false;
+    void loadLeadIdentities(leadsCenterId)
+      .then((rows) => {
+        if (cancelled) {
+          return;
+        }
+        setDuplicateIdentities(
+          rows.map((row) => ({
+            id: row.id,
+            firstName: row.firstName || "",
+            lastName: row.lastName || "",
+            phone: row.phone || "",
+            email: row.email || "",
+            treatment: "",
+            campaign: "",
+            createdAt: row.createdAt,
+            createdDate: row.createdDate || String(row.createdAt || "").slice(0, 10),
+          })),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDuplicateIdentities([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [remoteCrm, leadsCenterId, kpiReloadKey, activeTab]);
 
   function scrollToLeadList() {
     window.setTimeout(() => {
@@ -2006,6 +2051,7 @@ export default function CRMLeadsPage() {
     try {
       await trackSave(() => updateCrmLeadReminder(leadId, reminderDate));
       setCrmNotice("Rappel enregistré.");
+      await refreshCrmLeads();
     } catch (error) {
       restoreLead(leadBefore);
       setCrmError(
@@ -2281,7 +2327,15 @@ export default function CRMLeadsPage() {
     }
   }
 
-  async function handleMergeDuplicate(group: Lead[]) {
+  async function handleMergeDuplicate(group: Array<{
+    id: string;
+    firstName: string;
+    lastName: string;
+    phone?: string;
+    email?: string;
+    createdAt?: string;
+    createdDate?: string;
+  }>) {
     const { kept: primaryLead, linked: duplicateLeads } = duplicateMergeTarget(group);
 
     if (!primaryLead || duplicateLeads.length === 0 || isMergingDuplicates) {
@@ -2316,6 +2370,7 @@ export default function CRMLeadsPage() {
       setCrmNotice(
         `${duplicateLeads.length + 1} fiches fusionnées vers ${primaryLead.firstName} ${primaryLead.lastName}.`,
       );
+      setKpiReloadKey((key) => key + 1);
       await refreshCrmLeads();
     } catch (error) {
       setCrmError(
@@ -2329,7 +2384,7 @@ export default function CRMLeadsPage() {
     }
   }
 
-  function handleDismissDuplicate(group: Lead[]) {
+  function handleDismissDuplicate(group: Array<{ id: string }>) {
     const key = duplicateLeadGroupKey(group);
 
     setDismissedDuplicateKeys((current) => {
@@ -2725,7 +2780,7 @@ export default function CRMLeadsPage() {
               </div>
             ) : (
               <>
-            {visibleDuplicateGroups.length > 0 && !remoteProspects && (
+            {visibleDuplicateGroups.length > 0 && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-slate-900 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -2806,12 +2861,7 @@ export default function CRMLeadsPage() {
                         }
                       : undefined
                   }
-                  sortBy={
-                    filters.status === "À relancer" ||
-                    filters.statuses?.includes("À relancer")
-                      ? "followup"
-                      : filters.sortBy
-                  }
+                  sortBy={crmProspectListSort(filters)}
                   selectedLead={selectedLead}
                   isLeadDetailsOpen={isLeadDetailsOpen}
                   onSelectLead={(lead) => {
