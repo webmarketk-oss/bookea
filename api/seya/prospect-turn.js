@@ -130,8 +130,26 @@ function agreesToTravel(text) {
 }
 
 function zoneFrom(text) {
+  const named = askedZones(text);
+  if (named.length) {
+    return named.join(", ");
+  }
   const value = plain(text);
   return ZONES.find((zone) => value.includes(zone)) || "";
+}
+
+function acceptsListedZones(text, previous) {
+  const value = plain(text);
+  if (!askedZones(previous).length) {
+    return false;
+  }
+  return /^(oui|ouais|ok|d'accord|dac|les trois|les 3|toutes|toutes les zones|les trois zones|oui les trois|oui toutes|tout|tout ca|tout cela)( merci)?$/.test(value)
+    || /les trois|toutes les zones|les 3 zones/.test(value);
+}
+
+function asksPriorLaser(text) {
+  const value = plain(text);
+  return /deja (fait|realise|essaye).{0,40}(laser|epilation)|(?:laser|epilation).{0,40}(deja|auparavant)|premiere (fois|seance)/.test(value);
 }
 
 const GOAL_RULES = [
@@ -177,8 +195,8 @@ function goalFrom(text) {
   return mergeGoals("", goalsFrom(text));
 }
 
-function learnLeadText(facts, text) {
-  const zone = zoneFrom(text);
+function learnLeadText(facts, text, previous) {
+  const zone = acceptsListedZones(text, previous) ? zoneFrom(previous) : zoneFrom(text);
   const goals = goalsFrom(text);
   const tried = triedFrom(text);
   if (zone) {
@@ -190,12 +208,21 @@ function learnLeadText(facts, text) {
   if (tried) {
     facts.tried = tried;
   }
+  if (asksPriorLaser(previous) && /^(oui|ouais|ok|d'accord)\b/.test(plain(text))) {
+    facts.priorLaser = "yes";
+  }
+  if (asksPriorLaser(previous) && /^(non|nan|jamais|pas encore)\b/.test(plain(text))) {
+    facts.priorLaser = "no";
+  }
 }
 
 function learnHistory(facts, history) {
+  let previous = "";
   for (const item of history || []) {
     if (item?.author === "lead") {
-      learnLeadText(facts, item.text);
+      learnLeadText(facts, item.text, previous);
+    } else if (item?.author && item.author !== "lead") {
+      previous = String(item.text || "");
     }
   }
 }
@@ -384,6 +411,7 @@ function emptyFacts(facts) {
     promptedZone: false,
     promptedGoal: false,
     promptedDistance: false,
+    priorLaser: "",
     closed: false,
     handoffKey: "",
     handoffAttempted: false,
@@ -431,20 +459,23 @@ function advanceProspectTurn(input = {}) {
   if (/tout pres|a cote|a deux pas|pres du centre|dans le quartier/.test(plain(text))) {
     facts.travel = "yes";
   }
-  const zone = zoneFrom(text);
+  const zone = acceptsListedZones(text, previous) ? zoneFrom(previous) : zoneFrom(text);
   const goal = goalFrom(text);
   const tried = triedFrom(text);
-  learnLeadText(facts, text);
+  learnLeadText(facts, text, previous);
+  const keepModelReply = input.keepModelReply === true;
 
   if (where) {
     facts.askedAddress = true;
-    if (policy.address) {
-      return pack(facts, {
-        reply: `Nous sommes au ${policy.address}.`,
-        crmStatus: "Demande de renseignement",
-      }, status, text);
+    if (!(keepModelReply && draft)) {
+      if (policy.address) {
+        return pack(facts, {
+          reply: `Nous sommes au ${policy.address}.`,
+          crmStatus: "Demande de renseignement",
+        }, status, text);
+      }
+      return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
     }
-    return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
   }
   if (coverage) {
     facts.askedCoverage = true;
@@ -488,37 +519,45 @@ function advanceProspectTurn(input = {}) {
   }
   if (hours) {
     facts.askedHours = true;
-    const line = hoursFact(policy.hours);
-    if (line) {
-      return pack(facts, { reply: `Le centre est ouvert : ${line}.`, crmStatus: "Demande de renseignement" }, status, text);
+    if (!(keepModelReply && draft)) {
+      const line = hoursFact(policy.hours);
+      if (line) {
+        return pack(facts, { reply: `Le centre est ouvert : ${line}.`, crmStatus: "Demande de renseignement" }, status, text);
+      }
+      return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
     }
-    return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
   }
   if (contact) {
     facts.askedContact = true;
-    if (policy.phone) {
-      return pack(facts, { reply: `Vous pouvez joindre le centre au ${policy.phone}.`, crmStatus: "Demande de renseignement" }, status, text);
+    if (!(keepModelReply && draft)) {
+      if (policy.phone) {
+        return pack(facts, { reply: `Vous pouvez joindre le centre au ${policy.phone}.`, crmStatus: "Demande de renseignement" }, status, text);
+      }
+      if (policy.email) {
+        return pack(facts, { reply: `Vous pouvez écrire au centre à ${policy.email}.`, crmStatus: "Demande de renseignement" }, status, text);
+      }
+      return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
     }
-    if (policy.email) {
-      return pack(facts, { reply: `Vous pouvez écrire au centre à ${policy.email}.`, crmStatus: "Demande de renseignement" }, status, text);
-    }
-    return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
   }
   if (practical) {
     facts.askedPractical = true;
-    const info = practicalInfo(policy);
-    if (info) {
-      return pack(facts, { reply: info, crmStatus: "Demande de renseignement" }, status, text);
+    if (!(keepModelReply && draft)) {
+      const info = practicalInfo(policy);
+      if (info) {
+        return pack(facts, { reply: info, crmStatus: "Demande de renseignement" }, status, text);
+      }
+      return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
     }
-    return pack(facts, handoffFor(facts, policy, offer, firstName) || { reply: null }, status, text);
   }
 
   if (facts.travel === "asked" && refusesTravel(text)) {
     facts.travel = "no";
-    return pack(facts, {
-      reply: "Je note que le déplacement n'est pas possible pour le moment. Je reste disponible si cela change.",
-      crmStatus: "Reviendra vers nous",
-    }, status, text);
+    if (!(keepModelReply && draft)) {
+      return pack(facts, {
+        reply: "Je note que le déplacement n'est pas possible pour le moment. Je reste disponible si cela change.",
+        crmStatus: "Reviendra vers nous",
+      }, status, text);
+    }
   }
 
   const learnedFar = facts.travel === "asked"
@@ -526,7 +565,7 @@ function advanceProspectTurn(input = {}) {
     && facts.km > CATCHMENT_RADIUS_KM
     && beforeKm !== facts.km
     && !asksTravel(previous);
-  if (learnedFar) {
+  if (learnedFar && !(keepModelReply && draft)) {
     return pack(facts, { reply: travelQuestion(facts, policy) }, status, text);
   }
 
@@ -534,7 +573,7 @@ function advanceProspectTurn(input = {}) {
     return pack(facts, { reply: null }, status, text);
   }
 
-  if (zone && !facts.goal && !facts.promptedGoal && !asksQuestion(text)) {
+  if (!keepModelReply && zone && !facts.goal && !facts.promptedGoal && !asksQuestion(text)) {
     facts.promptedGoal = true;
     const named = askedZones(`${leadContext(input.history)} ${text}`);
     const zoneLabel = named.length ? named.join(" et ") : (facts.zone || zone);
@@ -542,11 +581,11 @@ function advanceProspectTurn(input = {}) {
     const offerBit = offerLabel ? ` dans le cadre de votre demande ${offerLabel}` : "";
     return pack(facts, { reply: `Je note ${zoneLabel}${offerBit}. Quel est votre objectif ?` }, status, text);
   }
-  if (goal && facts.travel !== "yes" && facts.travel !== "asked" && facts.km == null && !facts.promptedDistance) {
+  if (!keepModelReply && goal && facts.travel !== "yes" && facts.travel !== "asked" && facts.km == null && !facts.promptedDistance) {
     facts.promptedDistance = true;
     return pack(facts, { reply: "Vous habitez à quelle distance du centre ?" }, status, text);
   }
-  if (tried && beforeTried !== facts.tried) {
+  if (!keepModelReply && tried && beforeTried !== facts.tried) {
     return pack(facts, { reply: "Je note que plusieurs régimes n'ont pas donné de résultat." }, status, text);
   }
 
@@ -562,7 +601,7 @@ function advanceProspectTurn(input = {}) {
     return pack(facts, { reply: null, clearPause: true }, status, text);
   }
 
-  if (isBareAck(text) && asksQuestion(previous) && !asksTravel(previous)) {
+  if (!keepModelReply && isBareAck(text) && asksQuestion(previous) && !asksTravel(previous)) {
     if (!facts.zone && !facts.promptedZone) {
       facts.promptedZone = true;
       return pack(facts, { reply: "Quelle zone souhaitez-vous travailler en priorité ?" }, status, text);
@@ -574,19 +613,23 @@ function advanceProspectTurn(input = {}) {
     return pack(facts, { silence: true }, status, text);
   }
 
+  let clearPause = false;
   if (facts.travel === "asked" && (confirmsTravel(text) || (asksTravel(previous) && agreesToTravel(text)))) {
     facts.travel = "yes";
     facts.closed = false;
-    return pack(facts, {
-      reply: "Parfait. Vous pouvez venir jusqu'au centre.",
-      clearPause: true,
-    }, status, text);
+    clearPause = true;
+    if (!(keepModelReply && draft)) {
+      return pack(facts, {
+        reply: "Parfait. Vous pouvez venir jusqu'au centre.",
+        clearPause: true,
+      }, status, text);
+    }
   }
 
-  if (facts.closed && (isBareAck(text) || isDeferral(text))) {
+  if (!keepModelReply && facts.closed && (isBareAck(text) || isDeferral(text))) {
     return pack(facts, { silence: true }, status, text);
   }
-  if (isDeferral(text) || (isBareAck(text) && !asksQuestion(previous))) {
+  if (!keepModelReply && (isDeferral(text) || (isBareAck(text) && !asksQuestion(previous)))) {
     facts.closed = true;
     return pack(facts, {
       reply: "Merci. Je reste disponible si vous avez une question.",
@@ -638,7 +681,7 @@ function advanceProspectTurn(input = {}) {
   if (commercialProspectReply(draft) === TEAM_QUESTION_REPLY && draft && commercialProspectReply(draft) !== String(draft).trim()) {
     return pack(facts, commercialHandoff(facts, firstName), status, text);
   }
-  return pack(facts, { reply: null }, status, text);
+  return pack(facts, { reply: null, clearPause }, status, text);
 }
 
 function writeReply(messages, text) {
@@ -663,7 +706,7 @@ function dropDraft(messages, draft) {
 
 function memoryFromFacts(facts) {
   return {
-    zones: facts.zone ? [facts.zone] : [],
+    zones: facts.zone ? String(facts.zone).split(",").map((item) => item.trim()).filter(Boolean) : [],
     motivations: facts.goal ? [facts.goal] : [],
     factsTold: [
       facts.city ? `Habite ${facts.city}` : "",
@@ -672,6 +715,8 @@ function memoryFromFacts(facts) {
       facts.travel === "asked" ? "Déplacement à confirmer" : "",
       facts.travel === "yes" ? "Peut se déplacer" : "",
       facts.travel === "no" ? "Ne peut pas se déplacer pour le moment" : "",
+      facts.priorLaser === "yes" ? "A déjà réalisé une épilation laser" : "",
+      facts.priorLaser === "no" ? "N'a pas encore réalisé d'épilation laser" : "",
     ].filter(Boolean),
   };
 }

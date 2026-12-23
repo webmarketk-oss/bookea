@@ -1,5 +1,6 @@
 const { createToolbelt } = require("./tools");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
+const { rememberConversation } = require("./remember");
 
 function crmForModel(plan) {
   const source = plan && typeof plan === "object" ? plan : {};
@@ -23,6 +24,7 @@ async function decideTurn({
   memory,
   text,
   history,
+  fullHistory,
   offer,
   quote,
   agenda,
@@ -32,19 +34,36 @@ async function decideTurn({
   holds,
   simulator,
   crm,
+  previousSlots,
 }) {
+  const remembered = rememberConversation({
+    memory,
+    history: Array.isArray(fullHistory) && fullHistory.length ? fullHistory : history,
+    text,
+  });
   const seeded = {
-    ...(memory || {}),
-    crm: crm && typeof crm === "object" ? crm : memory?.crm,
+    ...remembered,
+    crm: crm && typeof crm === "object" ? crm : remembered?.crm,
   };
-  const belt = createToolbelt({ policy, memory: seeded, agenda, now, holds, simulator: simulator === true, text, history });
+  const offeredBefore = Array.isArray(previousSlots) ? previousSlots : [];
+  const belt = createToolbelt({
+    policy,
+    memory: seeded,
+    agenda,
+    now,
+    holds,
+    simulator: simulator === true,
+    text,
+    history,
+    previousSlots: offeredBefore,
+  });
   belt.sync();
   belt.setOffer(offer || "");
   const health = belt.noteHealth(text);
   const preparedFacts = belt.execute("read_facts", { offer: offer || "" });
   const preparedCrm = belt.crm() || {};
   const tools = belt.definitions();
-  const asked = turnInput({ policy, memory: seeded, text, history, offer, quote, crm });
+  const asked = turnInput({ policy, memory: seeded, text, history, offer, quote, crm, previousSlots: offeredBefore });
   const marker = "Dernier message :";
   const at = asked.lastIndexOf(marker);
   const prepared = [

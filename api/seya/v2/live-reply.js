@@ -4,6 +4,7 @@
  * Une erreur ou une clé absente renvoie null, et l'appelant reprend V1 pour ce message.
  */
 const { message } = require("../agent");
+const { offeredSlots } = require("../conversation");
 const { noteConversationUsage } = require("../openai-usage");
 const { CHECKING_REPLY, MOVE_REPLY, bookingIntent, describeBooking } = require("./booking");
 const { decideTurn } = require("./decide");
@@ -67,17 +68,40 @@ async function tryLiveV2Reply({
   let result;
   try {
     const seededQuote = conversation?.v2Memory?.quote || quoteMemoryFromSheet(quoteSheet);
+    const previousSlots = offeredSlots(conversation);
+    const fullHistory = (conversation?.messages || []).map((item) => ({
+      author: item.author,
+      text: item.text,
+    }));
+    const qualification = conversation?.qualification && typeof conversation.qualification === "object"
+      ? conversation.qualification
+      : {};
     result = await decideTurn({
       policy,
       memory: {
         ...(conversation?.v2Memory || {}),
         ...(seededQuote ? { quote: seededQuote } : {}),
+        zones: [
+          ...((conversation?.v2Memory && conversation.v2Memory.zones) || []),
+          ...String(qualification.zone || "")
+            .split(/,| et /)
+            .map((item) => item.trim())
+            .filter(Boolean),
+        ],
+        cares: [
+          ...((conversation?.v2Memory && conversation.v2Memory.cares) || []),
+          qualification.need || conversation?.treatment || "",
+        ].filter(Boolean),
+        factsTold: [
+          ...((conversation?.v2Memory && conversation.v2Memory.factsTold) || []),
+          qualification.tried || "",
+          conversation?.prospectFacts?.priorLaser === "yes" ? "A déjà réalisé une épilation laser" : "",
+          conversation?.prospectFacts?.priorLaser === "no" ? "N'a pas encore réalisé d'épilation laser" : "",
+        ].filter(Boolean),
       },
       text,
-      history: (conversation?.messages || []).slice(-64).map((item) => ({
-        author: item.author,
-        text: item.text,
-      })),
+      history: fullHistory.slice(-64),
+      fullHistory,
       offer: conversation?.qualification?.need || conversation?.treatment || "",
       quote: String(quote || ""),
       crm: crm && typeof crm === "object" ? crm : null,
@@ -86,6 +110,7 @@ async function tryLiveV2Reply({
       model: runner.model,
       complete: runner.complete,
       simulator: false,
+      previousSlots,
     });
   } catch {
     return null;
@@ -114,7 +139,7 @@ async function tryLiveV2Reply({
       policy,
       text,
       conversation,
-      slots,
+      slots: conversation?.proposedSlots || conversation?.bookingState?.lastOfferedSlots || [],
       appointments,
       seya: source,
       stopped,
@@ -134,13 +159,16 @@ async function tryLiveV2Reply({
       appointmentId: result.confirmation.appointment?.id || "",
     }
     : null;
+  const asksWhichSlot = /lequel|quel (créneau|horaire)|quel jour/i.test(reply);
   const outgoing = described.reason === "taken"
     ? "Ce créneau n’est plus disponible. Souhaitez-vous que je regarde un autre horaire ?"
     : shouldBook
       ? (moving ? MOVE_REPLY : CHECKING_REPLY)
       : cancelling
         ? "Je vérifie l'annulation de votre rendez-vous."
-        : reply;
+        : described.reason === "ambiguous" && !asksWhichSlot
+          ? "Lequel de ces créneaux vous convient le mieux ?"
+          : reply;
   const nextConversation = {
     ...conversation,
     messages: [...(conversation?.messages || []), message("lead", text), message("seya", outgoing)],

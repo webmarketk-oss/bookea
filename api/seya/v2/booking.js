@@ -1,5 +1,5 @@
 const { conversationCabinId, isSlotBusy, matchProposedSlot, visitDurationMinutes } = require("../agent");
-const { isConfirmingOfferedTime, offeredSlots } = require("../conversation");
+const { acceptsOfferedSlot, isConfirmingOfferedTime, offeredSlots, parseClockMinutes } = require("../conversation");
 const { euros, quoteDeposit } = require("../../../lib/online-deposit");
 const { serviceForOffer } = require("./policy");
 const { wantsConfirm } = require("./confirmation");
@@ -36,6 +36,87 @@ function describeBooking({ slot, policy, seya, conversation, text, appointments 
   };
 }
 
+function lastSeyaText(conversation) {
+  return (
+    [...(conversation?.messages || [])]
+      .reverse()
+      .find((item) => item.author === "seya")?.text || ""
+  );
+}
+
+function slotMentionedIn(text, slot) {
+  const value = String(text || "").toLowerCase();
+  const time = String(slot?.time || "").slice(0, 5);
+  const label = String(slot?.label || "").toLowerCase();
+  if (label && value.includes(label)) {
+    return true;
+  }
+  if (time && (value.includes(time) || value.includes(time.replace(":", "h")))) {
+    return true;
+  }
+  const clocks = parseClockMinutes(text);
+  if (!clocks.length || !time) {
+    return false;
+  }
+  const [hour, minute] = time.split(":");
+  return clocks.includes(Number(hour) * 60 + Number(minute || 0));
+}
+
+function chosenAcceptedSlot(text, conversation, pool) {
+  const slots = Array.isArray(pool) ? pool.filter((slot) => slot && slot.date && slot.time) : [];
+  if (!slots.length) {
+    return null;
+  }
+  const clocks = parseClockMinutes(text);
+  const folded = String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+  if (clocks.length) {
+    return matchProposedSlot(text, slots, { confirmYes: true });
+  }
+  if (/^(le |la )?(premier|premiere|1er)\b/.test(folded)) {
+    return slots[0] || null;
+  }
+  if (/^(le |la )?(deuxieme|second|seconde|2e|2eme)\b/.test(folded)) {
+    return slots[1] || null;
+  }
+  if (/^(le |la )?(dernier|derniere)\b/.test(folded)) {
+    return slots[slots.length - 1] || null;
+  }
+  const userMentioned = slots.filter((slot) => slotMentionedIn(text, slot));
+  if (userMentioned.length === 1) {
+    return userMentioned[0];
+  }
+  if (userMentioned.length > 1) {
+    return null;
+  }
+  const accepting = acceptsOfferedSlot(text) || isConfirmingOfferedTime(text, conversation);
+  if (!accepting) {
+    return matchProposedSlot(text, slots, { confirmYes: true });
+  }
+  if (slots.length === 1) {
+    return slots[0];
+  }
+  const lastMentioned = slots.filter((slot) => slotMentionedIn(lastSeyaText(conversation), slot));
+  if (lastMentioned.length === 1) {
+    return lastMentioned[0];
+  }
+  return null;
+}
+
+function slotChoiceAmbiguous(text, conversation, pool) {
+  const slots = Array.isArray(pool) ? pool : [];
+  if (slots.length < 2) {
+    return false;
+  }
+  if (!isConfirmingOfferedTime(text, { ...(conversation || {}), proposedSlots: slots })) {
+    return false;
+  }
+  return !chosenAcceptedSlot(text, conversation, slots);
+}
+
 function bookingIntent({ policy, text, conversation, slots, appointments, seya, stopped }) {
   if (stopped) {
     return { book: false, reason: "stopped" };
@@ -44,17 +125,20 @@ function bookingIntent({ policy, text, conversation, slots, appointments, seya, 
     return { book: false, reason: "mission" };
   }
   const clock = /\b\d{1,2}\s*h\d{0,2}\b/.test(String(text || "").toLowerCase());
-  if (wantsConfirm(text) && (conversation?.bookedSlot?.date || !clock)) {
+  const pool = offeredSlots(conversation, conversation?.proposedSlots?.length ? [] : slots);
+  if (wantsConfirm(text) && conversation?.bookedSlot?.date) {
     return { book: false, reason: "presence" };
   }
-  const pool = offeredSlots(conversation);
+  if (wantsConfirm(text) && !clock && !pool.length) {
+    return { book: false, reason: "presence" };
+  }
   const view = { ...(conversation || {}), proposedSlots: pool };
   if (!isConfirmingOfferedTime(text, view)) {
     return { book: false, reason: "none" };
   }
-  const chosen = matchProposedSlot(text, pool, { confirmYes: true });
+  const chosen = chosenAcceptedSlot(text, view, pool);
   if (!chosen?.date || !chosen?.time) {
-    return { book: false, reason: "none" };
+    return { book: false, reason: slotChoiceAmbiguous(text, view, pool) ? "ambiguous" : "none" };
   }
   return describeBooking({ slot: chosen, policy, seya, conversation: view, text, appointments });
 }
@@ -74,6 +158,8 @@ module.exports = {
   CHECKING_REPLY,
   MOVE_REPLY,
   bookingIntent,
+  chosenAcceptedSlot,
   describeBooking,
   explicitSlotAccept,
+  slotChoiceAmbiguous,
 };

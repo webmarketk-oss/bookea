@@ -420,8 +420,33 @@ function lastSeyaOfferedToBook(conversation) {
     return false;
   }
   const value = normalize(last);
+  if (parseClockMinutes(last).length > 0 && offeredSlots(conversation).length > 0) {
+    return true;
+  }
   return /propose(r)? (un )?(creneau|horaire|rdv)|je (peux |vais )?(vous )?(regarder|proposer)|quel jour|lequel vous (irait|conviendrait)|cela vous conviendrait|quand (etes|seriez)|debut de semaine|fin de semaine|je peux vous proposer|autre journee|autre jour|lundi suivant|(l['’])?horaire.*(convient|irait)|convient toujours|pas de disponibilite|je (vous )propose|je vous le reserve|est disponible\. je vous/.test(
     value,
+  );
+}
+
+function acceptsOfferedSlot(text) {
+  if (isShortYes(text)) {
+    return true;
+  }
+  const value = compactText(text);
+  if (!value || value.length > 96 || /\?/.test(String(text || ""))) {
+    return false;
+  }
+  if (/\b(mais|sauf|plus tard|autre|plutot|pas maintenant|trop tot|trop tard)\b/.test(value)) {
+    return false;
+  }
+  return (
+    /\b(ca me va|ca me convient|c'est bon|c'est parfait|je prends|je reserve|je le prends|ok pour moi|pour moi c'est bon|va pour moi|ca marche)\b/.test(
+      value,
+    ) ||
+    /^(oui |ok |d'accord )?(pour )?(ce creneau|cet horaire|celui la|celui-la|celui ci|le dernier|le premier)\b/.test(
+      value,
+    ) ||
+    /^(le |la )?(premier|premiere|dernier|derniere)( creneau| horaire)?( me convient| me va)?$/.test(value)
   );
 }
 
@@ -589,7 +614,7 @@ function isConfirmingOfferedTime(text, conversation) {
     return false;
   }
   return (
-    isShortYes(text) ||
+    acceptsOfferedSlot(text) ||
     /^(le |la )?(premier|premiere|1er|deuxieme|second|seconde|2e|2eme|dernier|derniere)( creneau| horaire)?$/.test(compactText(text)) ||
     /toujours|ca me convient|ça me convient|c[' ]est bon/i.test(compactText(text))
   );
@@ -2133,6 +2158,7 @@ module.exports = {
   crmUpdateFromLeadMessage,
   lockedCrmStatuses,
   isShortYes,
+  acceptsOfferedSlot,
   isCourtesyClose,
   isThanks,
   lastSeyaOfferedToBook,

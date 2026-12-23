@@ -84,6 +84,8 @@ import {
 } from "@/lib/seya-whatsapp";
 import { displayPersonName } from "@/lib/seya-person-name";
 import { SeyaInbox } from "@/components/seya/seya-inbox";
+import { SeyaInboxBoundary } from "@/components/seya/seya-inbox-boundary";
+import { normalizeSeyaConversation } from "@/lib/seya-conversation-view";
 import { staffAuthHeaders } from "@/lib/send-whatsapp";
 import type { Appointment } from "@/types/agenda";
 import type { Lead } from "@/types/lead";
@@ -472,6 +474,7 @@ export default function SeyaCrmPage() {
   const removedTreatmentNamesRef = useRef<string[]>([]);
   const persistConversationsSeqRef = useRef(0);
   const loadSeqRef = useRef(0);
+  const bodyLoadSeqRef = useRef(0);
   const settingsCenterIdRef = useRef("");
   const settingsReadableRef = useRef(false);
   const [settingsReadable, setSettingsReadable] = useState(false);
@@ -1559,6 +1562,7 @@ export default function SeyaCrmPage() {
 
       {view === "inbox" ? (
         <div className="min-h-0 flex-1">
+        <SeyaInboxBoundary>
         <SeyaInbox
           inbox={inbox}
           selected={selectedConversation}
@@ -1575,24 +1579,43 @@ export default function SeyaCrmPage() {
             setSelectedConversationId(id);
             setReply("");
             const conversation = conversations.find((item) => item.id === id);
-            const known = conversation?.messageCount ?? conversation?.messages.length ?? 0;
+            const known = conversation?.messageCount ?? conversation?.messages?.length ?? 0;
             if (!conversation || known <= (conversation.messages?.length || 0)) {
               return;
             }
+            const seq = bodyLoadSeqRef.current + 1;
+            bodyLoadSeqRef.current = seq;
             void loadSeyaConversationBody(conversation)
               .then((full) => {
+                if (seq !== bodyLoadSeqRef.current) {
+                  return;
+                }
                 if (!full?.messages?.length) {
+                  setAgentFeedback("Cette conversation n’a pas pu être chargée en entier.");
                   return;
                 }
                 setConversations((current) =>
                   current.map((item) =>
-                    item.id === id || item.id === full.id
-                      ? { ...item, ...full, messages: full.messages }
+                    item.id === id
+                          ? (normalizeSeyaConversation({
+                          ...item,
+                          ...full,
+                          id: item.id,
+                          messages: full.messages,
+                          proposedSlots: Array.isArray(full.proposedSlots)
+                            ? full.proposedSlots
+                            : item.proposedSlots,
+                          qualification: full.qualification || item.qualification,
+                        }) as SeyaConversation)
                       : item,
                   ),
                 );
               })
-              .catch(() => undefined);
+              .catch(() => {
+                if (seq === bodyLoadSeqRef.current) {
+                  setAgentFeedback("Cette conversation n’a pas pu être chargée en entier.");
+                }
+              });
           }}
           onReplyChange={setReply}
           onSendReply={() => void sendCentreReply()}
@@ -1610,6 +1633,7 @@ export default function SeyaCrmPage() {
             setAgentFeedback("Vérification santé marquée comme faite.");
           }}
         />
+        </SeyaInboxBoundary>
         </div>
       ) : null}
 

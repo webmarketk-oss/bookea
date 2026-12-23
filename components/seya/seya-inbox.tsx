@@ -14,8 +14,12 @@ import {
   type SeyaConversation,
   type SeyaInboxTag,
 } from "@/lib/seya-settings";
+import { SeyaInboxBoundary } from "@/components/seya/seya-inbox-boundary";
+import { normalizeSeyaConversation } from "@/lib/seya-conversation-view";
 import type { Appointment } from "@/types/agenda";
 import type { Lead } from "@/types/lead";
+
+const THREAD_WINDOW = 80;
 
 const tagStyles: Record<SeyaInboxTag, string> = {
   court: "bg-sky-100 text-sky-800",
@@ -107,11 +111,15 @@ function timeAgo(iso?: string | null) {
 }
 
 function lastPreview(conversation: SeyaConversation) {
-  const last = conversation.messages[conversation.messages.length - 1];
-  return last?.text?.replace(/\s+/g, " ").trim() || "Pas encore de message";
+  const messages = Array.isArray(conversation.messages) ? conversation.messages : [];
+  const last = messages[messages.length - 1];
+  return String(last?.text || "")
+    .replace(/\s+/g, " ")
+    .trim() || "Pas encore de message";
 }
 
 function factualSummary(conversation: SeyaConversation) {
+  const qualification = conversation.qualification || { zone: "", availability: "", delay: "" };
   return (
     [
       conversation.offerLabel ||
@@ -119,11 +127,11 @@ function factualSummary(conversation: SeyaConversation) {
           ? ""
           : conversation.treatment) ||
         "",
-      conversation.qualification.zone
-        ? `zone ${conversation.qualification.zone}`
+      qualification.zone
+        ? `zone ${qualification.zone}`
         : "",
-      conversation.qualification.availability ||
-        conversation.qualification.delay ||
+      qualification.availability ||
+        qualification.delay ||
         "",
       conversation.status === "À recontacter"
         ? "Une conseillère doit recontacter."
@@ -182,7 +190,7 @@ const ConversationRow = memo(function ConversationRow({
         </p>
         <span className="shrink-0 text-[11px] font-medium text-slate-400">
           {conversation.sendError || conversation.teamHandoff?.status === "failed" ? "⚠️ " : ""}
-          {conversation.messageCount ?? conversation.messages.length}
+          {conversation.messageCount ?? (conversation.messages || []).length}
         </span>
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -239,11 +247,17 @@ export function SeyaInbox({
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterId>("toutes");
+  const [threadWindow, setThreadWindow] = useState(THREAD_WINDOW);
   const threadRef = useRef<HTMLDivElement>(null);
+  const safeInbox = useMemo(
+    () => inbox.map((conversation) => normalizeSeyaConversation(conversation) as SeyaConversation),
+    [inbox],
+  );
+  const safeSelected = selected ? (normalizeSeyaConversation(selected) as SeyaConversation) : null;
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return inbox.filter((conversation) => {
+    return safeInbox.filter((conversation) => {
       const tag = inboxTag(conversation);
       if (
         filter === "en_cours" &&
@@ -274,7 +288,11 @@ export function SeyaInbox({
       const hay = `${displayPersonName(conversation.firstName, conversation.lastName)} ${conversation.phone} ${conversation.treatment} ${conversation.offerLabel || ""}`.toLowerCase();
       return hay.includes(needle);
     });
-  }, [filter, inbox, query]);
+  }, [filter, safeInbox, query]);
+
+  useEffect(() => {
+    setThreadWindow(THREAD_WINDOW);
+  }, [safeSelected?.id]);
 
   useEffect(() => {
     const node = threadRef.current;
@@ -282,29 +300,32 @@ export function SeyaInbox({
       return;
     }
     node.scrollTop = node.scrollHeight;
-  }, [selected?.id, selected?.messages?.length]);
+  }, [safeSelected?.id, safeSelected?.messages?.length, threadWindow]);
 
   const crmViews = useMemo(() => {
     const views = new Map<string, CrmView | null>();
-    for (const conversation of inbox) {
+    for (const conversation of safeInbox) {
       views.set(conversation.id, crmViewFor(conversation, crmLeadFor(conversation, leads)));
     }
     return views;
-  }, [inbox, leads]);
+  }, [safeInbox, leads]);
 
-  const lead = selected ? crmLeadFor(selected, leads) : null;
-  const selectedCrm = selected ? crmViews.get(selected.id) || crmViewFor(selected, lead) : null;
-  const crmLeadHref = selected
-    ? lead?.id || selected.leadId
-      ? `/dashboard/crm-leads?lead=${encodeURIComponent(lead?.id || selected.leadId)}`
-      : selected.phone
-        ? `/dashboard/crm-leads?phone=${encodeURIComponent(selected.phone)}`
+  const lead = safeSelected ? crmLeadFor(safeSelected, leads) : null;
+  const selectedCrm = safeSelected ? crmViews.get(safeSelected.id) || crmViewFor(safeSelected, lead) : null;
+  const crmLeadHref = safeSelected
+    ? lead?.id || safeSelected.leadId
+      ? `/dashboard/crm-leads?lead=${encodeURIComponent(lead?.id || safeSelected.leadId)}`
+      : safeSelected.phone
+        ? `/dashboard/crm-leads?phone=${encodeURIComponent(safeSelected.phone)}`
         : "/dashboard/crm-leads"
     : "/dashboard/crm-leads";
-  const selectedTag = selected ? inboxTag(selected) : null;
-  const planningHref = selected
-    ? seyaPlanningHref(selected, appointments)
+  const selectedTag = safeSelected ? inboxTag(safeSelected) : null;
+  const planningHref = safeSelected
+    ? seyaPlanningHref(safeSelected, appointments)
     : null;
+  const selectedMessages = safeSelected?.messages || [];
+  const hiddenCount = Math.max(0, selectedMessages.length - threadWindow);
+  const visibleMessages = hiddenCount ? selectedMessages.slice(-threadWindow) : selectedMessages;
 
   return (
     <section className="flex h-full min-h-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
@@ -364,7 +385,7 @@ export function SeyaInbox({
                   key={conversation.id}
                   conversation={conversation}
                   crm={crmViews.get(conversation.id) || null}
-                  selected={selected?.id === conversation.id}
+                  selected={safeSelected?.id === conversation.id}
                   onSelect={onSelect}
                 />
               ))
@@ -372,23 +393,24 @@ export function SeyaInbox({
           </div>
         </aside>
 
+        <SeyaInboxBoundary resetKey={safeSelected?.id || ""}>
         <div className="flex min-h-0 flex-col overflow-hidden bg-[#f7f8fa]">
-          {selected ? (
+          {safeSelected ? (
             <>
               <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold">
-                      {displayPersonName(selected.firstName, selected.lastName) ||
-                        selected.phone}
+                      {displayPersonName(safeSelected.firstName, safeSelected.lastName) ||
+                        safeSelected.phone}
                     </h2>
                     {selectedCrm ? (
                       <CrmStatusBadge crm={selectedCrm} size="md" />
                     ) : (
                       <span
-                        className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${tagStyles[inboxTag(selected)]}`}
+                        className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${tagStyles[inboxTag(safeSelected)]}`}
                       >
-                        {inboxTagLabel(inboxTag(selected))}
+                        {inboxTagLabel(inboxTag(safeSelected))}
                       </span>
                     )}
                     {selectedTag === "rdv" && planningHref ? (
@@ -401,7 +423,7 @@ export function SeyaInbox({
                     ) : null}
                   </div>
                   <p className="mt-1 text-sm font-medium text-slate-500">
-                    {selected.phone || "Pas de téléphone"}
+                    {safeSelected.phone || "Pas de téléphone"}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -422,19 +444,19 @@ export function SeyaInbox({
                   </button>
                 </div>
               </div>
-              {selected.sendError ? (
+              {safeSelected.sendError ? (
                 <p className="bg-rose-50 px-5 py-2 text-sm font-medium text-rose-800">
-                  Seya n’a pas pu répondre sur WhatsApp. {selected.sendError}{" "}
+                  Seya n’a pas pu répondre sur WhatsApp. {safeSelected.sendError}{" "}
                   L’équipe peut reprendre le fil ici.
                 </p>
               ) : null}
-              {selected.teamHandoff?.status === "failed" ? (
+              {safeSelected.teamHandoff?.status === "failed" ? (
                 <p className="bg-rose-50 px-5 py-2 text-sm font-medium text-rose-800">
                   La demande n’a pas pu être transmise à l’équipe.{" "}
-                  {selected.teamHandoff.error}{" "}
+                  {safeSelected.teamHandoff.error}{" "}
                   Nouvelle tentative automatique toutes les 10 minutes
-                  {selected.teamHandoff.attempts
-                    ? ` (${selected.teamHandoff.attempts} essai${selected.teamHandoff.attempts > 1 ? "s" : ""})`
+                  {safeSelected.teamHandoff.attempts
+                    ? ` (${safeSelected.teamHandoff.attempts} essai${safeSelected.teamHandoff.attempts > 1 ? "s" : ""})`
                     : ""}
                   .
                 </p>
@@ -448,7 +470,16 @@ export function SeyaInbox({
                 ref={threadRef}
                 className="seya-pane-scroll min-h-0 flex-1 space-y-3 px-5 py-4"
               >
-                {selected.messages.map((message) => {
+                {hiddenCount ? (
+                  <button
+                    type="button"
+                    onClick={() => setThreadWindow((current) => current + THREAD_WINDOW)}
+                    className="mx-auto rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm"
+                  >
+                    Afficher les messages précédents ({hiddenCount})
+                  </button>
+                ) : null}
+                {visibleMessages.map((message) => {
                   const fromLead = message.author === "lead";
                   const fromCentre = message.author === "centre";
                   return (
@@ -477,11 +508,11 @@ export function SeyaInbox({
                   );
                 })}
               </div>
-              {selected.proposedSlots.length > 0 &&
+              {safeSelected.proposedSlots.length > 0 &&
               (settings.bookAppointment || settings.seyaMission === "welcome_relance_book" || settings.seyaMission === "book") &&
-              selected.healthReview?.status !== "awaiting_human_health_review" ? (
+              safeSelected.healthReview?.status !== "awaiting_human_health_review" ? (
                 <div className="grid gap-2 border-t border-slate-200 bg-white px-5 py-3 md:grid-cols-3">
-                  {selected.proposedSlots.map((slot, index) => (
+                  {safeSelected.proposedSlots.map((slot, index) => (
                     <button
                       key={`${slot.date}-${slot.time}`}
                       type="button"
@@ -531,7 +562,7 @@ export function SeyaInbox({
         </div>
 
         <aside className="seya-pane-scroll min-h-0 bg-white p-4">
-          {selected ? (
+          {safeSelected ? (
             <div className="grid gap-3">
               <section className="rounded-2xl border border-slate-200 p-4">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
@@ -541,28 +572,28 @@ export function SeyaInbox({
                   <div>
                     <dt className="text-[11px] font-medium text-slate-400">Nom</dt>
                     <dd className="font-semibold">
-                      {displayPersonName(selected.firstName, selected.lastName) ||
+                      {displayPersonName(safeSelected.firstName, safeSelected.lastName) ||
                         "—"}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-[11px] font-medium text-slate-400">Téléphone</dt>
-                    <dd className="font-medium">{selected.phone || "—"}</dd>
+                    <dd className="font-medium">{safeSelected.phone || "—"}</dd>
                   </div>
                   <div className="col-span-2">
                     <dt className="text-[11px] font-medium text-slate-400">Offre</dt>
                     <dd className="font-medium">
-                      {selected.offerLabel ||
-                        (/lead meta|meta lead/i.test(selected.treatment)
+                      {safeSelected.offerLabel ||
+                        (/lead meta|meta lead/i.test(safeSelected.treatment)
                           ? "—"
-                          : selected.treatment) ||
+                          : safeSelected.treatment) ||
                         "—"}
                     </dd>
                   </div>
                   <div className="col-span-2">
                     <dt className="text-[11px] font-medium text-slate-400">Campagne</dt>
                     <dd className="font-medium">
-                      {selected.campaign || lead?.campaign || "—"}
+                      {safeSelected.campaign || lead?.campaign || "—"}
                     </dd>
                   </div>
                   <div>
@@ -573,7 +604,7 @@ export function SeyaInbox({
                   </div>
                   <div>
                     <dt className="text-[11px] font-medium text-slate-400">Statut</dt>
-                    <dd className="font-medium">{selectedCrm?.status || selected.status}</dd>
+                    <dd className="font-medium">{selectedCrm?.status || safeSelected.status}</dd>
                   </div>
                   {selectedCrm?.recallDate ? (
                     <div className="col-span-2">
@@ -585,7 +616,7 @@ export function SeyaInbox({
                   ) : null}
                 </dl>
               </section>
-              {selected.healthReview?.status === "awaiting_human_health_review" ? (
+              {safeSelected.healthReview?.status === "awaiting_human_health_review" ? (
                 <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">
                     Vérification santé
@@ -595,11 +626,11 @@ export function SeyaInbox({
                     avant toute séance.
                   </p>
                   <p className="mt-2 text-sm font-medium text-amber-900">
-                    Transférer à : {selected.healthTask?.transferTo || selected.healthReview.transferTo || "l’équipe soignante"}
+                    Transférer à : {safeSelected.healthTask?.transferTo || safeSelected.healthReview.transferTo || "l’équipe soignante"}
                   </p>
-                  {selected.healthTask?.context ? (
+                  {safeSelected.healthTask?.context ? (
                     <pre className="mt-3 whitespace-pre-wrap rounded-2xl bg-white/80 px-3 py-2 text-xs font-medium leading-5 text-slate-700">
-                      {selected.healthTask.context}
+                      {safeSelected.healthTask.context}
                     </pre>
                   ) : null}
                   <button
@@ -616,9 +647,9 @@ export function SeyaInbox({
                   Rendez-vous
                 </p>
                 <p className="mt-2 text-sm font-medium text-slate-700">
-                  {selected.bookedSlot?.label ||
-                    (selected.status === "À recontacter" ||
-                    selected.status === "Revue santé"
+                  {safeSelected.bookedSlot?.label ||
+                    (safeSelected.status === "À recontacter" ||
+                    safeSelected.status === "Revue santé"
                       ? "À poser après vérification"
                       : "Aucun RDV")}
                 </p>
@@ -636,7 +667,7 @@ export function SeyaInbox({
                   Résumé
                 </p>
                 <p className="mt-2 text-sm font-medium leading-6 text-slate-700">
-                  {factualSummary(selected)}
+                  {factualSummary(safeSelected)}
                 </p>
               </section>
             </div>
@@ -646,6 +677,7 @@ export function SeyaInbox({
             </p>
           )}
         </aside>
+        </SeyaInboxBoundary>
       </div>
     </section>
   );

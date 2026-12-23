@@ -1681,6 +1681,7 @@ async function handleIncoming(
     firstName: next.firstName,
     offer: next.qualification?.need || next.treatment || "",
     history: next.messages,
+    keepModelReply: result?.via === "v2",
     ...prospectFlags,
   });
   if (earlySteer.blockBooking) {
@@ -2105,6 +2106,7 @@ async function handleIncoming(
     firstName: next.firstName,
     offer: next.qualification?.need || next.treatment || "",
     history: next.messages,
+    keepModelReply: result?.via === "v2",
     bookingOpen: Boolean(
       (next.proposedSlots || []).length ||
       next.bookingState?.pendingQuestion ||

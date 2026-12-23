@@ -37,6 +37,7 @@ import { normalizeRecovery } from "@/api/seya/v2/recovery";
 import { normalizeModules } from "@/api/seya/v2/modules";
 import { mutateCenterSettings } from "@/api/seya/settings-write";
 import { loadConversationList, withConversationSource } from "@/api/seya/conversation-source";
+import { pickLoadedConversation } from "@/lib/seya-conversation-view";
 import { ficheFromRow, SEYA_FICHE_SELECT } from "@/api/seya/fiche-select";
 import { seyaFicheGaps, UNREAD_GAP } from "@/api/seya/fiche-gaps";
 import {
@@ -1430,11 +1431,7 @@ export async function loadSeyaConversationBody(conversation: Pick<SeyaConversati
   const threads = (data || [])
     .map((row) => (row as { data?: SeyaConversation }).data)
     .filter((item): item is SeyaConversation => Boolean(item));
-  return (
-    threads.find((item) => item.id === conversation.id) ||
-    threads[0] ||
-    null
-  );
+  return pickLoadedConversation(threads, conversation) as SeyaConversation | null;
 }
 
 /** Rafraîchissement de la boîte Seya : seulement les conversations, pas toute la fiche de réglages. */

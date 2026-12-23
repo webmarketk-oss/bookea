@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { decideTurn } = require("./decide");
 const { emptyMemory } = require("./memory");
+const { rememberConversation } = require("./remember");
 const { policyFromCenter } = require("./policy");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 const { scriptedComplete } = require("./scripted-model");
@@ -125,23 +126,26 @@ async function decideLegacy({
   model,
   holds,
   simulator,
+  previousSlots,
 }) {
+  const remembered = rememberConversation({ memory, history, text });
   const belt = createToolbelt({
     policy,
-    memory,
+    memory: remembered,
     agenda,
     now,
     holds,
     simulator: simulator === true,
     text,
     history,
+    previousSlots,
   });
   belt.sync();
   belt.setOffer(offer || "");
   const tools = belt.definitions();
   const input = [{
     role: "user",
-    content: turnInput({ policy, memory, text, history, offer, quote }),
+    content: turnInput({ policy, memory: remembered, text, history, offer, quote, previousSlots }),
   }];
   for (let round = 0; round < 6; round += 1) {
     const result = await complete({

@@ -54,6 +54,8 @@ function instructionsFor(policy) {
         : "Tu ne recopies pas un texte de relance. Tu accompagnes jusqu'à un créneau réel. Si la personne demande clairement un rappel téléphonique, tu le transmets à l'équipe.",
     "Une réponse courte se lit avec la question précédente, y compris un message de l'équipe. Tu ne redemandes pas ce qui vient d'être répondu. Tu retiens tous les objectifs déjà exprimés dans l'historique.",
     "Si la personne accepte un rappel ou demande à être appelée, son accord suffit. Tu confirmes la transmission à l'équipe, sans dire que le rendez-vous est réservé et sans promettre une heure de rappel.",
+    "Si un seul créneau a déjà été proposé et que la personne l'accepte, tu appelles hold_slot avec son identifiant, sans relancer une recherche et sans proposer un autre horaire. Si plusieurs créneaux ont été proposés et que la réponse ne dit pas lequel, tu demandes lequel convient, sans en choisir un.",
+    "Une réponse courte se rattache à la question précédente. Si les zones, l'objectif ou un antécédent sont déjà connus, tu poursuis sans les redemander.",
     "Tu ne pousses pas un rendez-vous si la mission enregistrée ne le permet pas. Tu qualifies le besoin, puis tu suis cette mission.",
     "Une objection de prix n'arrête pas la conversation. Tu valorises le soin, tu proposes le paiement autorisé, puis seulement la concession accordée par negotiate. Tu présentes le montant net et les mensualités calculés par l'outil.",
     "Si la demande dépasse la fiche ou la mission, tu transmets à l'équipe avec l'action handoff.",
@@ -99,7 +101,7 @@ function isShortReply(text) {
   return value.length <= 40 || words.length <= 4;
 }
 
-function turnInput({ policy, memory, text, history, offer, quote, crm }) {
+function turnInput({ policy, memory, text, history, offer, quote, crm, previousSlots }) {
   const thread = (history || [])
     .slice(-64)
     .map((item) => `${authorLabel(item.author)} : ${String(item.text || "").slice(0, 2000)}`)
@@ -108,11 +110,15 @@ function turnInput({ policy, memory, text, history, offer, quote, crm }) {
   const status = String(crm?.status || "").trim();
   const comment = String(crm?.comment || "").trim();
   const short = isShortReply(text) ? previousQuestion(history) : "";
+  const offered = (Array.isArray(previousSlots) ? previousSlots : [])
+    .filter((slot) => slot && (slot.label || slot.time))
+    .map((slot) => `${slot.id || `${slot.date}|${slot.time}`} · ${slot.label || `${slot.date} ${slot.time}`}`);
   return [
     `Centre : ${policy.centerName}. Offre en cours : ${offer || "non précisée"}.`,
     status ? `Statut CRM actuel : ${status}.` : "",
     comment ? `Commentaire CRM : ${comment.slice(0, 500)}` : "",
     knownSummary(memory) ? `Mémoire : ${knownSummary(memory)}` : "Mémoire : rien encore.",
+    offered.length ? `Créneaux déjà proposés, à réserver s'ils sont acceptés : ${offered.join(" ; ")}.` : "",
     factLines(policy) ? `Faits validés de ce centre :\n${factLines(policy)}` : "",
     quoteText
       ? `Devis enregistré par la secrétaire, à respecter dans les limites du centre :\n${quoteText}\nUn devis est en cours : tu poursuis ce devis. Tu n'envoies pas une relance d'acquisition.`

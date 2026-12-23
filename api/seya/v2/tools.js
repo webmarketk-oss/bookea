@@ -1,4 +1,5 @@
 const { isSlotBusy, suggestAvailableSlots } = require("../agent");
+const { chosenAcceptedSlot, slotChoiceAmbiguous } = require("./booking");
 const { classifyHealthMessage } = require("../health");
 const { decideConfirmation, isStop } = require("./confirmation");
 const { decideCommercial, installmentPlan, netAmount } = require("./negotiation");
@@ -25,8 +26,15 @@ function depositFact(link, simulator) {
   return `${link.name || "Acompte"} : ${message || url}`;
 }
 
-function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, history }) {
-  const offered = [];
+function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, history, previousSlots }) {
+  const offered = (Array.isArray(previousSlots) ? previousSlots : [])
+    .filter((slot) => slot && slot.date && slot.time)
+    .map((slot) => ({
+      id: slot.id || slotId(slot),
+      date: String(slot.date || "").slice(0, 10),
+      time: String(slot.time || "").slice(0, 5),
+      label: String(slot.label || `${slot.date} ${slot.time}`),
+    }));
   const sharedHolds = holds || new Set();
   let hold = null;
   let facts = [];
@@ -257,6 +265,16 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     const slot = offered.find((item) => item.id === id);
     if (!slot) {
       return { ok: false, reason: "unknown_slot" };
+    }
+    if (offered.length > 1) {
+      const view = { messages: thread, proposedSlots: offered };
+      if (slotChoiceAmbiguous(turnText, view, offered)) {
+        return { ok: false, reason: "ambiguous" };
+      }
+      const chosen = chosenAcceptedSlot(turnText, view, offered);
+      if (chosen && slotId(chosen) !== slot.id) {
+        return { ok: false, reason: "ambiguous" };
+      }
     }
     const service = serviceForOffer(policy, state.offer || "");
     const duration = service?.duration || 45;
@@ -573,7 +591,7 @@ function toolCatalog() {
     },
     {
       name: "hold_slot",
-      description: "Réserve un créneau déjà renvoyé par search_slots, sans l'enregistrer dans l'agenda.",
+      description: "Réserve un créneau déjà proposé, y compris au message précédent, sans l'enregistrer dans l'agenda.",
       parameters: {
         type: "object",
         additionalProperties: false,
