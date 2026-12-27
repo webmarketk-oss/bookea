@@ -1,5 +1,10 @@
 {
   "regions": ["fra1"],
+  "git": {
+    "deploymentEnabled": {
+      "coiffure-foundations": false
+    }
+  },
   "crons": [
     {
       "path": "/api/sms/dispatch",

@@ -14,6 +14,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ReceiptText,
+  Scissors,
   Settings,
   ShieldCheck,
   UserRound,
@@ -23,6 +24,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type MutableRefObject, type Ref } from "react";
 import { BookeaLogo } from "@/components/bookea-logo";
 import { canOpenWebkPilotage } from "@/api/pilotage/webk-logic";
+import { useCenterActivity } from "@/hooks/use-center-activity";
+import { activityNavVisibility } from "@/lib/activity-profile";
 import { clearCenterAccessCache, loadIsBookeaAdmin } from "@/lib/center-access";
 import { createClient } from "@/lib/supabase";
 import { CenterSwitcher } from "./center-switcher";
@@ -50,6 +53,11 @@ export default function Sidebar({
   const router = useRouter();
   const [isBookeaAdmin, setIsBookeaAdmin] = useState(false);
   const [showPilotage, setShowPilotage] = useState(false);
+  const { activity } = useCenterActivity();
+  const nav = activityNavVisibility(activity);
+  const showHairCatalog = nav.showHairCatalog;
+  const showHairPlanning = nav.showHairPlanning;
+  const showHairSettings = nav.showHairSettings;
   const crmOpen =
     pathname.startsWith("/dashboard/crm-leads") ||
     pathname.startsWith("/dashboard/crm-clients") ||
@@ -243,23 +251,60 @@ export default function Sidebar({
           />
         </NavGroup>
 
-        <NavItem
-          href="/dashboard/agenda"
-          label="Agenda"
-          icon={Calendar}
-          active={pathname.startsWith("/dashboard/agenda")}
-          collapsed={collapsed}
-          onExpand={() => onCollapsedChange(false)}
-        />
+        {nav.showAestheticAgenda ? (
+          <NavItem
+            href="/dashboard/agenda"
+            label="Agenda"
+            icon={Calendar}
+            active={pathname.startsWith("/dashboard/agenda")}
+            collapsed={collapsed}
+            onExpand={() => onCollapsedChange(false)}
+          />
+        ) : null}
 
-        <NavItem
-          href="/dashboard/parametres-centre"
-          label="Paramètres du centre"
-          icon={Settings}
-          active={pathname.startsWith("/dashboard/parametres-centre")}
-          collapsed={collapsed}
-          onExpand={() => onCollapsedChange(false)}
-        />
+        {showHairPlanning ? (
+          <NavItem
+            href="/dashboard/planning-coiffure"
+            label="Planning coiffure"
+            icon={Scissors}
+            active={pathname.startsWith("/dashboard/planning-coiffure")}
+            collapsed={collapsed}
+            onExpand={() => onCollapsedChange(false)}
+          />
+        ) : null}
+
+        {showHairCatalog ? (
+          <NavItem
+            href="/dashboard/catalogue-coiffure"
+            label="Catalogue coiffure"
+            icon={Scissors}
+            active={pathname.startsWith("/dashboard/catalogue-coiffure")}
+            collapsed={collapsed}
+            onExpand={() => onCollapsedChange(false)}
+          />
+        ) : null}
+
+        {nav.showAestheticSettings ? (
+          <NavItem
+            href="/dashboard/parametres-centre"
+            label="Paramètres du centre"
+            icon={Settings}
+            active={pathname.startsWith("/dashboard/parametres-centre")}
+            collapsed={collapsed}
+            onExpand={() => onCollapsedChange(false)}
+          />
+        ) : null}
+
+        {showHairSettings ? (
+          <NavItem
+            href="/dashboard/parametres-coiffure"
+            label="Réglages coiffure"
+            icon={Settings}
+            active={pathname.startsWith("/dashboard/parametres-coiffure")}
+            collapsed={collapsed}
+            onExpand={() => onCollapsedChange(false)}
+          />
+        ) : null}
 
         <NavGroup
           label="Tarifs"

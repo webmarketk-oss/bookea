@@ -12,22 +12,17 @@ import {
   LogOut,
   Menu,
   ReceiptText,
+  Scissors,
   ShieldCheck,
   UserRound,
   Users,
 } from "lucide-react";
 import { BookeaLogo } from "@/components/bookea-logo";
+import { useCenterActivity } from "@/hooks/use-center-activity";
+import { activityNavVisibility } from "@/lib/activity-profile";
 import { clearCenterAccessCache, loadIsBookeaAdmin } from "@/lib/center-access";
 import { createClient } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
-
-const primaryItems = [
-  { href: "/dashboard", label: "Accueil", icon: LayoutDashboard },
-  { href: "/dashboard/crm-leads", label: "Leads", icon: Users },
-  { href: "/dashboard/crm-clients", label: "Clients", icon: UserRound },
-  { href: "/dashboard/agenda", label: "Agenda", icon: Calendar },
-  { href: "/dashboard/facturation", label: "Caisse", icon: ReceiptText },
-];
 
 const commercialItems = [
   { href: "/dashboard/seya-crm", label: "Seya", icon: Bot },
@@ -39,6 +34,9 @@ export function MobileDashboardNav() {
   const pathname = usePathname();
   const router = useRouter();
   const [isBookeaAdmin, setIsBookeaAdmin] = useState(false);
+  const { activity } = useCenterActivity();
+  const nav = activityNavVisibility(activity);
+  const showHairCatalog = nav.showHairCatalog;
 
   useEffect(() => {
     let alive = true;
@@ -50,9 +48,29 @@ export function MobileDashboardNav() {
     };
   }, []);
 
-  const items = isBookeaAdmin
-    ? [...primaryItems, ...commercialItems, { href: "/dashboard/admin-centres", label: "Admin", icon: ShieldCheck }]
-    : [...primaryItems, ...commercialItems];
+  const activityItems = [
+    ...(nav.showAestheticAgenda
+      ? [{ href: "/dashboard/agenda", label: "Agenda", icon: Calendar }]
+      : []),
+    ...(nav.showHairPlanning
+      ? [{ href: "/dashboard/planning-coiffure", label: "Planning", icon: Scissors }]
+      : []),
+    ...(showHairCatalog
+      ? [{ href: "/dashboard/catalogue-coiffure", label: "Catalogue", icon: Scissors }]
+      : []),
+  ];
+
+  const items = [
+    { href: "/dashboard", label: "Accueil", icon: LayoutDashboard },
+    { href: "/dashboard/crm-leads", label: "Leads", icon: Users },
+    { href: "/dashboard/crm-clients", label: "Clients", icon: UserRound },
+    ...activityItems,
+    { href: "/dashboard/facturation", label: "Caisse", icon: ReceiptText },
+    ...commercialItems,
+    ...(isBookeaAdmin
+      ? [{ href: "/dashboard/admin-centres", label: "Admin", icon: ShieldCheck }]
+      : []),
+  ];
 
   async function handleLogout() {
     const supabase = createClient();

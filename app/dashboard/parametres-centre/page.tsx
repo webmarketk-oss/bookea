@@ -82,6 +82,7 @@ import {
 } from "@/lib/lead-offer-routes";
 import { loadLeadNotifySettings, saveLeadNotifySettings } from "@/lib/lead-notify-settings";
 import { LoyaltySettings } from "@/components/dashboard/loyalty-settings";
+import { ModuleGate } from "@/components/dashboard/module-gate";
 
 type StripeConnectStatus = {
   ok?: boolean;
@@ -346,7 +347,7 @@ const serviceColorPresets = [
 const serviceColorFallback = (index: number) =>
   serviceColorPresets[index % serviceColorPresets.length];
 
-export default function CenterSettingsPage() {
+function CenterSettingsPage() {
   const [activeTab, setActiveTab] = useState(() => {
     if (typeof window === "undefined") {
       return "profil";
@@ -4758,5 +4759,13 @@ function SeyaKeywordHint({
         Utiliser
       </button>
     </p>
+  );
+}
+
+export default function CenterSettingsRoute() {
+  return (
+    <ModuleGate module="esthetique">
+      <CenterSettingsPage />
+    </ModuleGate>
   );
 }
