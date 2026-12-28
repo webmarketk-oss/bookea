@@ -76,9 +76,17 @@ describe("intelligence commerciale", () => {
         text: item.text,
       });
       const explicit = /cure|forfait|traitement complet/.test(item.text.toLowerCase());
+      const discovery = /bilan|découverte|decouverte|essai/i.test(item.offer);
       const joined = selected.lines.join(" ");
-      if (!explicit) {
+      if (!explicit && discovery) {
         assert.equal(joined.includes("890") || joined.includes("1200"), false, `${item.mode} ${item.offer} ${item.text}`);
+      }
+      if (!discovery && /combien|tarif|prix|coûte|coute/i.test(item.text)) {
+        assert.equal(selected.lines.length > 0, true, `${item.mode} ${item.offer} ${item.text}`);
+      }
+      if (!explicit && !discovery && selected.lines.some((line) => /Cure :/.test(line) && /890|1200/.test(line))) {
+        const onlyStarting = selected.lines.every((line) => /a partir|à partir|selon /i.test(line) || !/890|1200/.test(line));
+        assert.equal(onlyStarting, true, `${item.mode} ${item.offer} ${item.text}`);
       }
       if (explicit) {
         assert.equal(selected.explicitPackage, true);

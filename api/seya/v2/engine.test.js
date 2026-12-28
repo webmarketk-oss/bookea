@@ -173,5 +173,7 @@ test("V2 répond sans réserver, et un échec laisse la main à V1", async () =>
       throw new Error("modèle indisponible");
     },
   });
-  assert.equal(failed, null);
+  assert.equal(failed?.via, "v2");
+  assert.match(String(failed?.conversation?.messages?.at(-1)?.text || ""), /reste avec vous/);
+  assert.equal(failed?.shouldBook, null);
 });

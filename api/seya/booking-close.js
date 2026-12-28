@@ -1,5 +1,5 @@
 const { last9Phone } = require("./conversation-key");
-const { threadHasConfirmedVisit } = require("./conversation");
+const { threadHasBookingConfirmation, threadHasConfirmedVisit } = require("./conversation");
 
 function matchesBookedLead(conversation, match) {
   const leadId = String(match?.leadId || "").trim();
@@ -31,14 +31,15 @@ function closeConversationsForBooking(conversations, match, appointment) {
     if (!item || !matchesBookedLead(item, match)) {
       return item;
     }
+    const confirmed = appointment?.status === "RDV confirmé" || item.status === "RDV confirmé";
     return {
       ...item,
-      status: "RDV confirmé",
+      status: confirmed ? "RDV confirmé" : "RDV pris",
       bookedSlot: slot || item.bookedSlot,
       proposedSlots: [],
       bookingState: {
         ...(item.bookingState || {}),
-        appointmentStatus: "confirmed",
+        appointmentStatus: confirmed ? "confirmed" : "recorded",
         pendingQuestion: null,
         lastOfferedSlots: [],
       },
@@ -53,26 +54,29 @@ function conversationHasStaffBooking(conversation) {
     conversation?.bookingState?.appointmentStatus === "confirmed" ||
     Boolean(conversation?.bookedSlot) ||
     /rdv pris|rdv confirm|terminé|termine/i.test(status) ||
-    threadHasConfirmedVisit(conversation)
+    threadHasConfirmedVisit(conversation) ||
+    threadHasBookingConfirmation(conversation)
   );
 }
 
 function sealConfirmedConversation(conversation) {
   const status = String(conversation?.status || "");
+  const visitConfirmed = status === "RDV confirmé" || threadHasConfirmedVisit(conversation);
   const alreadyClosed = /rdv pris|rdv confirm|terminé|termine/i.test(status);
   const alreadyFlagged =
     conversation?.bookingState?.appointmentStatus === "confirmed" ||
+    conversation?.bookingState?.appointmentStatus === "recorded" ||
     Boolean(conversation?.bookedSlot);
-  if (alreadyClosed && alreadyFlagged) {
+  if (alreadyClosed && alreadyFlagged && (visitConfirmed ? status === "RDV confirmé" : status === "RDV pris" || /terminé|termine/i.test(status))) {
     return conversation;
   }
   return {
     ...conversation,
-    status: /terminé|termine/i.test(status) ? conversation.status : "RDV confirmé",
+    status: /terminé|termine/i.test(status) ? conversation.status : visitConfirmed ? "RDV confirmé" : "RDV pris",
     proposedSlots: [],
     bookingState: {
       ...(conversation.bookingState || {}),
-      appointmentStatus: "confirmed",
+      appointmentStatus: visitConfirmed ? "confirmed" : "recorded",
       pendingQuestion: null,
       lastOfferedSlots: [],
     },

@@ -506,7 +506,7 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
           dayPart: null,
           requestedDate: null,
           requestedWeekday: null,
-          pendingQuestion: "offer_slots",
+          pendingQuestion: agent.bookAppointment ? "offer_slots" : null,
         };
       }
       sent.push({

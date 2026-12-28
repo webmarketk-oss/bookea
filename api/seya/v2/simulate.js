@@ -317,6 +317,7 @@ async function runTurn({ policy, seya, body, agenda, env }) {
     history: v2History,
     quote: v2.commercial?.quote || v2.memory?.quote || null,
     advantages: v2.commercial?.quote?.advantages || v2.memory?.quote?.advantages || [],
+    keepCommercialReply: true,
   });
   return {
     center: { id: policy.centerId, name: policy.centerName, mission: policy.mission },

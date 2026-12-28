@@ -105,7 +105,6 @@ test("statuts sans relance : affichés tels quels, relances bloquées, conversat
   const noRelance = [
     "Pas intéressé",
     "Hors zone",
-    "En réflexion",
     "Reviendra vers nous",
     "Prospect perdu",
     "Acompte envoyé",
@@ -134,7 +133,7 @@ test("statuts sans relance : affichés tels quels, relances bloquées, conversat
 });
 
 test("statuts encore actifs : Seya peut relancer", async () => {
-  for (const status of ["Nouveau", "Message WhatsApp envoyé", "Apl en abs", "À relancer"]) {
+  for (const status of ["Nouveau", "Message WhatsApp envoyé", "Apl en abs", "À relancer", "En réflexion"]) {
     const hold = await loadRelanceHoldKeys(
       leadsTable([lead("l1", status, "0611111111")]),
       "center-1",

@@ -97,7 +97,7 @@ test("Emma (Dépil Tech Vichy) : la ville d’abord, puis la pause respectée", 
   assert.equal(conversation.leadPause.reason, "reflexion");
   assert.equal(conversation.bookingState.pendingQuestion, "no_slots");
   assert.doesNotMatch(String(conversation.status), /pas int[eé]ress/i);
-  assert.equal(shouldSkipRelance(conversation), true);
+  assert.equal(shouldSkipRelance(conversation), false);
 });
 
 for (const pause of ["Je reviens vers vous", "Pas pour le moment", "Je vous recontacterai"]) {
@@ -123,7 +123,7 @@ test("après la pause, un simple message ne relance ni les créneaux ni les rela
   assert.match(lastSeya(conversation), /samedi/i);
   assert.doesNotMatch(lastSeya(conversation), BOOKING_PUSH);
   assert.ok(conversation.leadPause);
-  assert.equal(shouldSkipRelance(conversation), true);
+  assert.equal(shouldSkipRelance(conversation), false);
 
   conversation = await say(conversation, "C’est bon j’ai réfléchi, je voudrais un rendez-vous mardi");
   assert.equal(conversation.leadPause, null);
@@ -159,7 +159,7 @@ test("détection : pause oui, demande de créneau non", () => {
   }
 });
 
-test("conversation déjà en base (sans état pause) : la relance programmée est bloquée", () => {
+test("conversation déjà en base (sans état pause) : la réflexion laisse la relance prévue", () => {
   const conversation = {
     leadId: "emma",
     firstName: "Emma",
@@ -175,7 +175,7 @@ test("conversation déjà en base (sans état pause) : la relance programmée es
       { id: "5", author: "seya", text: "Quelles sont vos disponibilités ?", at: "2026-10-08T09:11:00Z" },
     ],
   };
-  assert.equal(pickRelanceRound(conversation, new Date("2026-10-11T10:00:00Z")), 0);
+  assert.equal(pickRelanceRound(conversation, new Date("2026-10-11T10:00:00Z")), 1);
 });
 
 function fakeSupabase(settings, { onSecondRead } = {}) {
@@ -251,7 +251,7 @@ test("relance déjà due : bloquée si la pause arrive juste avant l’envoi", a
   assert.equal(sentWhatsApp.length, 0);
 });
 
-test("pause déjà en base : aucune relance envoyée, l’état pause est enregistré sans message", async () => {
+test("pause de réflexion déjà en base : la relance prévue peut partir", async () => {
   sentWhatsApp.length = 0;
   const paused = {
     leadId: "emma",
@@ -271,12 +271,11 @@ test("pause déjà en base : aucune relance envoyée, l’état pause est enregi
   };
   const supabase = fakeSupabase({ seya: { relanceEnabled: true, conversations: [paused] } });
   const sent = await relanceCenter(supabase, supabase.center, new Date("2026-10-20T10:00:00Z"));
-  assert.deepEqual(sent, []);
-  assert.equal(sentWhatsApp.length, 0);
+  assert.equal(sent.length, 1);
+  assert.equal(sentWhatsApp.length, 1);
   const [saved] = supabase.center.settings.seya.conversations;
   assert.equal(saved.leadPause.reason, "reflexion");
-  assert.equal(saved.bookingState.pendingQuestion, "no_slots");
-  assert.equal(saved.messages.length, 4);
+  assert.equal(saved.messages.length, 5);
 });
 
 test("message en attente : une réponse qui pousse le RDV est retenue si la pause arrive entre-temps", () => {

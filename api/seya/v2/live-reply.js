@@ -81,6 +81,17 @@ async function tryLiveV2Reply({
       memory: {
         ...(conversation?.v2Memory || {}),
         ...(seededQuote ? { quote: seededQuote } : {}),
+        ...(conversation?.bookedSlot?.date
+          ? {
+            bookedSlot: conversation.bookedSlot,
+            appointment: conversation?.v2Memory?.appointment || {
+              date: conversation.bookedSlot.date,
+              time: conversation.bookedSlot.time,
+              status: conversation.status || "",
+              id: conversation.appointmentId || conversation.bookedSlot.id || "",
+            },
+          }
+          : {}),
         zones: [
           ...((conversation?.v2Memory && conversation.v2Memory.zones) || []),
           ...String(qualification.zone || "")
@@ -113,11 +124,31 @@ async function tryLiveV2Reply({
       previousSlots,
     });
   } catch {
-    return null;
+    result = null;
   }
   const reply = String(result?.reply || "").trim();
   if (!result?.ok || !reply) {
-    return null;
+    const recovered = "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
+    const nextConversation = {
+      ...conversation,
+      messages: [...(conversation?.messages || []), message("lead", text), message("seya", recovered)],
+      v2Memory: conversation?.v2Memory || {},
+      proposedSlots: conversation?.proposedSlots || [],
+      updatedAt: (now instanceof Date ? now : new Date()).toISOString(),
+    };
+    return {
+      conversation: nextConversation,
+      shouldBook: null,
+      depositNotice: "",
+      cancelAppointment: false,
+      presence: null,
+      via: "v2",
+      model: runner.model,
+      action: "reply",
+      crm: null,
+      commercial: null,
+      recovered: true,
+    };
   }
   const stopped = result.memory?.stopped === true || result.action === "stop";
   const slots = Array.isArray(result.slots) && result.slots.length
@@ -160,15 +191,26 @@ async function tryLiveV2Reply({
     }
     : null;
   const asksWhichSlot = /lequel|quel (créneau|horaire)|quel jour/i.test(reply);
+  const booked = conversation?.bookedSlot?.date && conversation?.bookedSlot?.time ? conversation.bookedSlot : null;
+  const deniesBooking = /ne retrouve pas|introuvable|pas pu enregistrer|n'ai pas pu enregistrer|pas de rendez-vous/i.test(reply);
+  const alreadyBookedReply = booked
+    ? `C'est noté, votre rendez-vous est confirmé${booked.label ? ` : ${booked.label}` : ""}.`
+    : "";
   const outgoing = described.reason === "taken"
     ? "Ce créneau n’est plus disponible. Souhaitez-vous que je regarde un autre horaire ?"
     : shouldBook
       ? (moving ? MOVE_REPLY : CHECKING_REPLY)
       : cancelling
         ? "Je vérifie l'annulation de votre rendez-vous."
-        : described.reason === "ambiguous" && !asksWhichSlot
-          ? "Lequel de ces créneaux vous convient le mieux ?"
-          : reply;
+        : described.reason === "already" && alreadyBookedReply
+          ? alreadyBookedReply
+          : presence
+            ? (deniesBooking || !/confirm/i.test(reply) ? "C'est noté, votre rendez-vous est confirmé." : reply)
+            : booked && deniesBooking
+              ? alreadyBookedReply
+              : described.reason === "ambiguous" && !asksWhichSlot
+                ? "Lequel de ces créneaux vous convient le mieux ?"
+                : reply;
   const nextConversation = {
     ...conversation,
     messages: [...(conversation?.messages || []), message("lead", text), message("seya", outgoing)],

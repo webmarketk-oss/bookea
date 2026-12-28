@@ -1,6 +1,6 @@
 const { TEAM_QUESTION_REPLY } = require("./center-knowledge");
 const { policyFromCenter } = require("./v2/policy");
-const { askedZones, isLaserCare, leadContext, selectPriceLines } = require("./v2/price-talk");
+const { askedZones, asksPriceTurn, completePriceReply, isLaserCare, leadContext, selectPriceLines, speakPrices } = require("./v2/price-talk");
 
 function plain(text) {
   return String(text || "")
@@ -19,7 +19,7 @@ function amountsIn(text) {
 }
 
 function lineAmount(line) {
-  const match = String(line || "").match(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/i);
+  const match = String(line || "").replace(/\buros\b/gi, "euros").match(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/i);
   if (match) {
     return Number(String(match[1]).replace(",", "."));
   }
@@ -154,14 +154,21 @@ function namedCaresIn(text, policy) {
 
 function lineMatchesCare(line, care) {
   const value = plain(line);
-  return Boolean(care) && (value.includes(care) || care.includes(lineLabel(line)));
+  const label = plain(lineLabel(line));
+  if (!care) {
+    return false;
+  }
+  if (value.includes(care) || care.includes(label)) {
+    return true;
+  }
+  return /^(cure|bilan|seance decouverte|seance|forfait)\b/.test(label);
 }
 
 function associatedAmount({ amount, replyPlain, offer, zones, policy, matches }) {
-  let candidates = matches.filter((line) => {
+  let candidates = [...new Set(matches.filter((line) => {
     const value = lineAmount(line);
     return value != null && Math.abs(value - amount) < 0.01;
-  });
+  }))];
   if (!candidates.length) {
     return false;
   }
@@ -217,6 +224,9 @@ function associatedAmount({ amount, replyPlain, offer, zones, policy, matches })
     return true;
   }
   const offerPlain = plain(offer);
+  if (offerPlain && replyPlain.includes(offerPlain) && candidates.every((line) => lineAmount(line) === amount)) {
+    return true;
+  }
   return candidates.some((line) => {
     const label = lineLabel(line);
     return (label && replyPlain.includes(label))
@@ -250,6 +260,7 @@ function commercialGuard({
           offer,
           text,
           context,
+          history,
         })
       : { lines: [] };
   const asked = `${context} ${text || ""}`;
@@ -257,7 +268,7 @@ function commercialGuard({
   const zones = askedZones(asked);
   const laserAsk = isLaserCare(policy, offer, asked);
   const allowedLines = [...(plan.lines || []), ...commercialFacts({ policy, facts, quote })].filter((line) => {
-    if (laserAsk && zones.length && isGenericLaserLine(line)) {
+    if (laserAsk && zones.length && isGenericLaserLine(line) && !/a partir|selon la zone|selon le protocole/.test(plain(line))) {
       return false;
     }
     return true;
@@ -279,7 +290,8 @@ function commercialGuard({
 
   if (laserAsk && zones.length && amountsIn(spoken).length) {
     const genericLaser = /tarif d[eu] l?[e']? ?epilation laser|tarif du epilation laser|epilation laser est (?:de|a)/.test(replyPlain);
-    if (genericLaser) {
+    const starting = /a partir|selon la zone|selon le protocole/.test(replyPlain);
+    if (genericLaser && !starting) {
       errors.push("tarif laser générique présenté pour une zone");
     }
   }
@@ -324,14 +336,59 @@ function commercialGuard({
   return { ok: errors.length === 0, errors };
 }
 
+function commercialFallback(input, policy) {
+  const selected = selectPriceLines({
+    policy,
+    offer: input.offer,
+    text: input.text,
+    context: leadContext(input.history),
+    history: input.history,
+  });
+  if (selected.lines.length) {
+    return speakPrices(selected.lines);
+  }
+  if (selected.nextQuestion) {
+    return selected.nextQuestion;
+  }
+  return "Je reste avec vous sur ce point. Dites-moi ce que vous aimeriez améliorer en priorité.";
+}
+
 function secureCommercialReply(input = {}) {
-  const reply = String(input.reply || "").trim();
+  const reply = String(input.reply || "").trim().replace(/\buros\b/gi, "euros");
   if (!reply) {
     return reply;
   }
   const policy = input.policy || policyFromCenter(input.center || {});
+  if (input.keepCommercialReply === true && reply === TEAM_QUESTION_REPLY && asksPriceTurn(policy, input.text, leadContext(input.history))) {
+    const selected = selectPriceLines({
+      policy,
+      offer: input.offer,
+      text: input.text,
+      context: leadContext(input.history),
+      history: input.history,
+    });
+    if (selected.lines.length) {
+      return completePriceReply("", selected);
+    }
+  }
   const verdict = commercialGuard({ ...input, policy, reply });
-  return verdict.ok ? reply : TEAM_QUESTION_REPLY;
+  if (verdict.ok) {
+    return reply;
+  }
+  if (input.keepCommercialReply === true) {
+    const selected = selectPriceLines({
+      policy,
+      offer: input.offer,
+      text: input.text,
+      context: leadContext(input.history),
+      history: input.history,
+    });
+    if (asksPriceTurn(policy, input.text, leadContext(input.history)) && selected.lines.length) {
+      return completePriceReply(reply, selected);
+    }
+    return commercialFallback(input, policy);
+  }
+  return TEAM_QUESTION_REPLY;
 }
 
 module.exports = {

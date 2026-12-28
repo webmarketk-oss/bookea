@@ -88,8 +88,15 @@ async function createResponse({ apiKey, model, instructions, input, tools, fetch
   let response;
   let payload = {};
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    response = await post(body);
-    payload = await response.json().catch(() => ({}));
+    try {
+      response = await post(body);
+      payload = await response.json().catch(() => ({}));
+    } catch (error) {
+      if (attempt === 2) {
+        throw error;
+      }
+      continue;
+    }
     if (response.ok) {
       break;
     }
@@ -100,6 +107,11 @@ async function createResponse({ apiKey, model, instructions, input, tools, fetch
     }
     if (body.reasoning && /reasoning|unsupported|unknown parameter/i.test(message)) {
       delete body.reasoning;
+      continue;
+    }
+    const spendLimit = /spend limit|insufficient_quota|billing/i.test(message);
+    const transient = !spendLimit && (response.status === 429 || response.status >= 500);
+    if (transient && attempt < 2) {
       continue;
     }
     break;

@@ -10,6 +10,17 @@ const { applyMemoryPatch, knownSummary } = require("./memory");
 const { leadContext, selectPriceLines } = require("./price-talk");
 const { coverageSentence, practicalInfo } = require("../center-facts");
 const { briefForOffer, hoursLine, serviceForOffer } = require("./policy");
+
+function knownCare(policy, offer) {
+  const needle = String(offer || "").trim().toLowerCase();
+  if (!needle) {
+    return false;
+  }
+  return [...(policy?.briefs || []), ...(policy?.services || [])].some((item) => {
+    const name = String(item?.name || "").trim().toLowerCase();
+    return name && (name === needle || name.includes(needle) || needle.includes(name));
+  });
+}
 const { normalizeAutomationServices } = require("./automation-services");
 
 function slotId(slot) {
@@ -104,27 +115,46 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       cabinId: String(args.cabinId || ""),
       ...bounds,
     });
-    const slots = found
-      .filter((slot) => {
-        const [hour, minute] = String(slot.time || "").slice(0, 5).split(":");
-        const value = Number(hour) * 60 + Number(minute || 0);
-        if (Number.isFinite(afterHour) && afterHour >= 0 && value < afterHour * 60) {
-          return false;
-        }
-        if (Number.isFinite(beforeHour) && beforeHour >= 0 && beforeHour <= 23 && value > beforeHour * 60) {
-          return false;
-        }
-        return !sharedHolds.has(slotId(slot));
-      })
-      .slice(0, 3)
-      .map((slot) => ({
+    const keep = (slot) => {
+      const [hour, minute] = String(slot.time || "").slice(0, 5).split(":");
+      const value = Number(hour) * 60 + Number(minute || 0);
+      if (Number.isFinite(afterHour) && afterHour >= 0 && value < afterHour * 60) {
+        return false;
+      }
+      if (Number.isFinite(beforeHour) && beforeHour >= 0 && beforeHour <= 23 && value > beforeHour * 60) {
+        return false;
+      }
+      return !sharedHolds.has(slotId(slot));
+    };
+    const pack = (list) =>
+      list.filter(keep).slice(0, 3).map((slot) => ({
         id: slotId(slot),
         date: String(slot.date || "").slice(0, 10),
         time: String(slot.time || "").slice(0, 5),
         label: String(slot.label || `${slot.date} ${slot.time}`),
       }));
+    let slots = pack(found);
+    let requestedUnavailable = false;
+    const constrained = Boolean(args.date || args.dayPart || weekdays.length || Number.isFinite(afterHour) || Number.isFinite(beforeHour));
+    if (!slots.length && constrained) {
+      const wider = suggestAvailableSlots(agenda?.appointments || [], policy.hours, {
+        count: 48,
+        duration,
+        days: 21,
+        now: now instanceof Date ? now : new Date(),
+        excludeSlots: [...sharedHolds].map((id) => {
+          const [date, time] = String(id).split("|");
+          return { date, time };
+        }),
+        cabinId: String(args.cabinId || ""),
+      });
+      slots = pack(wider);
+      requestedUnavailable = slots.length > 0;
+    }
     offered.splice(0, offered.length, ...slots);
-    return { slots };
+    return requestedUnavailable
+      ? { slots, requestedUnavailable: true, note: "La période demandée n'a pas de créneau. Voici d'autres disponibilités réelles." }
+      : { slots };
   }
 
   function readFacts() {
@@ -134,6 +164,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       offer,
       text: turnText,
       context: leadContext(thread),
+      history: thread,
     });
     const lines = plan.lines;
     const brief = briefForOffer(policy, offer);
@@ -170,6 +201,8 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       stopped: Boolean(state.memory.stopped),
       prices: lines,
       withheldPrices: plan.withheld,
+      missingPrices: plan.missing || [],
+      priceCares: plan.cares || [],
       priceMode: plan.mode,
       nextQuestion: plan.nextQuestion,
       address: policy.address || "",
@@ -287,19 +320,52 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
   }
 
   function rememberedAppointment() {
-    const remembered = state.memory.appointment && typeof state.memory.appointment === "object"
+    const listed = Array.isArray(agenda?.appointments) ? agenda.appointments : [];
+    let remembered = state.memory.appointment && typeof state.memory.appointment === "object"
       ? state.memory.appointment
       : null;
+    if (!remembered && state.memory.bookedSlot?.date) {
+      remembered = {
+        date: state.memory.bookedSlot.date,
+        time: state.memory.bookedSlot.time,
+        status: state.memory.bookedSlot.status || "",
+        id: state.memory.bookedSlot.id || state.memory.bookedSlot.appointmentId || "",
+      };
+    }
+    if (!remembered && listed.length === 1) {
+      const only = listed[0];
+      remembered = {
+        id: only.id || only.appointmentId || "",
+        date: only.date || only.appointment_date || "",
+        time: only.time || only.start || only.starts_at || "",
+        status: only.status || "",
+        serviceId: only.serviceId || only.service_id || "",
+      };
+    }
     if (!remembered) {
       return null;
     }
     const id = String(remembered.id || remembered.appointmentId || "");
-    const listed = Array.isArray(agenda?.appointments) ? agenda.appointments : [];
-    const match = listed.find((item) => id && String(item?.id || "") === id);
+    const match = listed.find((item) => id && String(item?.id || "") === id)
+      || listed.find((item) => {
+        const date = String(item?.date || item?.appointment_date || "").slice(0, 10);
+        const time = String(item?.time || item?.start || item?.starts_at || "").slice(0, 5);
+        return date && date === String(remembered.date || "").slice(0, 10)
+          && time && time === String(remembered.time || "").slice(0, 5);
+      });
     const serviceId = String(
       remembered.serviceId || remembered.service_id || match?.serviceId || match?.service_id || "",
     ).trim();
-    return serviceId ? { ...remembered, serviceId } : remembered;
+    const merged = match
+      ? {
+        ...remembered,
+        id: remembered.id || match.id || "",
+        date: remembered.date || match.date || match.appointment_date || "",
+        time: remembered.time || match.time || match.start || match.starts_at || "",
+        status: remembered.status || match.status || "",
+      }
+      : remembered;
+    return serviceId ? { ...merged, serviceId } : merged;
   }
 
   const SCENE_SERVICE = "00000000-0000-4000-8000-000000000001";
@@ -477,7 +543,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     if (replayKey && seenCalls.has(replayKey)) {
       return seenCalls.get(replayKey);
     }
-    if (args?.offer) {
+    if (args?.offer && knownCare(policy, args.offer)) {
       state.offer = String(args.offer);
     }
     const output = runTool(name, args);
@@ -572,7 +638,7 @@ function toolCatalog() {
     },
     {
       name: "search_slots",
-      description: "Cherche des créneaux réels. N'invente rien. Les jours vont de 0 dimanche à 6 samedi.",
+      description: "Cherche des créneaux réels. N'invente rien. Les jours vont de 0 dimanche à 6 samedi. Si la période demandée est vide, l'outil renvoie d'autres disponibilités réelles et requestedUnavailable.",
       parameters: {
         type: "object",
         additionalProperties: false,

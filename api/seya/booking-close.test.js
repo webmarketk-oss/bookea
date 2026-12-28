@@ -30,8 +30,8 @@ test("un RDV CRM ferme la conversation Seya en cours", () => {
     { date: "2026-10-05", start: "17:30" },
   );
 
-  assert.equal(next[0].status, "RDV confirmé");
-  assert.equal(next[0].bookingState.appointmentStatus, "confirmed");
+  assert.equal(next[0].status, "RDV pris");
+  assert.equal(next[0].bookingState.appointmentStatus, "recorded");
   assert.deepEqual(next[0].proposedSlots, []);
   assert.equal(next[0].bookedSlot.time, "17:30");
   assert.equal(next[1].status, "En cours");
@@ -51,8 +51,8 @@ test("un message de confirmation Seya ferme aussi le fil pour la relance", () =>
   };
   assert.equal(conversationHasStaffBooking(open), true);
   const sealed = sealConfirmedConversation(open);
-  assert.equal(sealed.status, "RDV confirmé");
-  assert.equal(sealed.bookingState.appointmentStatus, "confirmed");
+  assert.equal(sealed.status, "RDV pris");
+  assert.equal(sealed.bookingState.appointmentStatus, "recorded");
 });
 
 test("le matching téléphone ferme aussi un fil sans leadId", () => {
@@ -61,7 +61,7 @@ test("le matching téléphone ferme aussi un fil sans leadId", () => {
     { leadId: "lead-1", phone: "0612345678" },
     { date: "2026-10-05", start: "09:00" },
   );
-  assert.equal(next[0].status, "RDV confirmé");
+  assert.equal(next[0].status, "RDV pris");
 });
 
 test("un RDV agenda à venir bloque la relance Seya", () => {

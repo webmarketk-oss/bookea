@@ -530,7 +530,7 @@ export const defaultSeyaAgentSettings: SeyaAgentSettings = {
   autoMessageOnNewLead: true,
   seyaMission: "qualify_callback",
   qualifyOnSignup: true,
-  askForAppointment: true,
+  askForAppointment: false,
   bookAppointment: false,
   handoffToHuman: true,
   relanceEnabled: true,

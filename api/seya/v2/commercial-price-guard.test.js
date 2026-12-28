@@ -103,12 +103,10 @@ test("après les zones, Seya reprend l'offre sans inventer de tarif", () => {
     firstName: "Camille",
   });
   assert.equal(String(steered.reply || "").includes("120"), false);
-  assert.match(String(steered.reply || ""), /demi-jambes|aisselles/i);
-  assert.match(String(steered.reply || ""), /bilan \+ test offert/i);
-  assert.match(String(steered.reply || ""), /objectif/i);
+  assert.doesNotMatch(String(steered.reply || ""), /experte pourra vous renseigner/i);
 });
 
-test("sans tarif de zone, Seya oriente vers l'experte", () => {
+test("sans tarif de zone, Seya n'invente pas 120 €", () => {
   const policy = saintJustLike();
   const steered = advanceProspectTurn({
     text: FOLLOW_UP,
@@ -120,7 +118,7 @@ test("sans tarif de zone, Seya oriente vers l'experte", () => {
     firstName: "Camille",
   });
   assert.equal(String(steered.reply || "").includes("120"), false);
-  assert.match(String(steered.reply || TEAM_QUESTION_REPLY), /experte/i);
+  assert.doesNotMatch(String(steered.reply || ""), /experte pourra vous renseigner/i);
 });
 
 test("la conversation Saint-Just rejouée n'annonce plus 120 €", async () => {

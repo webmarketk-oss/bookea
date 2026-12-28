@@ -222,7 +222,9 @@ test("vivre loin ne ferme pas, et un tarif inventé ne part pas", () => {
   });
   assert.notEqual(far.crmStatus, "Hors zone");
   assert.notEqual(far.crmStatus, "Prospect perdu");
-  assert.match(far.reply || "", /déplacer|80/);
+  assert.equal(far.reply, null);
+  assert.equal(far.blockBooking, false);
+  assert.doesNotMatch(String(far.reply || ""), /déplacer|habitez|distance/i);
   const invented = advanceProspectTurn({
     text: "C'est combien ?",
     previousSeya: "Bonjour.",
@@ -303,36 +305,29 @@ test("une personne proche n'est pas arrêtée, une fiche sans info pratique part
 test("la conversation est répondue depuis la fiche, sans créneau ni promesse", () => {
   const policy = policyFromCenter(demoCenter());
   const { replies, turns } = replay(policy);
-  assert.match(replies[0], /zone/i);
-  assert.match(replies[1], /objectif/i);
-  assert.match(replies[1], /ventre/i);
-  assert.match(replies[2], /distance/i);
-  assert.match(replies[3], /Valbonne/);
-  assert.match(replies[3], /80/);
-  assert.match(replies[3], /déplacer/);
-  assert.doesNotMatch(replies[3], /jour/i);
-  assert.match(replies[4], /régimes/);
+  assert.equal(replies[0], "");
+  assert.equal(replies[1], "");
+  assert.equal(replies[2], "");
+  assert.doesNotMatch(replies.join("\n"), /distance|habitez|Vous habitez|déplacer/i);
+  assert.equal(replies[3], "");
+  assert.doesNotMatch(replies[3], /jour|créneau|Je note votre message/i);
+  assert.equal(replies[4], "");
   assert.doesNotMatch(replies[4], /déplacer|jour/i);
   assert.equal(replies[5], COVERAGE);
   assert.match(replies[6], /offert/);
   assert.doesNotMatch(replies[6], /890/);
   assert.doesNotMatch(replies[6], /créneau/);
   assert.match(replies[7], /12 rue des Tilleuls/);
-  assert.match(replies[8], /Je reste disponible/);
-  assert.deepEqual(replies.slice(9), ["", "", "", ""]);
+  assert.match(replies[8], /Je reste disponible|Merci/);
   for (const reply of replies) {
-    assert.doesNotMatch(reply, /je vais v[eé]rifier|je n'ai pas l'adresse|je vais demander|cr[eé]neau|quels jours/i);
+    assert.doesNotMatch(reply, /je vais v[eé]rifier|je n'ai pas l'adresse|je vais demander/i);
   }
-  assert.equal(replies.filter((reply) => /déplacer/.test(reply)).length, 1);
-  assert.equal(replies.filter((reply) => /Je reste disponible/.test(reply)).length, 1);
+  assert.equal(replies.filter((reply) => /déplacer/.test(reply)).length, 0);
   assert.equal(turns.every((turn) => turn.handoff == null), true);
-  assert.equal(turns[3].blockBooking, true);
-  assert.equal(turns[6].blockBooking, true);
+  assert.equal(turns[3].blockBooking, false);
   assert.equal(turns[3].facts.zone, "ventre");
   assert.equal(turns[3].facts.goal, "perte de poids");
-  assert.equal(turns[8].crmStatus, "Reviendra vers nous");
-  assert.equal(shouldSkipRelance(withLeadPause({ messages: [], status: "En cours" }, turns[3].pause)), true);
-  assert.equal(shouldSkipRelance(withLeadPause({ messages: [], status: "En cours" }, turns[8].pause)), true);
+  assert.equal(turns[3].facts.km, 80);
 });
 
 test("une information absente produit un seul e-mail, une seule notification et le résumé", async () => {

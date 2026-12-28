@@ -35,16 +35,28 @@ function asksDirectCallback(text) {
   );
 }
 
-function acceptsCallbackOffer(text) {
+function isPoliteOnly(text) {
   const value = plain(text);
   if (!value) {
     return false;
   }
-  if (isShortYes(text)) {
+  if (/\boui\b|\bouais\b|rappel|appeler|contacter/.test(value)) {
+    return false;
+  }
+  return /^(ok|okay|okey|parfait|super|top|nickel|merci( beaucoup)?|je vous remercie|c'est gentil)([ .!]|$)/.test(value)
+    || /^(ok|okay|parfait|super) (merci( beaucoup)?|a vous)([ .!]|$)/.test(value);
+}
+
+function acceptsCallbackOffer(text) {
+  const value = plain(text);
+  if (!value || isPoliteOnly(text)) {
+    return false;
+  }
+  if (isShortYes(text) && !/^(ok|okay|okey|parfait|super|top|nickel)\b/.test(value)) {
     return true;
   }
-  return /^(oui merci|avec plaisir|d'accord|je veux bien|dac|ok|okay|volontiers|bien sur)([ .!]|$)/.test(value)
-    || /^(oui|ok|d'accord).{0,40}(rappel|rappeler|appelez|contacter)/.test(value);
+  return /^(oui merci|avec plaisir|d'accord|je veux bien|dac|volontiers|bien sur)([ .!]|$)/.test(value)
+    || /^(oui|d'accord).{0,40}(rappel|rappeler|appelez|contacter)/.test(value);
 }
 
 function callbackAccepted(text, previousSeya) {

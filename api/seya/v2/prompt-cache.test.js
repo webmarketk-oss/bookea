@@ -24,6 +24,8 @@ test("le préfixe commun reste identique d'un centre à l'autre", () => {
   assert.match(withText, /créneau réel/);
   assert.equal(right.includes("search_slots"), false);
   assert.equal(prefix.includes("slice"), false);
+  assert.match(prefix, /assistante commerciale/);
+  assert.doesNotMatch(prefix, /deux phrases/);
 });
 
 test("un outil déjà appelé avec les mêmes arguments n'est pas rejoué, commit l'est", () => {

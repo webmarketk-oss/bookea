@@ -1429,6 +1429,7 @@ async function writeCrmLeadStatus(
     await closeSeyaThreadsForBookedLead(supabase, centerId, {
       leadId: lead.id,
       phone: lead.phone,
+      status,
     });
   }
   await closeSeyaThreadsForCrmStatus(
@@ -2353,6 +2354,7 @@ async function writeCrmLeadDetails(lead: Lead, input: NewCrmLeadInput) {
       await closeSeyaThreadsForBookedLead(supabase, centerId, {
         leadId: lead.id,
         phone: input.phone || lead.phone,
+        status: nextStatus,
       });
     }
   }

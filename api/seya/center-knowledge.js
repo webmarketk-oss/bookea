@@ -508,7 +508,14 @@ function oneQuestion(reply) {
   if (first < 0 || text.indexOf("?", first + 1) < 0) {
     return text;
   }
-  return text.slice(0, first + 1).trim();
+  const kept = [text.slice(0, first + 1).trim()];
+  const rest = text.slice(first + 1).trim();
+  for (const sentence of rest.split(/(?<=[.!?])\s+/)) {
+    if (sentence && !sentence.includes("?")) {
+      kept.push(sentence);
+    }
+  }
+  return kept.join(" ").trim();
 }
 
 function commercialProspectReply(reply) {

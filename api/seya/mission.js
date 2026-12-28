@@ -162,7 +162,7 @@ function applySeyaMissionFlags(value) {
   return {
     seyaMission: mission,
     qualifyOnSignup: !welcomeOnly,
-    askForAppointment: !welcomeOnly,
+    askForAppointment: book,
     bookAppointment: book,
     autoMessageOnNewLead: missionForcesWelcome(mission)
       ? true

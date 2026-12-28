@@ -66,13 +66,29 @@ describe("communication des tarifs", () => {
     assert.equal(selected.lines.some((line) => line.includes("offert")), false);
   });
 
-  it("peut annoncer les tarifs utiles du soin si le centre le demande, sans la cure non demandée", () => {
+  it("communique le tarif enregistré du soin dès qu'un prix est demandé", () => {
     const selected = plan("all_relevant", "Soin minceur", "C'est combien ?");
-    assert.equal(selected.lines.some((line) => line.includes("offert")), true);
-    assert.equal(selected.lines.some((line) => line.includes("890")), false);
     assert.equal(selected.lines.some((line) => line.includes("90")), true);
     const cure = plan("all_relevant", "Soin minceur", "Combien coûte la cure ?");
     assert.equal(cure.lines.some((line) => line.includes("890")), true);
+    const hidden = plan("packages_on_request", "Soin minceur", "Bonjour, je voudrais un renseignement.");
+    assert.equal(hidden.lines.some((line) => line.includes("890")), false);
+    const startingOnly = selectPriceLines({
+      policy: policyFromCenter({
+        id: "starting-only",
+        name: "Centre Départ",
+        settings: {
+          seya: {
+            seyaMission: "qualify_callback",
+            priceDisclosure: { mode: "packages_on_request" },
+            treatmentBriefs: [{ name: "Soin minceur", pricing: { bilan: "offert", package: "à partir de 500 euros" } }],
+          },
+        },
+      }),
+      offer: "Soin minceur",
+      text: "C'est combien ?",
+    });
+    assert.equal(startingOnly.lines.some((line) => line.includes("500")), true);
   });
 
   it("suit une consigne du centre, sans cacher une cure demandée", () => {

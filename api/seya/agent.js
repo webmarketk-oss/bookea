@@ -1884,7 +1884,7 @@ function distanceReply(text, extras, seya) {
 }
 
 function applyLeadReply(conversation, text, seya, slots, extras = {}) {
-  if (mentionsLivingFar(text)) {
+  if (mentionsLivingFar(text) && String(seya?.engine || "") !== "v2") {
     return {
       ...finishLeadReply(
         conversation,
@@ -4448,11 +4448,15 @@ function relanceCopy(conversation, round = 1, centerName = "", seya) {
     );
   }
   if (custom && relanceTextFitsMission(seya, custom)) {
-    return fillRelanceTemplate(custom, {
+    const filled = fillRelanceTemplate(custom, {
       prenom: firstName,
       centre,
       offre: crmOffer || care || "",
     });
+    const knownZone = String(conversation?.qualification?.zone || conversation?.v2Memory?.zones?.[0] || "").trim();
+    if (!(knownZone && /quelle zone|quelle partie|quelle zone aimeriez/i.test(filled))) {
+      return filled;
+    }
   }
   if (seya && String(seya.seyaMission || "") === "welcome_relance") {
     const who = firstName ? `${firstName}, ` : "";
@@ -4462,8 +4466,21 @@ function relanceCopy(conversation, round = 1, centerName = "", seya) {
   }
   if (seya && String(seya.seyaMission || "") === "qualify_callback") {
     const greet = firstName ? `Bonjour ${firstName}` : "Bonjour";
-    const family = inferCareFamily(`${conversation?.qualification?.need || ""} ${conversation?.treatment || ""}`);
-    return `${greet}, je reviens vers vous. ${resumeQuestion("callback", family)}`;
+    const zone = String(conversation?.qualification?.zone || conversation?.v2Memory?.zones?.[0] || "").trim();
+    const known = String(conversation?.qualification?.need || conversation?.treatment || crmOffer || care || "").trim();
+    const subject = [known, zone].filter(Boolean).join(" pour ");
+    const lastLead = lastLeadText(conversation);
+    const thinking = /réfléch|reflech|penser/i.test(lastLead);
+    if (thinking && subject) {
+      return `${greet}, je reprends notre échange sur ${subject}. Prenez le temps qu'il vous faut. Si une question vous vient, je suis là.`;
+    }
+    if (askedPriceInThread(conversation)) {
+      return `${greet}, vous m'aviez demandé le tarif${subject ? ` pour ${subject}` : ""}. Je reste disponible si vous voulez que je vous précise ce qui est inclus.`;
+    }
+    if (subject) {
+      return `${greet}, je reprends notre échange sur ${subject}. Dites-moi ce qui vous serait le plus utile.`;
+    }
+    return `${greet}, je reprends notre échange. Dites-moi ce qui vous serait le plus utile.`;
   }
   const lastLead = lastLeadText(conversation);
   const wantsTarif = askedPriceInThread(conversation);

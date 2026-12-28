@@ -746,7 +746,7 @@ test("premier RDV choisi parmi les créneaux proposés : écrit dans l’agenda,
   assert.equal(written.length, 1);
   assert.equal(String(written[0].starts_at).slice(0, 5), "10:00");
   const thread = storedThread();
-  assert.equal(thread.status, "RDV confirmé");
+  assert.equal(thread.status, "RDV pris");
   assert.equal(thread.bookedSlot?.date, iso);
   assert.equal(currentDb.db.leads[0].status, "RDV pris");
 });

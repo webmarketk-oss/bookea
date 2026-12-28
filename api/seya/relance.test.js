@@ -747,18 +747,19 @@ function idleSince(hours, extra = {}) {
   });
 }
 
-test("CRM En réflexion ou Reviendra vers nous : jamais relancé", async () => {
-  for (const status of ["En réflexion", "En reflexion", "Reviendra vers nous"]) {
-    assert.equal(await roundWithCrm({ status, recall_date: null }, idleSince(30)), 0, status);
-    assert.equal(
-      await roundWithCrm(
-        { status, recall_date: "2026-09-01" },
-        idleSince(24 * 40),
-      ),
-      0,
-      `${status} + date passée`,
-    );
+test("CRM En réflexion n'interrompt pas une relance autorisée, Reviendra vers nous si", async () => {
+  for (const status of ["En réflexion", "En reflexion"]) {
+    assert.equal(await roundWithCrm({ status, recall_date: null }, idleSince(30)), 1, status);
   }
+  assert.equal(await roundWithCrm({ status: "Reviendra vers nous", recall_date: null }, idleSince(30)), 0);
+  assert.equal(
+    await roundWithCrm(
+      { status: "Reviendra vers nous", recall_date: "2026-09-01" },
+      idleSince(24 * 40),
+    ),
+    0,
+    "Reviendra vers nous + date passée",
+  );
   assert.equal(
     await roundWithCrm({ status: "Message WhatsApp envoyé", recall_date: null }, idleSince(30)),
     1,

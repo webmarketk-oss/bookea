@@ -47,8 +47,18 @@ function shouldSkipRelance(conversation, extras = {}) {
   if (conversation?.v2Memory?.stopped === true || conversation?.stopped === true) {
     return true;
   }
-  if (activeLeadPause(conversation)) {
-    return true;
+  const pause = activeLeadPause(conversation);
+  if (pause) {
+    const pauseText = String(pause.text || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    const thinkingOnly =
+      /reflech|penser/.test(pauseText) &&
+      !/reviens vers|reviendrai|recontacterai|rappellerai|tiens au courant|tiendrai au courant/.test(pauseText);
+    if (!thinkingOnly) {
+      return true;
+    }
   }
   if (conversation?.teamHandoff?.status === "failed") {
     return true;
@@ -104,9 +114,22 @@ function shouldSkipRelance(conversation, extras = {}) {
   if (conversationHasStaffBooking(conversation)) {
     return true;
   }
+  if (conversation?.bookingState?.pendingQuestion === "no_slots") {
+    const pause = activeLeadPause(conversation);
+    const pauseText = String(pause?.text || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    const thinkingOnly =
+      pause &&
+      /reflech|penser/.test(pauseText) &&
+      !/reviens vers|reviendrai|recontacterai|rappellerai|tiens au courant|tiendrai au courant/.test(pauseText);
+    if (!thinkingOnly) {
+      return true;
+    }
+  }
   return (
     conversation?.healthReview?.status === "awaiting_human_health_review" ||
-    conversation?.bookingState?.pendingQuestion === "no_slots" ||
     /rdv pris|rdv confirm|terminé|termine|ferm[eé]|pas int[eé]ress|hors[- ]?zone|reviendra vers nous|intraitable|contre[- ]?indication|recontacter|revue santé/i.test(
       status,
     )

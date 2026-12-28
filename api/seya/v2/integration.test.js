@@ -93,7 +93,9 @@ test("un créneau hors ouverture ou déjà pris n'est pas proposé", () => {
     now: NOW,
     text: "dimanche",
   }).execute("search_slots", { offer: "Soin visage", weekdays: [0] });
-  assert.deepEqual(sunday.slots, []);
+  assert.equal(sunday.requestedUnavailable, true);
+  assert.ok(sunday.slots.length > 0);
+  assert.ok(sunday.slots.every((slot) => !String(slot.date).startsWith("2026-12-20")));
   const busy = propose(
     agendaCenter("Atelier Brume", closedSunday, [
       { date: "2026-12-17", start: "18:30", status: "confirmed", duration: 60 },

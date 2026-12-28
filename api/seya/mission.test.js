@@ -31,6 +31,7 @@ test("mission : les drapeaux restent dissociés", () => {
 
   const callback = applySeyaMissionFlags({ seyaMission: "qualify_callback" });
   assert.equal(callback.bookAppointment, false);
+  assert.equal(callback.askForAppointment, false);
   assert.equal(callback.qualifyOnSignup, true);
   assert.equal(callback.autoMessageOnNewLead, true);
 

@@ -751,10 +751,10 @@ test("Clermont n’est pas concerné : la mission rappel garde son fonctionnemen
   conversation = await say(conversation, "Je veux un rendez-vous", clermont);
   conversation = await say(conversation, "Jeudi à 15h", clermont);
   assert.match(lastSeya(conversation), /demande a été transmise à l’équipe, avec votre préférence \(jeudi 15\/10 vers 15h\)/);
-  assert.equal(
-    relanceCopy(conversation, 1, clermont, seya),
-    "Bonjour Léa, je reviens vers vous. Souhaitez-vous qu’un expert ou une experte minceur du centre vous rappelle pour organiser votre bilan ?",
-  );
+  const relance = relanceCopy(conversation, 1, clermont, seya);
+  assert.match(relance, /Bonjour Léa, je reprends notre échange sur Soin minceur/);
+  assert.match(relance, /question|utile/i);
+  assert.doesNotMatch(relance, /créneau|disponibilit|jeudi/i);
 });
 
 test("Gaillard : après rappel, les questions pratiques restent traitées sans réponse générique", async () => {

@@ -498,7 +498,7 @@ function checkingSlotReply() {
   return "Parfait, je vérifie le créneau dont nous avions parlé et je reviens vers vous tout de suite 😊";
 }
 
-function threadHasConfirmedVisit(conversation) {
+function threadHasBookingConfirmation(conversation) {
   return (conversation?.messages || []).some((item) => {
     if (item?.author !== "seya") {
       return false;
@@ -508,13 +508,28 @@ function threadHasConfirmedVisit(conversation) {
   });
 }
 
+function threadHasConfirmedVisit(conversation) {
+  if (String(conversation?.status || "") === "RDV confirmé") {
+    return true;
+  }
+  return (conversation?.messages || []).some((item) => {
+    if (item?.author !== "seya") {
+      return false;
+    }
+    const value = compactText(item.text);
+    return /venue est (bien )?(notee|confirmee)|presence (est )?confirmee|vous avez confirme votre venue/.test(value);
+  });
+}
+
 function isAppointmentConfirmed(conversation) {
   return (
     conversation?.status === "RDV confirmé" ||
     conversation?.status === "RDV pris" ||
     conversation?.bookingState?.appointmentStatus === "confirmed" ||
+    conversation?.bookingState?.appointmentStatus === "recorded" ||
     Boolean(conversation?.bookedSlot) ||
-    threadHasConfirmedVisit(conversation)
+    threadHasConfirmedVisit(conversation) ||
+    threadHasBookingConfirmation(conversation)
   );
 }
 
@@ -620,8 +635,20 @@ function isConfirmingOfferedTime(text, conversation) {
   );
 }
 
+function isPoliteOnly(text) {
+  const value = compactText(text);
+  if (!value) {
+    return false;
+  }
+  if (/\b(oui|ouais|ouai)\b/.test(value)) {
+    return false;
+  }
+  return /^(ok|okay|okey|parfait|super|top|nickel|merci( beaucoup)?|je vous remercie|c'est gentil)([ .!]|$)/.test(value)
+    || /^(ok|okay|parfait|super) (merci( beaucoup)?|a vous)([ .!]|$)/.test(value);
+}
+
 function acceptsBookingOffer(text, conversation) {
-  if (!conversation || !isShortYes(text) || isAppointmentConfirmed(conversation)) {
+  if (!conversation || isPoliteOnly(text) || !isShortYes(text) || isAppointmentConfirmed(conversation)) {
     return false;
   }
   if (
@@ -2097,6 +2124,7 @@ module.exports = {
   checkingSlotReply,
   isAlreadyBookedElsewhere,
   isAppointmentConfirmed,
+  threadHasBookingConfirmation,
   threadHasConfirmedVisit,
   isConfirmingOfferedTime,
   composeReplies,

@@ -126,8 +126,18 @@ function bookingIntent({ policy, text, conversation, slots, appointments, seya, 
   }
   const clock = /\b\d{1,2}\s*h\d{0,2}\b/.test(String(text || "").toLowerCase());
   const pool = offeredSlots(conversation, conversation?.proposedSlots?.length ? [] : slots);
-  if (wantsConfirm(text) && conversation?.bookedSlot?.date) {
-    return { book: false, reason: "presence" };
+  if (conversation?.bookedSlot?.date && conversation?.bookedSlot?.time) {
+    const booked = conversation.bookedSlot;
+    const chosen = chosenAcceptedSlot(text, { ...(conversation || {}), proposedSlots: pool }, pool);
+    const sameSlot = chosen?.date === booked.date && String(chosen?.time || "").slice(0, 5) === String(booked.time || "").slice(0, 5);
+    const again = wantsConfirm(text)
+      || /celui[- ]l[aà]|je prends|je confirme|oui celui/i.test(String(text || ""));
+    if (wantsConfirm(text)) {
+      return { book: false, reason: "presence" };
+    }
+    if (again && (!chosen || sameSlot)) {
+      return { book: false, reason: "already", already: true, slot: booked };
+    }
   }
   if (wantsConfirm(text) && !clock && !pool.length) {
     return { book: false, reason: "presence" };

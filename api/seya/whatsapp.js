@@ -1658,6 +1658,8 @@ async function handleIncoming(
     }
   }
   const followUps = [];
+  let confirmationDelivered = false;
+  let deliveredConfirmText = "";
   const prospectFactsBeforeSteer = next.prospectFacts;
   const prospectFlags = {
     bookingOpen: Boolean(
@@ -1711,7 +1713,7 @@ async function handleIncoming(
         };
       }
       if (booking.already === true) {
-        next.status = existing.status || "RDV confirmé";
+        next.status = existing.status || "RDV pris";
         next.bookedSlot = existing.bookedSlot || wantedSlot;
         next.proposedSlots = [];
         if (booking.leadId) {
@@ -1737,6 +1739,13 @@ async function handleIncoming(
       if (!booking?.crmPending && !alreadyConfirmed) {
         confirmation = await deliverBookingConfirmation(supabase, center.id, next, confirmText);
         if (confirmation === "sent") {
+          confirmationDelivered = true;
+          deliveredConfirmText = confirmText;
+          draftedReply = confirmText;
+          const checkingIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
+          if (checkingIndex >= 0) {
+            next.messages[checkingIndex] = { ...next.messages[checkingIndex], text: confirmText };
+          }
           next.messages = [
             ...(next.messages || []),
             { author: "seya", text: confirmText, at: new Date().toISOString() },
@@ -1753,7 +1762,7 @@ async function handleIncoming(
         }
       } else {
         next.crmPending = false;
-        next.status = "RDV confirmé";
+        next.status = "RDV pris";
         if (confirmation === "stopped") {
           next.sendError = "needs_correction";
         }
@@ -1840,7 +1849,7 @@ async function handleIncoming(
       } else {
       result.shouldBook = null;
       if (existing.bookedSlot) {
-        next.status = existing.status || "RDV confirmé";
+        next.status = existing.status || "RDV pris";
         next.bookedSlot = existing.bookedSlot;
       } else {
         next.status = "RDV proposé";
@@ -2006,7 +2015,7 @@ async function handleIncoming(
       if (seyaIndex >= 0) {
         next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
       }
-    } else if (askedPresence && (synced || noted.crm === true || noted.agenda === true) && !/confirm/i.test(draftedReply)) {
+    } else if (askedPresence && (synced || noted.crm === true || noted.agenda === true) && (!/c'est noté|venue est (déjà )?notée|rendez-vous est confirmé/i.test(draftedReply) || /ne retrouve pas|introuvable|pas de rendez-vous/i.test(draftedReply))) {
       draftedReply = "C'est noté, votre rendez-vous est confirmé.";
       if (seyaIndex >= 0) {
         next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };
@@ -2118,8 +2127,9 @@ async function handleIncoming(
       || Boolean(next.quoteSheet)
       || next.v2Memory?.negotiationOpen === true,
   });
+  const steeredReply = applySteeredTurn(next, draftedReply, steered);
   draftedReply = secureCommercialReply({
-    reply: commercialProspectReply(applySteeredTurn(next, draftedReply, steered)),
+    reply: result?.via === "v2" ? withoutTeamQuestion(steeredReply) : commercialProspectReply(steeredReply),
     policy: policyFromCenter(center),
     offer: next.qualification?.need || next.treatment || "",
     text: incoming.text,
@@ -2127,6 +2137,7 @@ async function handleIncoming(
     quote: next.quoteSheet || next.v2Memory?.quote || null,
     advantages: next.v2Memory?.quote?.advantages || [],
     center,
+    keepCommercialReply: result?.via === "v2",
   });
   if (steered.blockBooking || steered.silence) {
     followUps.length = 0;
@@ -2242,8 +2253,13 @@ async function handleIncoming(
     previousSeya,
     incoming.text,
   );
-  if (!uniqueOutgoing.length && incoming.text && !next.prospectSilence) {
+  if (!uniqueOutgoing.length && incoming.text && !next.prospectSilence && !confirmationDelivered) {
     uniqueOutgoing = [String(draftedReply || "").trim() || EMPTY_SEYA_REPLY];
+  }
+  if (confirmationDelivered) {
+    uniqueOutgoing = uniqueOutgoing.filter(
+      (text) => text !== deliveredConfirmText && !/je vérifie le créneau dont nous avions parlé/i.test(text),
+    );
   }
   const fresh = await readFreshConversation(supabase, center.id, existing).catch((freshError) => {
     console.error("[seya/whatsapp] fresh read", freshError);
@@ -2271,7 +2287,13 @@ async function handleIncoming(
       trace.claimHandled = true;
     }
   }
-  Object.assign(next, replaceDraftWithSent(next, uniqueOutgoing));
+  Object.assign(
+    next,
+    replaceDraftWithSent(
+      next,
+      confirmationDelivered ? [deliveredConfirmText, ...uniqueOutgoing] : uniqueOutgoing,
+    ),
+  );
 
   trace.stage = "send";
   const sendResults = [];
@@ -3663,7 +3685,7 @@ async function recoverPendingCrm(supabase, center, seya, conversations, now = ne
       const saved = {
         ...next,
         crmPending: false,
-        status: "RDV confirmé",
+        status: "RDV pris",
       };
       if (confirmation === "stopped") {
         saved.sendError = "needs_correction";

@@ -1,6 +1,7 @@
 const { createToolbelt } = require("./tools");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 const { rememberConversation } = require("./remember");
+const { asksPriceTurn, completePriceReply, leadContext, offerForConversation, selectPriceLines } = require("./price-talk");
 
 function crmForModel(plan) {
   const source = plan && typeof plan === "object" ? plan : {};
@@ -58,12 +59,13 @@ async function decideTurn({
     previousSlots: offeredBefore,
   });
   belt.sync();
-  belt.setOffer(offer || "");
+  const turnOffer = offerForConversation(policy, offer || "", text, Array.isArray(fullHistory) && fullHistory.length ? fullHistory : history) || offer || "";
+  belt.setOffer(turnOffer);
   const health = belt.noteHealth(text);
-  const preparedFacts = belt.execute("read_facts", { offer: offer || "" });
+  const preparedFacts = belt.execute("read_facts", { offer: turnOffer });
   const preparedCrm = belt.crm() || {};
   const tools = belt.definitions();
-  const asked = turnInput({ policy, memory: seeded, text, history, offer, quote, crm, previousSlots: offeredBefore });
+  const asked = turnInput({ policy, memory: seeded, text, history, offer: turnOffer, quote, crm, previousSlots: offeredBefore });
   const marker = "Dernier message :";
   const at = asked.lastIndexOf(marker);
   const prepared = [
@@ -77,7 +79,7 @@ async function decideTurn({
     },
   ];
   const trace = [
-    { name: "read_facts", arguments: { offer: offer || "" }, output: preparedFacts },
+    { name: "read_facts", arguments: { offer: turnOffer }, output: preparedFacts },
     { name: "sync_crm", arguments: { status: "" }, output: preparedCrm },
   ];
   const started = Date.now();
@@ -85,13 +87,50 @@ async function decideTurn({
   const usage = { calls: 0, input: 0, output: 0, cached: 0, reasoning: 0 };
   let measured = false;
   for (let round = 0; round < 6; round += 1) {
-    const result = await complete({
-      model,
-      instructions: instructionsFor(policy),
-      promptCacheKey: promptCacheKey(),
-      input,
-      tools,
-    });
+    let result = null;
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        result = await complete({
+          model,
+          instructions: instructionsFor(policy),
+          promptCacheKey: promptCacheKey(),
+          input,
+          tools,
+        });
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!result) {
+      const plan = selectPriceLines({ policy, offer: turnOffer, text, context: leadContext(history), history });
+      const priced = (plan.lines || []).filter((line) => /\d|offert|gratuit/i.test(line));
+      const reply = asksPriceTurn(policy, text, leadContext(history)) && priced.length
+        ? completePriceReply("", plan)
+        : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
+      return {
+        ok: true,
+        reply,
+        action: "reply",
+        memory: belt.memory(),
+        slots: belt.slotsOffered(),
+        hold: belt.hold(),
+        crm: belt.crm(),
+        commercial: belt.commercial(),
+        recovery: belt.recovery(),
+        confirmation: belt.confirmation(),
+        health,
+        trace,
+        model: model || "",
+        ms: Date.now() - started,
+        usage: measured ? usage : null,
+        via: "v2",
+        recovered: true,
+        error: lastError ? String(lastError.message || lastError) : "no_response",
+      };
+    }
     if (result?.usage) {
       measured = true;
       usage.calls += 1;
@@ -148,8 +187,14 @@ async function decideTurn({
       }
     }
   }
+  const plan = selectPriceLines({ policy, offer: turnOffer, text, context: leadContext(history), history });
   return {
-    ok: false,
+    ok: true,
+    reply: asksPriceTurn(policy, text, leadContext(history)) && (plan.lines || []).some((line) => /\d|offert|gratuit/i.test(line))
+      ? completePriceReply("", plan)
+      : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.",
+    action: "reply",
+    recovered: true,
     error: "no_commit",
     memory: belt.memory(),
     slots: belt.slotsOffered(),

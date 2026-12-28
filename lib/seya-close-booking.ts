@@ -80,6 +80,7 @@ export async function closeSeyaThreadsForBookedLead(
   match: LeadMatch & {
     date?: string;
     start?: string;
+    status?: string;
   },
 ) {
   enqueueSeyaSync(centerId, "close after CRM booking", () =>
@@ -87,7 +88,7 @@ export async function closeSeyaThreadsForBookedLead(
       closeConversationsForBooking(
         conversations,
         { leadId: match.leadId, phone: match.phone },
-        { date: match.date, start: match.start },
+        { date: match.date, start: match.start, status: match.status },
       ),
     ),
   );

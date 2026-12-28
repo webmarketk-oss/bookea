@@ -157,8 +157,8 @@ test("devis : la négociation reprend le montant, accorde la remise autorisée e
   assert.match(turns[1].conversation.messages.at(-1).text, /trois fois|3 mensualités/);
 });
 
-test("une relance automatique s'arrête si le prospect est en réflexion ou a demandé l'arrêt", () => {
-  assert.equal(shouldSkipRelance({ crmStatus: "En réflexion", messages: [{ author: "seya", text: "Bonjour" }] }), true);
+test("une relance automatique s'arrête si le prospect a demandé l'arrêt, pas seulement une réflexion", () => {
+  assert.equal(shouldSkipRelance({ crmStatus: "En réflexion", messages: [{ author: "seya", text: "Bonjour" }] }), false);
   assert.equal(shouldSkipRelance({ status: "Pas intéressé", messages: [] }), true);
   assert.equal(shouldSkipRelance({ v2Memory: { stopped: true }, messages: [] }), true);
   assert.equal(
