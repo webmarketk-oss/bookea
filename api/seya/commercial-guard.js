@@ -10,6 +10,36 @@ function plain(text) {
     .replace(/['’]/g, "'");
 }
 
+function qualifyPlain(text) {
+  return plain(text).replace(/\s+/g, " ").trim();
+}
+
+function offersCallbackAsk(text) {
+  const value = qualifyPlain(text);
+  return /souhaitez-vous .{0,90}rappelle|notre experte vous rappelle afin|du centre vous rappelle pour/.test(value);
+}
+
+function deadEndReply(text) {
+  const value = qualifyPlain(text).replace(/[😊]+/g, "").trim();
+  return /^(je note votre message|merci pour ces precisions|c'est note|je note)([ .!]|$)/.test(value)
+    && !/\?/.test(String(text || ""))
+    && !/rappelle|experte|disponib/.test(value);
+}
+
+function refusedCallback(text) {
+  const value = qualifyPlain(text);
+  return /^(non|non merci|pas maintenant|pas pour l'instant|pas pour le moment)\b/.test(value)
+    || /ne (me )?rappelez pas|pas de rappel|je ne veux pas (etre|qu'on me) rappel/.test(value);
+}
+
+function needKnown({ text, history } = {}) {
+  const leads = (history || [])
+    .filter((item) => !item?.author || item.author === "lead")
+    .map((item) => item?.text || "");
+  const blob = qualifyPlain([text, ...leads].join(" "));
+  return /ventre|hanche|cuisse|visage|ride|ovale|relachement|minceur|cellulite|kilo|laser|epil|aisselle|maillot|poil|tache|rafferm|silhouette|relachement|ovale/.test(blob);
+}
+
 function amountsIn(text) {
   const found = [];
   for (const match of String(text || "").matchAll(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/gi)) {
@@ -58,6 +88,16 @@ function recordedBlob(policy) {
       ...briefs.map((item) => `${item.name} ${item.brief} ${JSON.stringify(item.pricing || {})}`),
     ].join(" "),
   );
+}
+
+function claimsCenterHas(replyPlain, name) {
+  const escaped = String(name || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!escaped) {
+    return false;
+  }
+  return new RegExp(
+    `(?:centre|nous|on|ici).{0,48}(?:utilise|avons|propose|fait|dispose|travaill).{0,24}${escaped}|${escaped}.{0,36}(?:au centre|ici|chez nous)|(?:utilise|proposons|avons|faisons|travaillons avec)\\s+(?:le |la |l'|les |du |de la |des )?${escaped}`,
+  ).test(replyPlain);
 }
 
 function catalogNames(policy) {
@@ -314,8 +354,21 @@ function commercialGuard({
   }
 
   const names = catalogNames(policy);
-  const inventedCare = ["hydrafacial", "cryolipolyse", "radiofrequence", "lumiere pulsee", "botox", "acide hyaluronique"]
-    .filter((name) => replyPlain.includes(name) && !names.some((item) => item.includes(name) || name.includes(item)));
+  const recorded = recordedBlob(policy);
+  const askedPlain = plain(asked);
+  const inventedNames = ["hydrafacial", "cryolipolyse", "radiofrequence", "lumiere pulsee", "hifu", "microneedling", "cavitation", "pressotherapie", "botox", "acide hyaluronique"];
+  const inventedCare = inventedNames.filter((name) => {
+    if (!replyPlain.includes(name)) {
+      return false;
+    }
+    if (recorded.includes(name) || names.some((item) => item.includes(name) || name.includes(item))) {
+      return false;
+    }
+    if (askedPlain.includes(name) && !claimsCenterHas(replyPlain, name)) {
+      return false;
+    }
+    return true;
+  });
   if (inventedCare.length) {
     errors.push("prestation inventée");
   }
@@ -397,5 +450,9 @@ function secureCommercialReply(input = {}) {
 module.exports = {
   amountsIn,
   commercialGuard,
+  deadEndReply,
+  needKnown,
+  offersCallbackAsk,
+  refusedCallback,
   secureCommercialReply,
 };

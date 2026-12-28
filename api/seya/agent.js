@@ -99,9 +99,13 @@ const {
   TEAM_QUESTION_UNSURE_REPLY,
   asksTechnology,
   bilanPriceConflict,
+  centerTechnologies,
   checkAgainstCenter,
+  concernSummary,
   isTechnologyFollowUp,
   technologyReply,
+  technologiesIn,
+  technologyStatus,
   visitDurationsInFacts,
 } = require("./center-knowledge");
 const {
@@ -405,8 +409,8 @@ function faqReply(text, extras = {}) {
   }
   const previousSeya = [...(extras.conversation?.messages || [])].reverse().find((item) => item.author === "seya")?.text;
   const asksAboutNamedTechnology =
-    /cryo|radio ?frequence|presso|cellu ?m ?6|\blpg\b|palper|\bems\b|cavitation|ultra ?sons|lipo ?laser|hydra ?facial|microneedling|laser (a )?diode/.test(value) &&
-    (/c'?est quoi|comment (ca|ça) marche|a quoi sert|ca sert|en quoi/.test(value) || String(text || "").trim().endsWith("?"));
+    technologiesIn(text).length > 0 &&
+    (/c'?est quoi|comment (ca|ça) marche|a quoi sert|ca sert|en quoi|vous (faites|utilisez|avez|proposez)/.test(value) || String(text || "").trim().endsWith("?"));
   const namesTechnology = asksAboutNamedTechnology || isTechnologyFollowUp(text, previousSeya);
   if (asksTechnology(text) || namesTechnology) {
     const profile = normalizeCenterProfile(
@@ -430,7 +434,7 @@ function faqReply(text, extras = {}) {
     if (reply) {
       return reply;
     }
-    return namesTechnology && !asksTechnology(text) ? "" : TEAM_QUESTION_REPLY;
+    return "Je n’ai pas le détail des technologies pour ce point. L’experte pourra le confirmer. Qu’est-ce que vous aimeriez améliorer en priorité ?";
   }
   return "";
 }
@@ -2343,7 +2347,10 @@ function leadReplyCore(conversation, text, seya, slots, extras = {}) {
     };
     const transmitted =
       briefClosing(seya, conversation, intentText) ||
-      callbackTransmittedReply(pathFamily, preference, extras.now);
+      (preference || goal !== "callback"
+        ? callbackTransmittedReply(pathFamily, preference, extras.now)
+        : "Parfait. Je transmets votre demande à notre équipe. Quelles sont vos disponibilités pour ce rappel ?");
+    next.prospectCrm = next.prospectCrm || "À relancer";
     const done = finishLeadReply(
       next,
       qualification,
@@ -4763,6 +4770,10 @@ module.exports = {
   resolveTreatmentPrice,
   startConversation,
   inferFamily,
+  inferCareFamily,
+  centerTechnologies,
+  concernSummary,
+  technologyStatus,
   suggestAvailableSlots,
   message,
 };

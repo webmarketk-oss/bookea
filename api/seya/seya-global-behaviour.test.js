@@ -169,9 +169,13 @@ for (const center of CENTERS) {
     test(`${label} : un accord pour un rappel suit le fonctionnement du centre, sans relance automatique`, async () => {
       let conversation = await say(center, await opened(center, family, treatment, need), "Oui je veux bien être rappelée");
       if (center.id !== "gaillard") {
-        assert.match(lastSeya(conversation), /demande a été transmise à l’équipe/);
-        assert.match(lastSeya(conversation), /expert ou une experte/);
-        assert.doesNotMatch(lastSeya(conversation), /\?|opératrice/);
+        assert.match(lastSeya(conversation), /transmets votre demande à notre équipe|demande a été transmise à l’équipe/);
+        if (center.seya.seyaMission === "qualify_callback") {
+          assert.match(lastSeya(conversation), /disponibilités/);
+        } else {
+          assert.match(lastSeya(conversation), /experte/);
+        }
+        assert.doesNotMatch(lastSeya(conversation), /opératrice/);
         assert.ok(conversation.teamNotes?.handedOffAt);
         conversation = await say(center, conversation, "Mardi à 14h");
         assert.match(lastSeya(conversation), /mardi 20\/10 vers 14h/);

@@ -798,12 +798,16 @@ function technologyReply(text, sources = [], { family, zone, pricing, title } = 
     if (pulsed) {
       return pulsed;
     }
+    const missing = knowledge.technologyReply({ text, family: family || "epilation", zone, sources });
+    if (missing) {
+      return missing;
+    }
     const lasers =
       knowledge.technologyNames(sources, "epilation") ||
       (findFacts(sources, /epilation[^.]*\blaser\b|\blaser\b[^.]*epilation/, 1).length ? "le laser" : "");
     return lasers
-      ? `Non, le centre n’utilise pas la lumière pulsée : l’épilation se fait avec ${lasers}.`
-      : knowledge.TEAM_QUESTION_REPLY;
+      ? `La lumière pulsée n’est pas renseignée ici. L’épilation se fait avec ${lasers}. Qu’est-ce que vous aimeriez traiter en priorité ?`
+      : "Je n’ai pas la confirmation des appareils d’épilation pour ce point. Quelles zones souhaitez-vous traiter ?";
   }
   const fromFiche = knowledge.technologyReply({ text, family, zone, sources });
   if (fromFiche) {
@@ -822,7 +826,7 @@ function technologyReply(text, sources = [], { family, zone, pricing, title } = 
   }
   if (family === "minceur") {
     if (/appareils?|machines?|equipements?|materiel/.test(normalize(text))) {
-      return knowledge.TEAM_QUESTION_REPLY;
+      return "Je n’ai pas le détail des technologies pour ce point. L’experte pourra le confirmer. Qu’est-ce que vous aimeriez améliorer en priorité ?";
     }
     const ack = minceurNeedAck(text);
     const body = processReply("minceur", sources);

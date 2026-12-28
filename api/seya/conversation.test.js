@@ -2529,7 +2529,7 @@ test("qualification : elle reprend les zones, présente le bilan, puis transmet 
   ).conversation;
   assert.match(lastSeya(conversation), /ventre|fesses|bras|zones/i);
   assert.match(lastSeya(conversation), /bilan permettra d’évaluer/);
-  assert.match(lastSeya(conversation), /expert ou une experte minceur du centre vous rappelle/);
+  assert.match(lastSeya(conversation), /notre experte vous rappelle afin/);
   assert.doesNotMatch(lastSeya(conversation), /distance|déjà essayé|quand seriez-vous disponible|je vérifie le créneau/i);
 
   conversation = (
@@ -2544,8 +2544,8 @@ test("qualification : elle reprend les zones, présente le bilan, puis transmet 
       now: NOW,
     })
   ).conversation;
-  assert.match(lastSeya(conversation), /demande a été transmise à l’équipe/);
-  assert.doesNotMatch(lastSeya(conversation), /\?/);
+  assert.match(lastSeya(conversation), /transmets votre demande à notre équipe|demande a été transmise à l’équipe/);
+  assert.match(lastSeya(conversation), /disponibilités/);
   assert.equal(conversation.status, "À recontacter");
   assert.match(conversation.teamNotes?.need || "", /ventre|fesses|bras/i);
 });

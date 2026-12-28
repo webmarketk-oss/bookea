@@ -2059,12 +2059,13 @@ async function handleIncoming(
     next.teamHandoff?.status !== "sent"
   ) {
     Object.assign(next, await sendCallbackHandoff({ center, seya, conversation: next }));
+    const collectAvailability = String(seya?.seyaMission || "") === "qualify_callback";
     if (next.callbackRecorded === false) {
       draftedReply = callbackReply(next, false);
     } else if (next.teamHandoff?.status !== "sent") {
-      draftedReply = CALLBACK_NOTED_REPLY;
+      draftedReply = collectAvailability ? callbackReply(next, true, { collectAvailability: true }) : CALLBACK_NOTED_REPLY;
     } else if (!draftedReply || refusesRecordedCallback(draftedReply)) {
-      draftedReply = callbackReply(next, true);
+      draftedReply = callbackReply(next, true, { collectAvailability });
     }
     const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
     if (seyaIndex >= 0) {
@@ -2140,7 +2141,9 @@ async function handleIncoming(
       ? next.prospectCrm
       : "À relancer";
     if (!draftedReply || refusesRecordedCallback(draftedReply) || steered.silence) {
-      draftedReply = next.teamHandoff?.status === "sent" ? callbackReply(next, true) : CALLBACK_NOTED_REPLY;
+      draftedReply = next.teamHandoff?.status === "sent" || String(seya?.seyaMission || "") === "qualify_callback"
+        ? callbackReply(next, true, { collectAvailability: String(seya?.seyaMission || "") === "qualify_callback" })
+        : CALLBACK_NOTED_REPLY;
       const seyaIndex = (next.messages || []).map((item) => item.author).lastIndexOf("seya");
       if (seyaIndex >= 0) {
         next.messages[seyaIndex] = { ...next.messages[seyaIndex], text: draftedReply };

@@ -119,13 +119,13 @@ test("même question en mission rappel : rappel sans question, et « oui » vaut
   assert.match(turn.said, /Si vous le souhaitez, un expert ou une experte minceur du centre peut vous rappeler pour en parler\.$/);
   assert.doesNotMatch(turn.said, /\?|quelle zone|objectif/i);
   turn = await say(RICH_CALLBACK, turn.conversation, "oui");
-  assert.match(turn.said, /demande a été transmise/);
+  assert.match(turn.said, /transmets votre demande à notre équipe|demande a été transmise/);
 });
 
 test("rappel déjà accepté : une question sur un appareil ne relance ni rappel ni rendez-vous", async () => {
   let turn = await say(RICH_CALLBACK, open(RICH_CALLBACK), "le ventre");
   turn = await say(RICH_CALLBACK, turn.conversation, "oui je veux bien être rappelée");
-  assert.match(turn.said, /demande a été transmise/);
+  assert.match(turn.said, /transmets votre demande à notre équipe|demande a été transmise/);
   turn = await say(RICH_CALLBACK, turn.conversation, "Vous utilisez quoi pour le ventre ?");
   assert.match(turn.said, /^Pour le ventre, le centre utilise la cryo,/);
   assert.doesNotMatch(turn.said, /rappeler|rappelle|disponibilités|créneau/);
@@ -160,7 +160,10 @@ test("un autre centre garde ses propres appareils, sans répéter le bilan offer
   assert.match(turn.said, /^Pour le ventre, le centre utilise la cavitation/);
   assert.doesNotMatch(turn.said, /\bcryo\b|radiofréquence|pressothérapie/);
   turn = await say(OTHER, turn.conversation, "Vous faites la cryolipolyse ?");
-  assert.equal(turn.said, "Non, le centre n’utilise pas la cryo : il travaille avec la pressothérapie et la cavitation.");
+  assert.match(turn.said, /cryo/i);
+  assert.match(turn.said, /pas la confirmation/);
+  assert.match(turn.said, /pressothérapie|cavitation/);
+  assert.doesNotMatch(turn.said, /n’utilise pas la cryo|le centre utilise la cryo/);
   turn = await say(OTHER, turn.conversation, "Combien de temps dure le bilan ?");
   assert.match(turn.said, /^Le bilan dure environ 30 minutes\./);
 });

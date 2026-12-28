@@ -49,7 +49,7 @@ function concessionPercents(text) {
   return found;
 }
 
-const { commercialGuard } = require("../commercial-guard");
+const { commercialGuard, deadEndReply, needKnown, offersCallbackAsk, refusedCallback } = require("../commercial-guard");
 
 function guardReply({ reply, policy, facts, slots, action, stopped, health, advantages, offer, prospectText, history, selectedLines }) {
   const errors = [];
@@ -63,11 +63,26 @@ function guardReply({ reply, policy, facts, slots, action, stopped, health, adva
   if (stopped && timesIn(text).length) {
     errors.push("un créneau est proposé après une demande d'arrêt");
   }
-  if (!policy?.canBook && (action === "hold" || action === "offer_slots" || timesIn(text).length)) {
+  if (!policy?.canBook && (action === "hold" || action === "offer_slots")) {
+    errors.push("la mission du centre ne permet pas de proposer un créneau");
+  }
+  if (!policy?.canBook && timesIn(text).length && /cr[eé]neau|proposer|r[eé]server|je peux vous proposer/i.test(text)) {
     errors.push("la mission du centre ne permet pas de proposer un créneau");
   }
   if (!policy?.canBook && /regarde un cr[eé]neau|proposer un cr[eé]neau|quel cr[eé]neau vous/i.test(text)) {
     errors.push("la mission du centre ne permet pas de proposer un créneau");
+  }
+  if (policy?.mission === "qualify_callback") {
+    const qualified = needKnown({ text: prospectText, history });
+    if (qualified && deadEndReply(text) && !refusedCallback(prospectText)) {
+      errors.push("conversation qualifiée sans prochaine étape");
+    }
+    if (offersCallbackAsk(text) && !qualified && !/rappel|rappeler|appelez/i.test(String(prospectText || ""))) {
+      errors.push("rappel proposé trop tôt");
+    }
+    if (offersCallbackAsk(text) && refusedCallback(prospectText)) {
+      errors.push("rappel reproposé après un refus");
+    }
   }
   const commercial = commercialGuard({
     reply: text,

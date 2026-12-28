@@ -7,7 +7,7 @@ function normalizeCare(value) {
 }
 
 const FAMILY_TOKEN =
-  "epilation|epiler|epil|laser|definitive|depil|aisselle|maillot|bikini|pilosit|visage|hydrafacial|acne|glow|fermete|rides?|taches?|cernes?|pores?|relachement|minceur|mincir|maigrir|cryo|ventre|poids|graisse|cellulite";
+  "epilation|epiler|epil|laser|definitive|depil|aisselle|maillot|bikini|pilosit|visage|hydrafacial|acne|glow|fermete|rides?|taches?|cernes?|pores?|relachement|ovale|hifu|anti[- ]?age|minceur|mincir|maigrir|cryo|ventre|poids|graisse|cellulite";
 
 function familyFromToken(value) {
   const needle = normalizeCare(value);
@@ -19,7 +19,7 @@ function familyFromToken(value) {
     return "epilation";
   }
   if (
-    /visage|hydrafacial|peau|acne|glow|fermete|rides?|taches?|cernes?|pores?|relachement/.test(
+    /visage|hydrafacial|peau|acne|glow|fermete|rides?|taches?|cernes?|pores?|relachement|ovale|hifu|anti[- ]?age/.test(
       needle,
     )
   ) {
@@ -774,6 +774,10 @@ const TECHNOLOGIES = [
   { pattern: /cryo/, label: "la cryo" },
   { pattern: /radio ?frequence/, label: "la radiofréquence" },
   { pattern: /hydra ?facial/, label: "l’HydraFacial" },
+  { pattern: /\bhifu\b|ultraformer|ultherapy|ultrasons? focalis/, label: "le HIFU" },
+  { pattern: /micro ?needling|dermapen/, label: "le microneedling" },
+  { pattern: /cavitation/, label: "la cavitation" },
+  { pattern: /presso ?therapie/, label: "la pressothérapie" },
 ];
 
 /** « Bilan pilaire offert. » → « Le bilan pilaire est offert. » ; "" si la phrase n’est pas une offre simple. */
@@ -792,7 +796,7 @@ function offerSentence(fact) {
 /** Réponse courte sur un autre soin du centre, tirée de sa fiche et reformulée, sans proposer d’action. */
 function familyServiceReply(text, family, familyBriefs, alreadySaid = []) {
   const { findFacts } = require("./brief-facts");
-  const { centerTechnologies } = require("./center-knowledge");
+  const { centerTechnologies, missingTechnologyReply } = require("./center-knowledge");
   const sources = familyBriefs.map((item) => item?.brief);
   const techs = centerTechnologies(sources, family).slice(0, 2);
   const offerFact = findFacts(sources, /(bilan|diagnostic|consultation)[^.]*\b(offert|gratuit)/, 1)
@@ -809,21 +813,22 @@ function familyServiceReply(text, family, familyBriefs, alreadySaid = []) {
     const names = techs.map((tech) => tech.name);
     const spokenNames = names.length > 1 ? `${names.slice(0, -1).join(", ")} et ${names.at(-1)}` : names[0];
     const usesAsked = askedTech && techs.some((tech) => tech.facts.some((fact) => askedTech.pattern.test(normalizeCare(fact))));
-    const opening = askedTech && !usesAsked
-      ? `Non, le centre n’utilise pas ${askedTech.label} : il travaille avec ${spokenNames}.`
-      : `Oui, nous proposons ${FAMILY_SERVICE_LABEL[family]}, avec ${spokenNames}.`;
+    if (askedTech && !usesAsked) {
+      return [missingTechnologyReply({ text, family, sources }), offer].filter(Boolean).join(" ");
+    }
+    const opening = `Oui, nous proposons ${FAMILY_SERVICE_LABEL[family]}, avec ${spokenNames}.`;
     return [opening, offer].filter(Boolean).join(" ");
   }
   const facts = findFacts(
     familyBriefs.map((item) => item?.brief),
-    /laser|lumiere|ipl|diode|appareil|technolog|cryo|radiofreq|hydra|offert|bilan|diagnostic|epilation|peau/,
+    /laser|lumiere|ipl|diode|appareil|technolog|cryo|radiofreq|hydra|hifu|offert|bilan|diagnostic|epilation|peau/,
     2,
   ).join(" ");
   const value = normalizeCare(text);
   const askedTech = TECHNOLOGIES.find((item) => item.pattern.test(value));
   const factsValue = normalizeCare(facts);
   if (askedTech && facts && !askedTech.pattern.test(factsValue)) {
-    return `Ce n’est pas ${askedTech.label}. ${facts}`;
+    return [missingTechnologyReply({ text, family, sources }), facts].filter(Boolean).join(" ");
   }
   const yes = askedTech && facts ? "Oui." : `Oui, nous proposons ${FAMILY_SERVICE_LABEL[family]}.`;
   return [yes, facts].filter(Boolean).join(" ");

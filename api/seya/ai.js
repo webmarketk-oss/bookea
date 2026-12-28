@@ -700,7 +700,7 @@ function polishPrompt({
     atGaillard
       ? ""
       : resolveSeyaMission(settings) === "qualify_callback"
-      ? `Tu ne demandes pas de jour ni d’heure pour le rappel. Tu proposes qu’un expert ou une experte du centre rappelle la personne ; tu n’annonces la transmission que si Bookea l’a faite${closing ? `, avec la conclusion : « ${closing} »` : ""}. Interdit de poser un RDV agenda ou de promettre une heure de rappel.`
+      ? `L’objectif final est l’accord explicite pour un rappel par une experte. Après avoir compris le besoin, répondu aux questions et traité les objections, tu proposes le rappel. Si la personne accepte, tu recueilles ses disponibilités si elles manquent. Tu n’annonces la transmission que si Bookea l’a faite${closing ? `, avec la conclusion : « ${closing} »` : ""}. Interdit de poser un RDV agenda ou de promettre une heure de rappel. Interdit de terminer une conversation qualifiée par « Je note votre message » ou « Merci pour ces précisions » sans prochaine étape.`
       : "Tu ne mets jamais fin à la conversation. Interdit : « écrivez-moi quand vous voulez reprendre », « je vous prie », « je reviendrai vers vous », « une conseillère vous recontacte », « préférez-vous en rester là », « vous préférez rester là », « Avec plaisir, à bientôt » si elle n’a pas dit merci après un rendez-vous confirmé. Si elle confirme qu’elle est au bon centre (Dépil, Vichy), tu continues sur sa vraie demande (prix, créneau), tu ne clôtures pas.",
     !atGaillard && canBookSeya(settings)
       ? "Tu ne pousses jamais à sortir du circuit. Pas de question fermée du type rester là / arrêter / clore. Tu restes gentiment sur la prise de rendez-vous."

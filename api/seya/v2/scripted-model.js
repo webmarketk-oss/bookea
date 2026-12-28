@@ -1,5 +1,43 @@
 const { asksPrice, speakPrices } = require("./price-talk");
 const { CHECKING_REPLY, explicitSlotAccept } = require("./booking");
+const AVAILABILITY_ASK = "Quelles sont vos disponibilités pour ce rappel ?";
+const CALLBACK_OFFER =
+  "Souhaitez-vous que notre experte vous rappelle afin d'échanger avec vous et de vous présenter les solutions adaptées à vos attentes ?";
+
+function qualifyPlain(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function offersCallbackAsk(text) {
+  return /souhaitez-vous .{0,90}rappelle|notre experte vous rappelle afin|du centre vous rappelle pour/.test(qualifyPlain(text));
+}
+
+function refusedCallback(text) {
+  const value = qualifyPlain(text);
+  return /^(non|non merci|pas maintenant|pas pour l'instant|pas pour le moment)\b/.test(value)
+    || /ne (me )?rappelez pas|pas de rappel|je ne veux pas (etre|qu'on me) rappel/.test(value);
+}
+
+function hasAvailability(text) {
+  const value = qualifyPlain(text);
+  return /\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|demain|matin|apres-midi|soir|semaine)\b/.test(value)
+    || /\b\d{1,2}\s*h/.test(value)
+    || /\b\d{1,2}\/\d{1,2}\b/.test(value);
+}
+
+function needKnown({ text, history } = {}) {
+  const leads = (history || [])
+    .filter((item) => !item?.author || item.author === "lead")
+    .map((item) => item?.text || "");
+  const blob = qualifyPlain([text, ...leads].join(" "));
+  return /ventre|hanche|cuisse|visage|ride|ovale|relachement|minceur|cellulite|kilo|laser|epil|aisselle|maillot|poil|tache|rafferm|silhouette/.test(blob);
+}
 
 function plain(text) {
   return String(text || "")
@@ -191,10 +229,26 @@ function scriptedComplete({ input }) {
     .map((item) => String(item.content || ""))
     .join("\n");
   const previousSeya = [...historyBlob.matchAll(/Seya : ([^\n]+)/g)].map((item) => item[1]).at(-1) || "";
+  const prospectHistory = [...historyBlob.matchAll(/Prospect : ([^\n]+)/g)].map((item) => item[1]).join(" ");
   const callbackAsk = /rappel|rappeler|m'appeler|me contacter|par telephone|experte peut/.test(value);
   const callbackYes = /^(oui|oui merci|avec plaisir|d'accord|je veux bien|ok|volontiers)\b/.test(value)
     && /rappel|rappelle|experte|vous appeler|vous contacter/.test(plain(previousSeya));
-  if (callbackAsk || callbackYes) {
+  const prequal = facts.mission === "qualify_callback";
+  if (prequal && refusedCallback(text) && offersCallbackAsk(previousSeya)) {
+    return call("commit", {
+      action: "reply",
+      reply: "D'accord, je reste disponible si vous souhaitez en reparler.",
+      memoryPatch: { stage: "qualify" },
+    });
+  }
+  if (prequal && (callbackAsk || callbackYes) && !hasAvailability(text) && !hasAvailability(prospectHistory)) {
+    return call("commit", {
+      action: "handoff",
+      reply: `Parfait. Je transmets votre demande à notre équipe. ${AVAILABILITY_ASK}`,
+      memoryPatch: { stage: "callback", handoff: true },
+    });
+  }
+  if (callbackAsk || callbackYes || (offersCallbackAsk(previousSeya) && hasAvailability(text))) {
     return call("commit", {
       action: "handoff",
       reply: "Très bien. Une experte du centre prendra contact avec vous prochainement pour faire le point ensemble et convenir d'un rendez-vous.",
@@ -260,6 +314,15 @@ function scriptedComplete({ input }) {
       reply: speakPrices(facts.prices),
       memoryPatch: patch,
     });
+  }
+  if (
+    facts.mission === "qualify_callback" &&
+    needKnown({ text, history: [...historyBlob.matchAll(/Prospect : ([^\n]+)/g)].map((item) => ({ author: "lead", text: item[1] })) }) &&
+    !/\?/.test(text) &&
+    !offersCallbackAsk(previousSeya) &&
+    !refusedCallback(text)
+  ) {
+    parts.push(CALLBACK_OFFER);
   }
   if (!parts.length) {
     parts.push(facts.known ? "Je reprends là où nous en étions." : "Dites-moi ce que vous souhaitez éclaircir.");

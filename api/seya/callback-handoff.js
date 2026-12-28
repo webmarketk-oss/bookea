@@ -73,9 +73,14 @@ function alreadyRecorded(conversation) {
   );
 }
 
-function callbackReply(conversation, recorded) {
+function callbackReply(conversation, recorded, { collectAvailability = false } = {}) {
   if (!recorded) {
     return "Je n'ai pas encore pu enregistrer votre demande de rappel. Je réessaie tout de suite auprès de l'équipe.";
+  }
+  const availability = String(conversation?.qualification?.availability || "").trim()
+    || ((conversation?.teamNotes?.preferences || []).length ? "connue" : "");
+  if (collectAvailability && !availability) {
+    return "Parfait. Je transmets votre demande à notre équipe. Quelles sont vos disponibilités pour ce rappel ?";
   }
   const first = String(conversation?.firstName || "").trim();
   const variants = [

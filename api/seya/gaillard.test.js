@@ -362,7 +362,8 @@ test("Gaillard minceur : zones seules → objectif, puis déjà testé (pas de c
     "Quel appareil utilisez-vous pour la minceur ?",
   );
   assert.match(lastSeya(conversation), /experte|fiche|machines|équipe|cryo|radio|technologie/i);
-  assert.doesNotMatch(lastSeya(conversation), /fiche du centre|réglages|pas cette information|pas disponible/i);
+  assert.match(lastSeya(conversation), /\?/);
+  assert.doesNotMatch(lastSeya(conversation), /fiche du centre|réglages|pas cette information|pas disponible|cryolipolyse|radiofréquence/i);
   assert.doesNotMatch(
     lastSeya(conversation),
     /C’est bien noté, je le transmets à l’équipe/,

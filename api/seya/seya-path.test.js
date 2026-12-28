@@ -152,17 +152,16 @@ for (const center of CALLBACK) {
     test(`${center.name} — ${item.family} : besoin → bilan → accord → transmission, sans redemander l’accord`, async () => {
       let turn = await say(center, open(center, item.treatment), item.need);
       assert.match(turn.said, new RegExp(`${item.visit} permettra d’évaluer`, "i"));
-      assert.match(turn.said, item.expert);
-      assert.match(turn.said, /du centre vous rappelle pour/);
+      assert.match(turn.said, /experte/);
+      assert.match(turn.said, /notre experte vous rappelle afin/);
       assert.doesNotMatch(turn.said, QUESTIONNAIRE);
       assert.doesNotMatch(turn.said, /lequel vous irait|\d{1,2}h\d{2}/);
 
       turn = await say(center, turn.conversation, "Oui");
-      assert.match(turn.said, /^Avec plaisir 😊 Votre demande a été transmise à l’équipe\./);
-      assert.match(turn.said, item.expert);
-      assert.match(turn.said, new RegExp(`organiser votre ${item.visit}`));
-      assert.match(turn.said, /Bonne journée !$/);
-      assert.doesNotMatch(turn.said, /\?|autre question|opératrice/);
+      assert.match(turn.said, /transmets votre demande à notre équipe/);
+      assert.match(turn.said, /disponibilités/);
+      assert.match(turn.said, /\?/);
+      assert.doesNotMatch(turn.said, /autre question|opératrice|créneau/);
       assert.equal(turn.conversation.status, "À recontacter");
       assert.equal(turn.conversation.bookingState.pendingQuestion, "callback");
       assert.ok(turn.conversation.teamNotes?.handedOffAt);
@@ -174,8 +173,11 @@ for (const center of CALLBACK) {
       assert.match(mail.text, /Léa/);
       assert.doesNotMatch(mail.text, /opératrice|Rappel convenu/);
 
+      turn = await say(center, turn.conversation, "Jeudi matin");
+      assert.match(turn.said, /jeudi/i);
+      assert.doesNotMatch(turn.said, /notre experte vous rappelle afin|créneau|\d{1,2}h\d{2}/);
       turn = await say(center, turn.conversation, "Merci");
-      assert.doesNotMatch(turn.said, /du centre vous rappelle pour|\?/);
+      assert.doesNotMatch(turn.said, /notre experte vous rappelle afin/);
       assert.equal(turn.conversation.status, "À recontacter");
     });
   }
@@ -190,11 +192,11 @@ for (const center of CALLBACK) {
 
     turn = await say(center, turn.conversation, "Je veux perdre du ventre");
     assert.match(turn.said, /ventre/);
-    assert.match(turn.said, /du centre vous rappelle pour/);
+    assert.match(turn.said, /notre experte vous rappelle afin/);
 
     turn = await say(center, turn.conversation, "oui mais c’est combien ?");
     assert.match(turn.said, /offert/);
-    assert.match(turn.said, /demande a été transmise à l’équipe/);
+    assert.match(turn.said, /transmets votre demande à notre équipe|demande a été transmise à l’équipe/);
     assert.equal(turn.conversation.status, "À recontacter");
 
     turn = await say(center, turn.conversation, "Finalement plutôt jeudi matin");
@@ -213,7 +215,7 @@ for (const center of CALLBACK) {
     assert.match(turn.said, /du centre peut vous rappeler pour en parler\.$/);
     assert.doesNotMatch(turn.said, /\?/);
     turn = await say(center, turn.conversation, "ok");
-    assert.match(turn.said, /demande a été transmise à l’équipe/);
+    assert.match(turn.said, /transmets votre demande à notre équipe|demande a été transmise à l’équipe/);
   });
 
   test(`${center.name} : « pas pour l’instant » → aucune transmission, aucune relance forcée`, async () => {

@@ -76,13 +76,17 @@ test("rappel transmis : questions sur d’autres soins sans changer de parcours,
   let turn = await say(CALLBACK, open(CALLBACK), "le ventre et les poignées d amour");
   assert.match(turn.said, /le ventre et les poignées d’amour/);
   turn = await say(CALLBACK, turn.conversation, "oui");
-  assert.match(turn.said, /demande a été transmise/);
+  assert.match(turn.said, /transmets votre demande à notre équipe|demande a été transmise/);
 
   turn = await say(CALLBACK, turn.conversation, "Je peux pas prendre rdv tout de suite ?");
   assert.match(turn.said, /déjà transmise.*expert ou une experte minceur/);
 
   turn = await say(CALLBACK, turn.conversation, "J ai vu que vous faisiez l épilation c est de la lumière pulsée ?");
-  assert.equal(turn.said, "Non, le centre n’utilise pas la lumière pulsée : il travaille avec le laser diode. Le bilan pilaire est offert.");
+  assert.match(turn.said, /lumière pulsée/);
+  assert.match(turn.said, /pas la confirmation/);
+  assert.match(turn.said, /laser diode/);
+  assert.match(turn.said, /bilan pilaire est offert/i);
+  assert.doesNotMatch(turn.said, /n’utilise pas la lumière pulsée/);
   assert.doesNotMatch(turn.said, /créneau|je peux regarder/i);
 
   turn = await say(CALLBACK, turn.conversation, "Et les soins visage vous faites ?");

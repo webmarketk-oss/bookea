@@ -700,7 +700,7 @@ test("mission rappel : accord donné, transmission en échec → réponse honnê
   await post(webhook("Oui", "wamid.in.18"));
   let replies = textsSent(meta.sent);
   assert.equal(replies.length, 1);
-  assert.equal(replies[0], "Votre demande de rappel est bien notée 😊");
+  assert.match(replies[0], /transmets votre demande|disponibilités/);
   let thread = storedThread();
   assert.equal(thread.teamHandoff?.status, "failed");
   assert.equal(thread.bookingState?.pendingQuestion, "callback");

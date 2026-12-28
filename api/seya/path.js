@@ -65,9 +65,8 @@ function bookQuestion(family) {
   return `Quand seriez-vous disponible pour le ${familyWords(family).visit} ?`;
 }
 
-function callbackQuestion(family) {
-  const words = familyWords(family);
-  return `Souhaitez-vous qu’${words.expert} du centre vous rappelle pour échanger sur votre besoin et organiser votre ${words.visit} ?`;
+function callbackQuestion() {
+  return `Souhaitez-vous que notre experte vous rappelle afin d'échanger avec vous et de vous présenter les solutions adaptées à vos attentes ?`;
 }
 
 /** Étape 2 + 3 : transition sur le besoin, explication du bilan, puis l’action de l’objectif. */
@@ -96,8 +95,7 @@ function resumeQuestion(goal, family) {
     return bookQuestion(family);
   }
   if (goal === "callback") {
-    const words = familyWords(family);
-    return `Souhaitez-vous qu’${words.expert} du centre vous rappelle pour organiser votre ${words.visit} ?`;
+    return `Souhaitez-vous que notre experte vous rappelle afin d'échanger avec vous et de vous présenter les solutions adaptées à vos attentes ?`;
   }
   return "";
 }
@@ -128,8 +126,8 @@ function softResumed(text) {
 }
 
 const STEP_ASKED =
-  /quand seriez-vous disponible|du centre vous rappelle pour|(bilan|diagnostic) permettra d'evaluer/;
-const CALLBACK_OFFERED = /du centre vous rappelle pour/;
+  /quand seriez-vous disponible|du centre vous rappelle pour|notre experte vous rappelle|(bilan|diagnostic) permettra d'evaluer/;
+const CALLBACK_OFFERED = /du centre vous rappelle pour|notre experte vous rappelle afin|souhaitez-vous .{0,90}rappelle/;
 
 function stepAsked(text) {
   return STEP_ASKED.test(normalize(text));
@@ -156,7 +154,8 @@ function polishedBreaksMission(settings, draft, polished) {
     return mentionsCallback(next) && !mentionsCallback(previous);
   }
   if (goal === "callback") {
-    return mentionsSlotAsk(next) && !mentionsSlotAsk(previous);
+    const booksSlot = /cr[eé]neau|lequel vous irait|je regarde un cr[eé]neau|quand seriez-vous disponible/i;
+    return booksSlot.test(next) && !booksSlot.test(previous);
   }
   if (goal === "none") {
     return (

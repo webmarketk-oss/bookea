@@ -1,4 +1,4 @@
-const { isSlotBusy, suggestAvailableSlots } = require("../agent");
+const { isSlotBusy, suggestAvailableSlots, inferCareFamily, centerTechnologies, concernSummary, technologyStatus } = require("../agent");
 const { chosenAcceptedSlot, slotChoiceAmbiguous } = require("./booking");
 const { classifyHealthMessage } = require("../health");
 const { decideConfirmation, isStop } = require("./confirmation");
@@ -10,6 +10,24 @@ const { applyMemoryPatch, knownSummary } = require("./memory");
 const { leadContext, selectPriceLines } = require("./price-talk");
 const { coverageSentence, practicalInfo } = require("../center-facts");
 const { briefForOffer, hoursLine, serviceForOffer } = require("./policy");
+function technologyFacts(policy, offer, text, brief) {
+  const sources = [
+    brief?.name,
+    brief?.brief,
+    ...(policy?.briefs || []).map((item) => `${item.name} ${item.brief}`),
+    ...(policy?.services || []).map((item) => item.name),
+    policy?.centerInstructions || "",
+  ].filter(Boolean);
+  const family = inferCareFamily(`${offer || ""} ${text || ""}`);
+  const status = technologyStatus(text, sources, family);
+  return {
+    asked: (status.asked || []).map((item) => item.key),
+    status: status.status || "",
+    recorded: centerTechnologies(sources, family).map((item) => item.key),
+    concern: concernSummary(text, ""),
+    family,
+  };
+}
 
 function knownCare(policy, offer) {
   const needle = String(offer || "").trim().toLowerCase();
@@ -214,6 +232,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       saturdayOpen: Boolean(saturday && !saturday.closed),
       deposits,
       brief: brief?.brief || "",
+      technology: technologyFacts(policy, offer, turnText, brief),
       healthNotes: brief?.health || {},
       offers: (policy.offerMaps || []).map((item) => ({
         match: item.match,

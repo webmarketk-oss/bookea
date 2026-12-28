@@ -78,7 +78,7 @@ const TECHNOLOGIES = [
   {
     key: "cavitation",
     family: "minceur",
-    pattern: /cavitation|ultra ?sons?/,
+    pattern: /cavitation|ultra ?sons?(?! focalis)/,
     name: "la cavitation",
     role: "qui agit par ultrasons sur les amas graisseux",
     zones: /ventre|cuisse|hanche|graisse|gras|poignee|bras/,
@@ -97,6 +97,14 @@ const TECHNOLOGIES = [
     pattern: /laser (a )?diode|diode laser/,
     name: "le laser diode",
     role: "qui cible le poil jusqu’à la racine",
+    zones: /poil|aisselle|maillot|jambe|visage|levre|menton|dos|bras|torse/,
+  },
+  {
+    key: "ipl",
+    family: "epilation",
+    pattern: /lumiere pulsee|\bipl\b/,
+    name: "la lumière pulsée",
+    role: "une lumière qui cible le poil",
     zones: /poil|aisselle|maillot|jambe|visage|levre|menton|dos|bras|torse/,
   },
   {
@@ -134,7 +142,7 @@ const TECHNOLOGIES = [
   {
     key: "ultrasons-visage",
     family: "visage",
-    pattern: /ultra ?sons?/,
+    pattern: /ultra ?sons?(?! focalis)/,
     name: "les ultrasons",
     role: "qui aident à raffermir et à redessiner les contours",
     zones: /fermete|relachement|ovale|bajoue|jawline|jaw[- ]?line|ferme|visage|peau/,
@@ -154,6 +162,14 @@ const TECHNOLOGIES = [
     name: "le peeling",
     role: "qui renouvelle la surface de la peau",
     zones: /tache|eclat|texture|teint|ride|acne|visage/,
+  },
+  {
+    key: "hifu",
+    family: "visage",
+    pattern: /\bhifu\b|ultraformer|ultherapy|ultrasons? focalis/,
+    name: "le HIFU",
+    role: "des ultrasons focalisés associés au travail du relâchement",
+    zones: /fermete|relachement|ovale|bajoue|jawline|jaw[- ]?line|ride|visage|peau/,
   },
 ];
 
@@ -180,8 +196,10 @@ const ZONE_WORDS = [
   [/bajoues?/, "les bajoues"],
   [/jawline|jaw[- ]?line/, "la jawline"],
   [/fermete|rafferm/, "la fermeté"],
+  [/relachement/, "le relâchement"],
   [/plis du sourire/, "les plis du sourire"],
   [/\beclat\b/, "l’éclat"],
+  [/anti[- ]?age/, "l’anti-âge"],
 ];
 
 // Une description de la fiche n’est reprise que si elle reste sobre : sinon, rôle neutre du catalogue.
@@ -252,7 +270,7 @@ function centerTechnologies(sources, family) {
       continue;
     }
     const related = facts.filter((fact) => tech.pattern.test(normalize(fact)));
-    if (!related.length) {
+    if (!related.length || explicitlyUnavailable(sources, tech)) {
       continue;
     }
     const own = related.map((fact) => centerDescription(fact, tech)).find(Boolean);
@@ -282,7 +300,82 @@ const VISIT_BY_FAMILY = { minceur: "bilan", epilation: "bilan", visage: "diagnos
  * Réponse à « quels appareils… ? » : seulement les technologies du centre utiles à la
  * zone ou au besoin évoqué, expliquées simplement. "" si la fiche n’en cite aucune.
  */
+function explicitlyUnavailable(sources, tech) {
+  if (!tech?.pattern) {
+    return false;
+  }
+  const deny = /pas de |pas d'|sans |n[' ]utilise pas|ne (fait|propose|pratique) pas|non propose|indisponible|pas disponible/;
+  for (const source of [].concat(sources).filter(Boolean)) {
+    for (const sentence of String(source).split(/(?<=[.!?…\n])\s+/)) {
+      const value = normalize(sentence);
+      if (tech.pattern.test(value) && deny.test(value)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function technologyStatus(text, sources, family) {
+  const asked = TECHNOLOGIES.filter((tech) => tech.pattern.test(normalize(text)));
+  if (!asked.length) {
+    return { asked: [], status: "", recorded: centerTechnologies(sources, family) };
+  }
+  const recorded = asked.filter((tech) => centerTechnologies(sources, "").some((item) => item.key === tech.key) && !explicitlyUnavailable(sources, tech));
+  if (recorded.length) {
+    return { asked, status: "recorded", recorded, missing: asked.filter((tech) => !recorded.includes(tech)) };
+  }
+  if (asked.some((tech) => explicitlyUnavailable(sources, tech))) {
+    return { asked, status: "unavailable", recorded: [], missing: asked };
+  }
+  return { asked, status: "unknown", recorded: [], missing: asked };
+}
+
+function concernSummary(text, zone) {
+  const targets = zonesOfText(text);
+  if (targets.length) {
+    return targetLabel(targets);
+  }
+  const fromZone = zonesOfText(zone);
+  return fromZone.length ? targetLabel(fromZone) : "";
+}
+
+function configuredHint(sources, family) {
+  const names = technologyNames(sources, family);
+  if (names) {
+    return ` Le centre travaille notamment avec ${names}.`;
+  }
+  return "";
+}
+
+/** Technologie nommée mais absente ou refusée par le centre : comprendre, rester honnête, continuer. */
+function missingTechnologyReply({ text, family, zone, sources }) {
+  const status = technologyStatus(text, sources, family);
+  if (!status.asked.length || status.status === "recorded") {
+    return "";
+  }
+  const tech = status.missing[0] || status.asked[0];
+  const concern = concernSummary(text, zone);
+  const visit = VISIT_BY_FAMILY[family] || "bilan";
+  const known = configuredHint(sources, family);
+  if (status.status === "unavailable") {
+    const next = concern
+      ? ` Pour ${concern}, le ${visit} permet de voir ce qui est réellement prévu pour votre besoin.`
+      : ` Le ${visit} permet de voir ce qui est réellement prévu pour votre besoin.`;
+    return `${capitalize(tech.name)} n’est pas proposé ici.${next}${known} Qu’est-ce qui vous gêne le plus aujourd’hui ?`;
+  }
+  const role = tech.role;
+  const next = concern
+    ? ` Pour ${concern}, je n’ai pas la confirmation que le centre l’utilise.`
+    : ` Je n’ai pas la confirmation que le centre l’utilise.`;
+  return `${capitalize(tech.name)} correspond à ${role}.${next}${known} Le ${visit} permet de faire le point, et l’experte pourra confirmer ce point. Qu’est-ce qui vous gêne le plus aujourd’hui ?`;
+}
+
 function technologyReply({ text, family, zone, sources }) {
+  const asked = technologyStatus(text, sources, family);
+  if (asked.status === "unknown" || asked.status === "unavailable") {
+    return missingTechnologyReply({ text, family, zone, sources });
+  }
   const techs = centerTechnologies(sources, family);
   if (!techs.length) {
     return "";
@@ -295,8 +388,8 @@ function technologyReply({ text, family, zone, sources }) {
     const role = named[0].role.startsWith("qui ") ? named[0].role.slice(4) : `est ${named[0].role}`;
     return `${capitalize(named[0].name)} ${role}.${suits}`;
   }
-  const asked = zonesOfText(text);
-  const targets = asked.length ? asked : zonesOfText(zone).slice(0, 1);
+  const askedZones = zonesOfText(text);
+  const targets = askedZones.length ? askedZones : zonesOfText(zone).slice(0, 1);
   // Appareil que la fiche rattache elle-même à la zone : 2 points ; zone d’usage habituelle : 1 point.
   const score = (tech) =>
     targets.reduce((total, target) => {
@@ -341,7 +434,7 @@ function technologyNames(sources, family) {
 const FAMILY_MARKERS = {
   minceur: /analyse corporelle|bilan minceur|cryo ?lipolyse|presso ?therapie|cellu ?m ?6|palper[- ]rouler|cavitation|lipo ?laser|amas graisseux/,
   epilation: /bilan pilaire|laser (a )?diode|alexandrite|epilation/,
-  visage: /diagnostic (de peau|visage)|hydra ?facial|soins? (du )?visage|microneedling/,
+  visage: /diagnostic (de peau|visage)|hydra ?facial|soins? (du )?visage|microneedling|anti[- ]?age|hifu|relachement/,
 };
 
 function technologiesIn(text) {
@@ -546,6 +639,10 @@ module.exports = {
   technologiesIn,
   technologyNames,
   technologyReply,
+  technologyStatus,
+  missingTechnologyReply,
+  concernSummary,
+  explicitlyUnavailable,
   visitDurationsInFacts,
   zoneOfText,
 };

@@ -1849,8 +1849,9 @@ function firstNeedReply(text, conversation, qualification, extras = {}) {
     );
   }
 
+  const pendingGoal = pathGoal(extras.seyaMission || extras.seya || conversation?._seya);
   if (!detailKnown && (family === "minceur" || family === "epilation")) {
-    if (alreadyTold(conversation, "quelle zone")) {
+    if (alreadyTold(conversation, "quelle zone") && pendingGoal !== "callback") {
       return "";
     }
     return family === "epilation"
@@ -1859,7 +1860,7 @@ function firstNeedReply(text, conversation, qualification, extras = {}) {
   }
 
   if (!detailKnown && family === "visage") {
-    if (alreadyTold(conversation, "objectif pour la peau")) {
+    if (alreadyTold(conversation, "objectif pour la peau") && pendingGoal !== "callback") {
       return "";
     }
     return "C’est noté. Quel est votre objectif pour la peau ?";
@@ -1896,7 +1897,7 @@ function firstNeedReply(text, conversation, qualification, extras = {}) {
     wantsSlots(text, conversation) || isBookingThread(conversation) || consultative.availability;
   if (!(goal === "book" && bookingSignal)) {
     if (
-      alreadyTold(conversation, "quand seriez-vous disponible|du centre vous rappelle pour") &&
+      alreadyTold(conversation, "quand seriez-vous disponible|du centre vous rappelle pour|notre experte vous rappelle") &&
       alreadyTold(conversation, "(bilan|diagnostic) permettra d'evaluer|faire le point sur votre objectif")
     ) {
       return "";

@@ -243,7 +243,7 @@ test("mission rappel : l’info santé est notée pour l’équipe, la qualifica
   assert.equal((said[1].match(/peut vous rappeler/g) || []).length, 1);
   assert.doesNotMatch(said[1], /distance|je vous écoute/);
   assert.doesNotMatch(said[1], /vérifi\w* votre situation|vous pouvez|c’est possible|contre-indiqué|compatible/i);
-  assert.match(said[2], /demande a été transmise à l’équipe/);
+  assert.match(said[2], /transmets votre demande à notre équipe|demande a été transmise à l’équipe/);
   assert.match(said[3], /jeudi 15\/10 après-midi/);
   assert.equal(conversation.status, "À recontacter");
   assert.equal(conversation.healthTask?.transferTo, "la praticienne Rappel");
@@ -277,7 +277,7 @@ test("objectif sans zone (kilos, cellulite, poils) : on qualifie et on avance", 
       ],
     };
     const said = lastSeya((await reply(center, conversation, text)).conversation);
-    assert.match(said, /du centre vous rappelle pour/, `${text} → ${said}`);
+    assert.match(said, /notre experte vous rappelle afin/, `${text} → ${said}`);
     assert.doesNotMatch(said, /distance|déjà essayé/, `${text} → ${said}`);
     assert.ok((said.match(/99€/g) || []).length <= 1, `${text} → ${said}`);
     assert.doesNotMatch(said, /je vous écoute|créneau|notre (un|une) |notre e /i, `${text} → ${said}`);
@@ -312,8 +312,9 @@ test("mission rappel : accord → transmission, puis jour donné = préférence 
     conversation = lastResult.conversation;
     said.push(lastSeya(conversation));
   }
-  assert.match(said[0], /du centre vous rappelle pour/);
-  assert.match(said[1], /demande a été transmise à l’équipe/);
+  assert.match(said[0], /notre experte vous rappelle afin/);
+  assert.match(said[1], /transmets votre demande à notre équipe/);
+  assert.match(said[1], /disponibilités/);
   assert.match(said[2], /jeudi 15\/10 après-midi/);
   assert.doesNotMatch(said[2], /\?|début de semaine|fin de semaine/);
   assert.match(said[3], /15h/);
