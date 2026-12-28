@@ -2329,7 +2329,7 @@ async function handleIncoming(
         return null;
       });
     }
-    if (!crmPatch) {
+    if (!crmPatch && result?.via !== "v2") {
       crmPatch = await syncCrmFromSeyaIntent(
         supabase,
         center.id,
@@ -2430,6 +2430,9 @@ async function applyV2CrmPlan(supabase, centerId, context, plan) {
   }
   const reminderDate = plan.recallDate || plan.lead?.recall_date || null;
   const current = String(context.status || "");
+  if (current === status && String(context.recall_date || "") === String(reminderDate || "")) {
+    return null;
+  }
   if (
     !canSeyaSetCrmStatus(
       { status: current, recall_date: context.recall_date },

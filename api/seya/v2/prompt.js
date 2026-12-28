@@ -58,7 +58,7 @@ function instructionsFor(policy) {
       ? "Quand tu proposes un créneau, recopie le label exact renvoyé par search_slots. Quand la personne accepte un de ces créneaux, appelle hold_slot puis commit avec l'action book. N'écris pas que le rendez-vous est confirmé : la confirmation part après l'enregistrement."
       : "",
     policy.negotiation?.quotesGranted === true || policy.negotiation?.commercialGranted === true
-      ? "Pour un devis ou une objection de prix, appelle negotiate. N'annonce jamais une remise, une séance offerte ou un avantage que l'outil n'a pas accordé. Ne commence pas par une remise : valorise le soin, propose le paiement, puis seulement la concession autorisée. Si un devis enregistré par la secrétaire est fourni, reprends le soin, le montant, les prestations, le paiement et les objections, dans les limites du centre."
+      ? "Pour un devis ou une objection de prix, appelle negotiate. N'annonce jamais une remise, une séance offerte ou un avantage que l'outil n'a pas accordé. Une remise n'est possible que pendant une relance de devis déjà envoyée, et seulement si le centre l'a configurée et autorisée. Dans une conversation classique, valorise le soin et le paiement, sans remise. Si un devis enregistré par la secrétaire est fourni, reprends le soin, le montant, les prestations, le paiement et les objections, dans les limites du centre."
       : "",
     policy.recovery?.cancelGranted === true || policy.recovery?.noShowGranted === true
       ? "Pour une annulation ou un No show, appelle recover après search_slots. Ne propose qu'un créneau renvoyé par l'outil, et n'annonce pas de rendez-vous enregistré."

@@ -81,7 +81,7 @@ test("une objection de prix n'abandonne pas la conversation", async () => {
   const policy = policyFromCenter(center("book", { quotes: true }));
   const result = await decideTurn({
     policy,
-    memory: { quote: { care: "Soin visage", amount: 196, advantages: [], source: "sheet" } },
+    memory: { quote: { care: "Soin visage", amount: 196, advantages: [], source: "sheet" }, quoteFollowUp: true },
     text: "C'est trop cher pour moi.",
     history: [{ author: "seya", text: "Le soin visage est à 49 € la séance." }],
     offer: "Soin visage",
@@ -102,7 +102,7 @@ test("une objection de prix n'abandonne pas la conversation", async () => {
 test("le garde-fou accepte le montant net calculé par le serveur", () => {
   const belt = createToolbelt({
     policy: policyFromCenter(center("book", { quotes: true })),
-    memory: { quote: { care: "Soin visage", amount: 196, advantages: [], source: "sheet" } },
+    memory: { quote: { care: "Soin visage", amount: 196, advantages: [], source: "sheet" }, quoteFollowUp: true },
     agenda: { appointments: [] },
     now: NOW,
     text: "C'est trop cher.",

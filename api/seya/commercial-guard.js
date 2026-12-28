@@ -18,15 +18,24 @@ function amountsIn(text) {
   return found;
 }
 
-function lineAmount(line) {
-  const match = String(line || "").replace(/\buros\b/gi, "euros").match(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/i);
-  if (match) {
-    return Number(String(match[1]).replace(",", "."));
+function lineAmounts(line) {
+  const found = amountsIn(String(line || "").replace(/\buros\b/gi, "euros"));
+  if (found.length) {
+    return found;
   }
   if (/offert|offerte|gratuit/i.test(String(line || ""))) {
-    return 0;
+    return [0];
   }
-  return null;
+  return [];
+}
+
+function lineAmount(line) {
+  const found = lineAmounts(line);
+  return found.length ? found[0] : null;
+}
+
+function lineHasAmount(line, amount) {
+  return lineAmounts(line).some((value) => Math.abs(value - amount) < 0.01);
 }
 
 function lineLabel(line) {
@@ -165,10 +174,7 @@ function lineMatchesCare(line, care) {
 }
 
 function associatedAmount({ amount, replyPlain, offer, zones, policy, matches }) {
-  let candidates = [...new Set(matches.filter((line) => {
-    const value = lineAmount(line);
-    return value != null && Math.abs(value - amount) < 0.01;
-  }))];
+  let candidates = [...new Set(matches.filter((line) => lineHasAmount(line, amount)))];
   if (!candidates.length) {
     return false;
   }
@@ -224,7 +230,7 @@ function associatedAmount({ amount, replyPlain, offer, zones, policy, matches })
     return true;
   }
   const offerPlain = plain(offer);
-  if (offerPlain && replyPlain.includes(offerPlain) && candidates.every((line) => lineAmount(line) === amount)) {
+  if (offerPlain && replyPlain.includes(offerPlain) && candidates.every((line) => lineHasAmount(line, amount))) {
     return true;
   }
   return candidates.some((line) => {
@@ -275,10 +281,7 @@ function commercialGuard({
   });
 
   for (const amount of amountsIn(spoken)) {
-    const matches = allowedLines.filter((line) => {
-      const value = lineAmount(line);
-      return value != null && Math.abs(value - amount) < 0.01;
-    });
+    const matches = allowedLines.filter((line) => lineHasAmount(line, amount));
     if (!matches.length) {
       errors.push(`tarif ${amount} hors contexte`);
       continue;

@@ -1,5 +1,6 @@
 const { CRM_LEAD_STATUSES, crmStatusLabel, isCenterDiscussionStatus } = require("../booking-close");
-const { crmStatusFromLeadMessage } = require("../conversation");
+const { asksForCallback, crmStatusFromLeadMessage } = require("../conversation");
+const { asksDevis } = require("./price-talk");
 const { canSeyaSetCrmStatus, isCrmRelanceHeld } = require("../crm-sync");
 
 const TRANSFER_STATUSES = ["Pour Gaillard", "Pour Sallanches"];
@@ -303,7 +304,10 @@ function planCrmChange({
     if (proposal?.status && !proposed) {
       return { ...base, reason: "unknown_status" };
     }
-    if (v1?.status) {
+    if (asksDevis(text) && !v1?.status) {
+      nextStatus = "Demande de renseignement";
+      comment = "Demande de devis, sans passage en Devis.";
+    } else if (v1?.status) {
       nextStatus = canonicalStatus(v1.status) || v1.status;
       recallDate = v1.reminderDate || null;
       if (nextStatus === "À relancer") {
@@ -312,6 +316,9 @@ function planCrmChange({
       comment = recallDate
         ? `Rappel demandé le ${recallDate}${recallTime ? ` à ${recallTime}` : ""}.`
         : `${nextStatus}.`;
+    } else if (asksForCallback(text)) {
+      nextStatus = "À relancer";
+      comment = "Demande de rappel.";
     } else if (isInformationAsk(text)) {
       nextStatus = "Demande de renseignement";
       comment = "Demande de renseignement.";

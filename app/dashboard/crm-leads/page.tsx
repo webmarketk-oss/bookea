@@ -53,7 +53,6 @@ import {
   deleteCrmLeadStatus,
   loadBookedCrmLeads,
   loadCrmLeadById,
-  loadCrmLeadHistory,
   loadCrmLeadPage,
   loadCrmLeadSearch,
   loadLeadIdentities,
@@ -1353,16 +1352,23 @@ export default function CRMLeadsPage() {
       return;
     }
     let cancelled = false;
-    void loadCrmLeadHistory(openLeadId)
-      .then((history) => {
-        if (cancelled || history.length === 0) {
+    void loadCrmLeadById(openLeadId)
+      .then((fresh) => {
+        if (cancelled || !fresh) {
           return;
         }
-        fullHistoryRef.current.set(openLeadId, history);
+        const history = fresh.activityLog || [];
+        if (history.length > 0) {
+          fullHistoryRef.current.set(openLeadId, history);
+        }
         setLeadList((currentLeads) =>
           currentLeads.map((lead) =>
             lead.id === openLeadId
-              ? { ...lead, activityLog: mergeActivityLogs(history, lead.activityLog) }
+              ? {
+                  ...lead,
+                  ...fresh,
+                  activityLog: mergeActivityLogs(history, lead.activityLog),
+                }
               : lead,
           ),
         );

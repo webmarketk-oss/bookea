@@ -20,7 +20,7 @@ function rules(extra = {}) {
   });
 }
 
-function decide(text, proposal, quote, negotiation) {
+function decide(text, proposal, quote, negotiation, extra = {}) {
   return decideCommercial({
     negotiation: negotiation || rules(),
     quote,
@@ -29,12 +29,16 @@ function decide(text, proposal, quote, negotiation) {
     now: NOW,
     origin: "seya",
     service,
+    quoteFollowUp: extra.quoteFollowUp === true,
   });
 }
 
 describe("négociation commerciale", () => {
   it("plafonne la remise même si l'on en demande davantage", () => {
-    const plan = decide("C'est trop cher, faites-moi 50 %.", { kind: "discount", percent: 50, sessionsCount: 4 });
+    const classic = decide("C'est trop cher, faites-moi 50 %.", { kind: "discount", percent: 50, sessionsCount: 4 });
+    assert.equal(classic.reason, "hors_relance_devis");
+    assert.equal(classic.advantage, null);
+    const plan = decide("C'est trop cher, faites-moi 50 %.", { kind: "discount", percent: 50, sessionsCount: 4 }, null, null, { quoteFollowUp: true });
     assert.equal(plan.wrote, false);
     assert.equal(plan.recorded, false);
     assert.equal(plan.advantage.percent, 5);
@@ -45,7 +49,7 @@ describe("négociation commerciale", () => {
     assert.equal(plan.advantage.origin, "seya");
     assert.equal(plan.advantage.amount, 9.8);
     assert.equal(plan.followups[0].afterDays, 3);
-    const again = decide("Encore 50 %.", { kind: "discount", percent: 50 }, plan.quote);
+    const again = decide("Encore 50 %.", { kind: "discount", percent: 50 }, plan.quote, null, { quoteFollowUp: true });
     assert.equal(again.reason, "non_cumulable");
     assert.equal(grantedPercent(again.quote), 5);
   });
@@ -89,8 +93,8 @@ describe("négociation commerciale", () => {
   });
 
   it("une objection de prix continue même quand le plafond de remise est atteint", () => {
-    const first = decide("C'est trop cher.", { kind: "discount", percent: 10 }, { amount: 196, advantages: [], source: "sheet" });
-    const capped = decide("Toujours trop cher.", { kind: "discount", percent: 10 }, first.quote, rules({ stackAdvantages: true, maxDiscountPercent: 5 }));
+    const first = decide("C'est trop cher.", { kind: "discount", percent: 10 }, { amount: 196, advantages: [], source: "sheet" }, null, { quoteFollowUp: true });
+    const capped = decide("Toujours trop cher.", { kind: "discount", percent: 10 }, first.quote, rules({ stackAdvantages: true, maxDiscountPercent: 5 }), { quoteFollowUp: true });
     assert.equal(capped.reason, "plafond");
     assert.match(capped.replyHint, /En 3 fois/);
     assert.equal(capped.installments.count, 3);
@@ -98,7 +102,7 @@ describe("négociation commerciale", () => {
   });
 
   it("le garde-fou refuse une remise absente de la décision", () => {
-    const plan = decide("C'est trop cher.", { percent: 10 });
+    const plan = decide("C'est trop cher.", { percent: 10 }, null, null, { quoteFollowUp: true });
     const allowed = guardReply({
       reply: plan.replyHint,
       policy: { canBook: true },

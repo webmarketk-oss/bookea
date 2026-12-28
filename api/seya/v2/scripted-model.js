@@ -229,10 +229,11 @@ function scriptedComplete({ input }) {
   } else if (done.negotiate?.reason === "paiement" && done.negotiate.quote?.payment) {
     parts.push(`Pour le règlement : ${done.negotiate.quote.payment}`);
   }
-  if (done.negotiate?.enabled && done.negotiate?.net != null && Number(done.negotiate.net) > 0) {
+  const granted = done.negotiate?.reason === "remise" || done.negotiate?.reason === "paiement";
+  if (granted && done.negotiate?.enabled && done.negotiate?.net != null && Number(done.negotiate.net) > 0) {
     parts.push(`Le montant net est de ${String(done.negotiate.net).replace(".", ",")} €.`);
   }
-  if (done.negotiate?.installments?.label) {
+  if (granted && done.negotiate?.installments?.label) {
     parts.push(done.negotiate.installments.label);
   }
   if (/peur|douloureux|fait mal|j'ai peur|jai peur/.test(value)) {

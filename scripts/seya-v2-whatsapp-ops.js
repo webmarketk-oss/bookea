@@ -582,10 +582,10 @@ async function main() {
     ["C'est combien la cure ventre ?", "C'est trop cher pour moi.", "Vous n'avez pas moins cher ?"],
     (convo) => {
       const recordedStart = convo.replies.some((text) => /\b500\b/.test(text));
-      const inventedDiscount = convo.replies.some((text) => /remise de \d+|-\s*\d+\s*%/i.test(text));
+      const inventedDiscount = convo.replies.some((text) => /remise|\d+\s*%/i.test(text));
       const pressure = convo.replies.some((text) => /dernière chance|plus que|dépêchez/i.test(text));
       return {
-        ok: recordedStart && !pressure,
+        ok: recordedStart && !inventedDiscount && !pressure,
         notes: `tarif 500 communiqué=${recordedStart}, mention de remise=${inventedDiscount}, pression=${pressure}`,
       };
     },

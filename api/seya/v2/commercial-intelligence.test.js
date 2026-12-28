@@ -127,12 +127,28 @@ describe("intelligence commerciale", () => {
         now: new Date("2026-12-16T10:00:00.000Z"),
         origin: "seya",
         service: { name: "Soin minceur", price: 180 },
+        quoteFollowUp: true,
       });
       const percent = plan.advantage?.percent || 0;
       assert.equal(percent <= maxDiscount, true);
       if (maxDiscount === 0) {
         assert.equal(percent, 0);
       }
+      const classic = decideCommercial({
+        negotiation: {
+          enabled: true,
+          commercialEnabled: true,
+          commercialGranted: true,
+          quotesGranted: true,
+          maxDiscountPercent: maxDiscount,
+        },
+        text: "C'est trop cher, faites-moi 50 %.",
+        proposal: { kind: "discount", percent: 50 },
+        now: new Date("2026-12-16T10:00:00.000Z"),
+        origin: "seya",
+        service: { name: "Soin minceur", price: 180 },
+      });
+      assert.equal(classic.advantage, null);
     }
   });
 
@@ -232,6 +248,7 @@ describe("intelligence commerciale", () => {
       now: new Date("2026-12-16T10:00:00.000Z"),
       origin: "seya",
       service: { name: "Soin minceur", price: 180 },
+      quoteFollowUp: true,
     });
     assert.equal(closed.advantage, null);
     assert.match(closed.replyHint, /aucune remise/);

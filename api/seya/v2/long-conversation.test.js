@@ -101,8 +101,7 @@ test("une longue conversation garde le visage, le budget et le jeudi soir", asyn
   assert.ok((memory.hesitations || []).some((item) => /appr[ée]hension|peur/i.test(item)));
   const replied = turns.map((turn) => turn.reply).join(" ");
   assert.match(replied, /49/);
-  assert.match(replied, /10 %/);
-  assert.doesNotMatch(replied, /50 %|20 %/);
+  assert.doesNotMatch(replied, /10 %|5 %|50 %|20 %/);
   assert.match(replied, /trois fois/);
   assert.match(replied, /samedi, le centre est fermé|samedi.*ferm/);
   const offered = turns.flatMap((turn) => turn.slots || []);

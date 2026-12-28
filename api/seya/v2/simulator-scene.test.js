@@ -141,7 +141,8 @@ test("la scène Business garde le devis et le plafond du centre", async () => {
     env: runtime,
   });
   assert.equal(second.quote.amount, 49);
-  assert.equal(second.commercial.advantage.percent <= 10, true);
+  assert.equal(second.commercial.advantage, null);
+  assert.equal(second.commercial.reason, "hors_relance_devis");
   assert.equal(second.memory.quote.payment == null || typeof second.memory.quote.payment === "string", true);
 
   const payment = await runTurn({

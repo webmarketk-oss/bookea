@@ -2,7 +2,7 @@ const { isSlotBusy, suggestAvailableSlots } = require("../agent");
 const { chosenAcceptedSlot, slotChoiceAmbiguous } = require("./booking");
 const { classifyHealthMessage } = require("../health");
 const { decideConfirmation, isStop } = require("./confirmation");
-const { decideCommercial, installmentPlan, netAmount } = require("./negotiation");
+const { decideCommercial, installmentPlan, netAmount, quoteFollowUpActive } = require("./negotiation");
 const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
@@ -274,6 +274,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       now,
       origin: "seya",
       service: serviceForOffer(policy, args.offer || state.offer || ""),
+      quoteFollowUp: state.memory.quoteSheet
+        ? quoteFollowUpActive(state.memory.quoteSheet)
+        : state.memory.quoteFollowUp === true,
     });
     state.memory = { ...state.memory, quote: plan.quote };
     state.commercial = plan;

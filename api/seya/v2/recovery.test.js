@@ -104,7 +104,7 @@ test("une objection de prix reste sous le plafond, et la file ignore une ligne d
     slots: [],
   });
   assert.equal(plan.reason, "prix");
-  assert.equal(plan.advantage.percent, 5);
+  assert.equal(plan.advantage, null);
   const now = new Date("2026-12-16T10:00:00.000Z");
   const due = selectRecoveryDue([
     { center_id: "a", recovery_due_at: "2026-12-16T09:00:00.000Z" },

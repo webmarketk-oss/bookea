@@ -195,7 +195,11 @@ function result(rules, quote, extra) {
   };
 }
 
-function decideCommercial({ negotiation, quote, text, proposal, now, origin, service }) {
+function quoteFollowUpActive(sheet) {
+  return sheet?.seyaFollow === true && Number(sheet?.sentCount) > 0;
+}
+
+function decideCommercial({ negotiation, quote, text, proposal, now, origin, service, quoteFollowUp }) {
   const raw = negotiation && typeof negotiation === "object" ? negotiation : {};
   const rules = normalizeNegotiation(negotiation);
   if (raw.quotesGranted === false) {
@@ -249,6 +253,12 @@ function decideCommercial({ negotiation, quote, text, proposal, now, origin, ser
   }
   const at = (now instanceof Date ? now : new Date()).toISOString();
   if (kind === "discount") {
+    if (quoteFollowUp !== true) {
+      return result(rules, next, {
+        reason: "hors_relance_devis",
+        replyHint: "Aucune remise pendant une conversation classique. Valoriser le soin et le paiement enregistré.",
+      });
+    }
     const room = rules.maxDiscountPercent - grantedPercent(next);
     if (room <= 0) {
       const payment = rules.paymentOptions ? ` ${rules.paymentOptions}` : "";
@@ -330,6 +340,7 @@ function decideCommercial({ negotiation, quote, text, proposal, now, origin, ser
 module.exports = {
   decideCommercial,
   emptyQuote,
+  quoteFollowUpActive,
   followupsFor,
   grantedPercent,
   grantedSessions,

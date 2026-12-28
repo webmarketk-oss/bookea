@@ -450,8 +450,8 @@ test("l'ancienne V2 et la V2 optimisée prennent les mêmes décisions", async (
   assert.equal(complex.optimized[0].reply.includes("ressentirez"), true);
   assert.equal(complex.optimized[0].reply.includes("490"), true);
   assert.equal(complex.optimized[0].slots.length > 0, true);
-  assert.equal(objection.optimized[1].commercial.percent > 0, true);
-  assert.equal(objection.optimized[1].commercial.percent <= 10, true);
+  assert.equal(objection.optimized[1].commercial.percent, 0);
+  assert.equal(objection.optimized[1].commercial.reason, "hors_relance_devis");
   assert.equal(memory.optimized[0].memory.cares.includes("visage"), true);
   assert.equal(memory.optimized[1].memory.cares.includes("laser"), true);
   assert.equal(recall.optimized[0].crm.status, "À relancer");

@@ -188,6 +188,7 @@ test("les droits du centre gouvernent les cr√©neaux, le CRM, la relance et la n√
     text: "C'est trop cher, vous faites 15 % ?",
     proposal: { kind: "discount", percent: 15 },
     now: NOW,
+    quoteFollowUp: true,
   });
   assert.equal(commercial.advantage, null);
   assert.equal(commercial.reason, "plafond");

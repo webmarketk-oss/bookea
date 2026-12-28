@@ -145,7 +145,7 @@ test("devis : la négociation reprend le montant, accorde la remise autorisée e
     ["C'est trop cher, vous faites une remise ?", "Je peux payer en plusieurs fois ?"],
     {
       quote: "Soin ou cure : Soin visage\nMontant du devis : 196 €\nObjections : Budget serré",
-      quoteSheet: { care: "Soin visage", amount: 196, sessions: 4, payment: "Comptant", comment: "Budget serré" },
+      quoteSheet: { care: "Soin visage", amount: 196, sessions: 4, payment: "Comptant", comment: "Budget serré", seyaFollow: true, sentCount: 1 },
       crm: { status: "Devis", comment: "Devis remis hier." },
     },
   );

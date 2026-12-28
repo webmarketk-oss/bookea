@@ -12,6 +12,7 @@ const { conversationEngine } = require("./engine");
 const { chooseModel, modelUsesReasoning } = require("./models");
 const { policyFromCenter } = require("./policy");
 const { quoteMemoryFromSheet } = require("./quote-record");
+const { quoteFollowUpActive } = require("./negotiation");
 const { createResponse } = require("./responses");
 
 async function liveRunner(env = process.env) {
@@ -81,6 +82,8 @@ async function tryLiveV2Reply({
       memory: {
         ...(conversation?.v2Memory || {}),
         ...(seededQuote ? { quote: seededQuote } : {}),
+        ...(quoteSheet ? { quoteSheet } : {}),
+        quoteFollowUp: quoteFollowUpActive(quoteSheet),
         ...(conversation?.bookedSlot?.date
           ? {
             bookedSlot: conversation.bookedSlot,
