@@ -637,14 +637,14 @@ test("Gaillard : bilan et découverte minceur, environ 1 h 30 au total, découve
   assert.doesNotMatch(lastSeya(conversation), /1 h 30/);
 });
 
-test("Gaillard épilation : prix demandé sans tarif en fiche, rien d’inventé, promotions à voir au centre", async () => {
+test("Gaillard épilation : prix demandé sans tarif en fiche, rien d’inventé", async () => {
   let conversation = open("Épilation définitive");
   conversation = await say(conversation, "C'est combien pour les jambes ?");
   assert.doesNotMatch(lastSeya(conversation), /\d+\s*€/);
-  assert.match(lastSeya(conversation), /promotions sont régulièrement proposées.*à voir au centre/);
+  assert.doesNotMatch(lastSeya(conversation), /promotions sont régulièrement proposées/i);
 });
 
-test("Gaillard épilation : tarif de la fiche + mention des promotions", async () => {
+test("Gaillard épilation : tarif de la fiche, sans promotion inventée", async () => {
   const priced = {
     ...seya,
     treatmentBriefs: seya.treatmentBriefs.map((item) =>
@@ -656,7 +656,7 @@ test("Gaillard épilation : tarif de la fiche + mention des promotions", async (
   let conversation = open("Épilation définitive", GAILLARD, priced);
   conversation = await say(conversation, "Quel est le prix d'une séance ?", GAILLARD, priced);
   assert.match(lastSeya(conversation), /63 €/);
-  assert.match(lastSeya(conversation), /promotions sont régulièrement proposées/);
+  assert.doesNotMatch(lastSeya(conversation), /promotions sont régulièrement proposées/i);
 });
 
 test("Gaillard : question IA, réponse transparente", async () => {

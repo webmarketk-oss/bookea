@@ -104,7 +104,7 @@ function expressesInterest(text) {
 }
 
 function lastSeyaAskedPath(conversation) {
-  return /bilan (minceur )?offert|souhaitez-vous que je (fasse remonter|transmette)|ca vous parle|ça vous parle|organiser un bilan/i.test(
+  return /bilan minceur|bilan (minceur )?offert|souhaitez-vous que je (fasse remonter|transmette)|ca vous parle|ça vous parle|organiser un bilan/i.test(
     lastSeyaQuestion(conversation),
   );
 }
@@ -164,8 +164,33 @@ function missedCallbackHandoff(conversation) {
   return acceptedCallbackInThread(conversation);
 }
 
-function pathQuestion() {
-  return "Souhaitez-vous que je fasse remonter votre demande pour un bilan minceur offert avec un expert du centre ?";
+function isRecordedFree(value) {
+  return /offert|gratuit|^0\s*€?$/i.test(String(value || "").trim());
+}
+
+function spokenRecordedTariff(label, value) {
+  const text = String(value || "").trim();
+  if (!text) {
+    return "";
+  }
+  return `${label} : ${text}.`;
+}
+
+function spokenPricingBits(pricing = {}) {
+  return [
+    spokenRecordedTariff("Le bilan", pricing?.bilan),
+    spokenRecordedTariff("La séance découverte", pricing?.discovery),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function pathQuestion(pricing = {}) {
+  const bilan = String(pricing?.bilan || "").trim();
+  if (isRecordedFree(bilan)) {
+    return "Souhaitez-vous que je fasse remonter votre demande pour un bilan minceur offert avec un expert du centre ?";
+  }
+  return "Souhaitez-vous que je fasse remonter votre demande pour un bilan minceur avec un expert du centre ?";
 }
 
 const SUPPORT_TOPICS = [
@@ -174,7 +199,6 @@ const SUPPORT_TOPICS = [
   /reequilibrage|aliment|nutrition|regime|coaching/,
 ];
 
-const SAFE_MINCEUR_PATH = "Le bilan et la séance découverte sont offerts.";
 const PATH_FLUFF = /approche globale|technologies avancees|selon vos besoins/;
 
 /** Accompagnement minceur de la fiche (rééquilibrage, application), une phrase, sans consigne. */
@@ -187,10 +211,7 @@ function minceurPathFacts(sources = [], pricing = {}) {
   if (support.length) {
     return support[0];
   }
-  if (/offert|gratuit/i.test(`${pricing?.bilan || ""} ${pricing?.discovery || ""}`)) {
-    return SAFE_MINCEUR_PATH;
-  }
-  return SAFE_MINCEUR_PATH;
+  return spokenPricingBits(pricing);
 }
 
 /** Faits de la fiche sur le sujet précis de la question (application, compléments, alimentation). */
@@ -205,8 +226,8 @@ function supportTopicFacts(text, sources = []) {
 }
 
 /** Après la question régimes : une phrase courte, jamais la fiche ni les consignes. */
-function minceurPathReply(sources = [], pricing = {}) {
-  return [SAFE_MINCEUR_PATH, pathQuestion()].filter(Boolean).join(" ");
+function minceurPathReply(pricing = {}) {
+  return [spokenPricingBits(pricing), pathQuestion(pricing)].filter(Boolean).join(" ");
 }
 
 /** Refus explicite de poursuivre l’échange, quelle que soit la question posée. */
@@ -232,9 +253,12 @@ function declinesOffer(text) {
   );
 }
 
-function declinedReply(family) {
+function declinedReply(family, pricing = {}) {
+  if (family === "minceur" && isRecordedFree(pricing?.bilan)) {
+    return "Très bien, je n’insiste pas 😊 Si vous avez une question sur le parcours minceur, ou si vous changez d’avis pour le bilan offert, je suis là.";
+  }
   return family === "minceur"
-    ? "Très bien, je n’insiste pas 😊 Si vous avez une question sur le parcours minceur, ou si vous changez d’avis pour le bilan offert, je suis là."
+    ? "Très bien, je n’insiste pas 😊 Si vous avez une question sur le parcours minceur, ou si vous changez d’avis pour le bilan, je suis là."
     : "Très bien, je n’insiste pas 😊 Si vous avez une question sur le soin, je suis là.";
 }
 
@@ -247,7 +271,7 @@ function identityReply() {
 }
 
 function promoSentence() {
-  return "Des promotions sont régulièrement proposées : les offres et conditions applicables sont à voir au centre.";
+  return "";
 }
 
 function missingPriceReply() {
@@ -283,11 +307,18 @@ function sessionCountReply(family, sources = []) {
   return "";
 }
 
-function permanenceReply(family) {
-  if (family === "epilation") {
-    return "C’est une épilation définitive : le protocole se précise au bilan pilaire, offert avec le test laser.";
+function permanenceReply(family, pricing = {}) {
+  if (family !== "epilation") {
+    return "";
   }
-  return "";
+  const bits = ["C’est une épilation définitive : le protocole se précise au bilan pilaire."];
+  if (pricing?.bilan) {
+    bits.push(spokenRecordedTariff("Le bilan pilaire", pricing.bilan));
+  }
+  if (pricing?.discovery) {
+    bits.push(spokenRecordedTariff("Le test laser", pricing.discovery));
+  }
+  return bits.join(" ");
 }
 
 function healthNotedReply() {
@@ -371,19 +402,14 @@ function asksTrialWhen(text) {
   );
 }
 
-function discoveryOfferedReply(pricing = {}, offer = "") {
-  const hay = `${pricing?.bilan || ""} ${pricing?.discovery || ""} ${offer}`;
-  if (!/offert|gratuit|d[ée]couverte/i.test(hay)) {
-    return "";
-  }
-  return "Oui, le bilan et la séance découverte d’environ 20 minutes sont offerts.";
+function discoveryOfferedReply(pricing = {}) {
+  return spokenPricingBits(pricing);
 }
 
-function trialWhenReply(pricing = {}, offer = "") {
-  const known =
-    discoveryOfferedReply(pricing, offer) ||
-    "Le bilan et la séance découverte d’environ 20 minutes sont offerts.";
-  return `${known} Je ne fixe pas les horaires : un expert ou une experte du centre vous rappelle pour organiser l’essai.`;
+function trialWhenReply(pricing = {}) {
+  const known = discoveryOfferedReply(pricing);
+  const timing = "Je ne fixe pas les horaires : un expert ou une experte du centre vous rappelle pour organiser l’essai.";
+  return [known, timing].filter(Boolean).join(" ");
 }
 
 function asksWhiteHairLaser(text) {
@@ -536,8 +562,14 @@ function deviceCompareReply(text, sources = []) {
   return "";
 }
 
-function cryoPriceUnknownReply() {
-  return "Je n’ai pas le tarif précis d’une séance de cryolipolyse dans les informations du centre. Le bilan et la séance découverte sont offerts ; le prix du protocole est précisé après le bilan.";
+function cryoPriceUnknownReply(pricing = {}) {
+  return [
+    "Je n’ai pas le tarif précis d’une séance de cryolipolyse dans les informations du centre.",
+    spokenPricingBits(pricing),
+    "Le prix du protocole est précisé après le bilan.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function triedObjectifAckReply(family) {
@@ -721,12 +753,9 @@ function visageNeedAck(text) {
   return `C’est noté pour ${joinFrench(hits)} 😊`;
 }
 
-function visageDiscoveryBit(pricing, title) {
-  if (
-    /offert/i.test(String(pricing?.discovery || "")) ||
-    /decouverte offerts/i.test(normalize(title))
-  ) {
-    return " Le soin découverte est offert.";
+function visageDiscoveryBit(pricing) {
+  if (pricing?.discovery) {
+    return ` ${spokenRecordedTariff("Le soin découverte", pricing.discovery)}`;
   }
   return "";
 }
@@ -762,14 +791,9 @@ function minceurNeedAck(text) {
   return `C’est noté pour ${joinFrench(zones)}${kilosBit} 😊`;
 }
 
-function minceurDiscoveryBit(pricing, title) {
-  if (
-    /offert/i.test(String(pricing?.bilan || pricing?.discovery || "")) ||
-    /bilan[^.]*offert|decouverte offerts/i.test(normalize(title))
-  ) {
-    return " Le bilan et la séance découverte sont offerts.";
-  }
-  return "";
+function minceurDiscoveryBit(pricing) {
+  const spoken = spokenPricingBits(pricing);
+  return spoken ? ` ${spoken}` : "";
 }
 
 function processReply(family, sources = []) {
@@ -789,7 +813,7 @@ function processReply(family, sources = []) {
   return knowledge.TEAM_QUESTION_REPLY;
 }
 
-function technologyReply(text, sources = [], { family, zone, pricing, title } = {}) {
+function technologyReply(text, sources = [], { family, zone, pricing } = {}) {
   if (family === "minceur" && asksFatRemoval(text)) {
     return fatRemovalReply();
   }
@@ -818,7 +842,7 @@ function technologyReply(text, sources = [], { family, zone, pricing, title } = 
     const body = processReply("visage", sources);
     const offer = /decouverte/.test(normalize(`${body} ${ack}`))
       ? ""
-      : visageDiscoveryBit(pricing, title);
+      : visageDiscoveryBit(pricing);
     if (ack) {
       return `${ack} ${body}${offer}`;
     }
@@ -832,7 +856,7 @@ function technologyReply(text, sources = [], { family, zone, pricing, title } = 
     const body = processReply("minceur", sources);
     const offer = /bilan|decouverte/.test(normalize(`${body} ${ack}`))
       ? ""
-      : minceurDiscoveryBit(pricing, title);
+      : minceurDiscoveryBit(pricing);
     if (ack) {
       return `${ack} ${body}${offer}`;
     }
@@ -956,7 +980,7 @@ const STEP_QUESTIONS = [
   /quel est votre objectif|quelles? zones?|qu['’]est-ce qui vous pr[ée]occupe|souhaitez-vous surtout pour l['’ ]ovale|raffermir, le redessiner/i,
   /d[ée]j[àa] (test|essay)/i,
   /combien de kilos/i,
-  /bilan (minceur )?offert|souhaitez-vous que je (fasse remonter|transmette)/i,
+  /bilan minceur|bilan (minceur )?offert|souhaitez-vous que je (fasse remonter|transmette)/i,
 ];
 
 function looksLikeHandoffClose(text) {
@@ -1243,7 +1267,7 @@ function threadAlreadyHasNeed(conversation) {
   );
 }
 
-function relanceText(round, firstName, care, custom, conversation) {
+function relanceText(round, firstName, care, custom, conversation, pricing = {}) {
   const about = care ? `votre demande pour ${care}` : "votre demande";
   const hello = firstName ? `Bonjour ${firstName}` : "Bonjour";
   if (
@@ -1265,7 +1289,7 @@ function relanceText(round, firstName, care, custom, conversation) {
     return `${hello}, je reviens vers vous au sujet de ${about}. Si vous le souhaitez, un expert ou une experte du centre peut vous rappeler pour en parler 😊`;
   }
   if (conversation?.qualification?.pathOffered && Number(round) === 1) {
-    return `${hello}, je reviens vers vous au sujet de ${about}. ${pathQuestion()}`;
+    return `${hello}, je reviens vers vous au sujet de ${about}. ${pathQuestion(pricing)}`;
   }
   if (Number(round) >= 3) {
     const hello = firstName ? `Bonjour ${firstName} 😊` : "Bonjour 😊";
@@ -1283,7 +1307,7 @@ function promptRules(family) {
     `Mission de ${GAILLARD_NAME} : accueillir chaleureusement, comprendre le besoin, s’appuyer sur la fiche du soin, puis transmettre à l’équipe quand le prospect est prêt. Un expert ou une experte du centre rappelle ensuite.`,
     "Interdit de demander des disponibilités (ni pour venir au centre, ni pour un rappel), de proposer un créneau, de prendre ou confirmer un rendez-vous.",
     family === "minceur"
-      ? "Parcours minceur : 1) accueil, 2) besoin (objectif + zones ; kilos si perte de poids sans montant), 3) question régimes / solutions déjà testées, 4) proposer le bilan et la séance découverte offerts en une phrase, 5) question ouverte. Interdit de recopier la fiche, les compléments, les appareils ou une consigne interne. Une seule question à la fois. Interdit de clôturer juste après les zones ou juste après « déjà testé »."
+      ? "Parcours minceur : 1) accueil, 2) besoin (objectif + zones ; kilos si perte de poids sans montant), 3) question régimes / solutions déjà testées, 4) proposer le bilan avec les tarifs réellement enregistrés, 5) question ouverte. Interdit de recopier la fiche, les compléments, les appareils ou une consigne interne. Une seule question à la fois. Interdit de clôturer juste après les zones ou juste après « déjà testé »."
       : "Parcours : 1) comprendre le besoin (épilation : zones ; visage : préoccupations), 2) demander s’il a déjà testé une solution, 3) conclure. Une seule question à la fois.",
     `Conclusion, seulement quand le prospect confirme qu’il veut être rappelé / le bilan : « ${closingReply(family)} » Interdit d’annoncer cette conclusion tant que la qualification minceur n’est pas allée jusqu’à la proposition de bilan.`,
     "Si le prospect accepte le bilan ou le rappel, tu transmets tout de suite, même s’il demande aussi un tarif : tu réponds au tarif, puis tu annonces le rappel dans le même message. Interdit de redemander l’objectif, les zones ou ce qu’il a déjà testé.",

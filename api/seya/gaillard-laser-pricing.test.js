@@ -45,11 +45,11 @@ test("Gaillard laser : champs tarifaires remis au bon endroit, sans 300 €", ()
     brief: "Grille par zone + remises multizones + aisselles offertes.",
   });
   assert.equal(changed, true);
-  assert.equal(brief.pricing.bilan, "offert et sans engagement");
-  assert.match(brief.pricing.discovery, /test laser offert/i);
+  assert.equal(brief.pricing.bilan, "");
+  assert.equal(brief.pricing.discovery, "");
   assert.equal(brief.pricing.session, "");
   assert.doesNotMatch(brief.pricing.package, /300/);
-  assert.match(brief.pricing.package, /8 séances|grille|aisselles/i);
+  assert.match(brief.pricing.package, /grille|aisselles/i);
   assert.match(brief.opening, /offre \{offre\}/);
   assert.doesNotMatch(brief.opening, /offre \{centre\}/);
 });

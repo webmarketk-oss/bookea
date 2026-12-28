@@ -59,12 +59,7 @@ function defaultGaillardLaserPackage(existingPackage, brief) {
   if (fromSources && !looksLikeLegacyFromPrice(fromSources)) {
     return fromSources;
   }
-  // Description structurelle sans montants inventés : la grille chiffrée reste celle du centre.
-  return [
-    "Programme de 8 séances (6 séances + 2 séances d’entretien), selon la grille par zone du centre.",
-    "Les tarifs sont communiqués au forfait, pas à la séance.",
-    "Remises multizones et aisselles offertes selon les conditions du centre.",
-  ].join(" ");
+  return String(existingPackage || "").trim();
 }
 
 function needsGaillardLaserRepair(brief) {
@@ -76,8 +71,6 @@ function needsGaillardLaserRepair(brief) {
   return (
     looksLikeLegacyFromPrice(pricing.package) ||
     looksLikeLegacyFromPrice(brief?.price) ||
-    !String(pricing.bilan || "").trim() ||
-    !String(pricing.discovery || "").trim() ||
     /offre\s+\{centre\}/i.test(opening) ||
     /demande pour\s+\{centre\}/i.test(opening)
   );
@@ -98,10 +91,8 @@ function repairGaillardLaserBrief(brief) {
     opening: repairOpeningPlaceholders(brief.opening),
     pricing: {
       ...previous,
-      bilan: String(previous.bilan || "").trim() || "offert et sans engagement",
-      discovery:
-        String(previous.discovery || "").trim() ||
-        "test laser offert et sans engagement",
+      bilan: String(previous.bilan || "").trim(),
+      discovery: String(previous.discovery || "").trim(),
       session: "",
       package: packageText,
       sessionPolicy: previous.sessionPolicy || "after_bilan",

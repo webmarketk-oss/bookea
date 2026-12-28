@@ -353,6 +353,13 @@ function commercialGuard({
     }
   }
 
+  if (/\b(bilan|diagnostic|test|d[ée]couverte|s[ée]ance)\b.{0,40}\b(offert|offerte|gratuit|gratuite)\b|\b(offert|offerte|gratuit|gratuite)\b.{0,40}\b(bilan|diagnostic|test|d[ée]couverte)\b/i.test(spoken)) {
+    const recordedFree = /offert|offerte|gratuit/i.test(`${recordedBlob(policy)} ${(plan.lines || []).join(" ")}`);
+    if (!recordedFree) {
+      errors.push("gratuité absente de la fiche");
+    }
+  }
+
   const names = catalogNames(policy);
   const recorded = recordedBlob(policy);
   const askedPlain = plain(asked);

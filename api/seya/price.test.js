@@ -167,15 +167,27 @@ test("Gap 99€ : l’offre du centre gagne, pas le bilan offert de Clermont", (
     treatment: "Soin minceur",
     qualification: { need: "Soin minceur" },
   });
-  assert.match(for99, /99€/);
-  assert.doesNotMatch(for99, /offert|gratuit/i);
+  assert.match(for99, /offert/i);
+  assert.doesNotMatch(for99, /99€/);
 
-  const for49 = buildPriceReply("C’est combien ?", gap, {
+  const emptyPricing = {
+    ...gap,
+    treatmentBriefs: [{ name: "Soin minceur", pricing: {}, price: "" }],
+  };
+  const campaign99 = buildPriceReply("C’est combien ?", emptyPricing, {
+    campaign: "offre 99",
+    treatment: "Soin minceur",
+    qualification: { need: "Soin minceur" },
+  });
+  assert.match(campaign99, /99/);
+  assert.doesNotMatch(campaign99, /offert|gratuit/i);
+
+  const for49 = buildPriceReply("C’est combien ?", emptyPricing, {
     campaign: "offre 49",
     treatment: "Soin minceur",
     qualification: { need: "Soin minceur" },
   });
-  assert.match(for49, /49€/);
+  assert.match(for49, /49/);
   assert.doesNotMatch(for49, /offert|gratuit/i);
 });
 
@@ -521,7 +533,7 @@ test("Gaillard laser : zone imprécise ou sans zone, Seya demande laquelle", () 
 
   const none = gaillardGridPrice("Excusez-moi, combien ça coute ?");
   assert.match(none, /Quelle zone souhaitez-vous traiter \?/);
-  assert.match(none, /bilan pilaire et le test laser sont offerts/);
+  assert.match(none, /bilan pilaire.*offert|test laser.*offert/i);
   assert.doesNotMatch(none, /\d+ €/);
   assert.doesNotMatch(none, GRID_LEAK);
 

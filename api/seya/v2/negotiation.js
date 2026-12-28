@@ -39,7 +39,7 @@ function normalizeNegotiation(raw) {
     stackAdvantages: source.stackAdvantages === true,
     instructions: String(source.instructions || "").trim().slice(0, 2000),
     firstSession: String(source.firstSession || "").trim().slice(0, 500),
-    paymentOptions: String(source.paymentOptions || "Paiement en plusieurs fois, selon les facilités enregistrées par le centre.").trim().slice(0, 300),
+    paymentOptions: String(source.paymentOptions || "").trim().slice(0, 300),
   };
 }
 
@@ -228,7 +228,7 @@ function decideCommercial({ negotiation, quote, text, proposal, now, origin, ser
     next.payment = rules.paymentOptions;
     return result(rules, next, {
       reason: "paiement",
-      replyHint: rules.paymentOptions,
+      replyHint: rules.paymentOptions || "Je n’ai pas de facilité de paiement renseignée pour ce centre.",
     });
   }
   if (/premiere seance|commencer|reserver/.test(plain(text)) && rules.firstSession && !isPriceObjection(text) && !wantsFreeSession(text)) {

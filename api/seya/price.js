@@ -18,7 +18,7 @@ function emptyPricePolicy() {
   };
 }
 
-function normalizePricePolicy(value, fallbackPrice = "", family = "") {
+function normalizePricePolicy(value, fallbackPrice = "") {
   const current = value && typeof value === "object" ? value : {};
   const legacy = String(fallbackPrice || current.price || "").trim();
   const policy = {
@@ -35,9 +35,6 @@ function normalizePricePolicy(value, fallbackPrice = "", family = "") {
   }
   if (!policy.discovery && /decouverte|découverte/.test(legacy) && /gratuit|offert/i.test(legacy)) {
     policy.discovery = "offerte";
-  }
-  if (!policy.package && /500/.test(legacy) && family === "minceur") {
-    policy.package = "à partir de 500€, payable jusqu’en 10 fois";
   }
   if (!policy.session && looksLikeSessionTariff(legacy)) {
     policy.session = legacy;
@@ -194,7 +191,7 @@ function resolvePricePolicy(seya, conversation, extraText) {
       ? briefs.find((item) => /minceur|cryo/i.test(item?.name || ""))
       : null);
   const policy = overlayOfferPricing(
-    normalizePricePolicy(brief?.pricing, brief?.price, family),
+    normalizePricePolicy(brief?.pricing, brief?.price),
     seya,
     conversation,
   );
@@ -278,12 +275,20 @@ function priceFromOfferText(text) {
   }
   const euro = raw.match(/(\d+)\s*€/);
   if (euro) {
-    return { amount: `${euro[1]}€`, free: false };
+    return { amount: `${euro[1]}€`, free: false, text: raw };
   }
   if (/offert|offerte|gratuit/i.test(raw)) {
-    return { amount: "", free: true };
+    return { amount: "", free: true, text: raw };
   }
   return null;
+}
+
+function offerMentionsBilan(text) {
+  return /bilan|diagnostic/i.test(String(text || ""));
+}
+
+function offerMentionsDiscovery(text) {
+  return /d[ée]couverte|\btest\b/i.test(String(text || ""));
 }
 
 function overlayOfferPricing(policy, seya, conversation) {
@@ -302,18 +307,26 @@ function overlayOfferPricing(policy, seya, conversation) {
   if (family === "epilation" && /minceur|corporelle|cryo/.test(normalize(`${matched?.label || ""} ${conversation?.offerLabel || ""}`))) {
     return policy;
   }
+  const namedBilan = offerMentionsBilan(offer.text);
+  const namedDiscovery = offerMentionsDiscovery(offer.text);
+  const fillBilan = namedBilan;
+  const next = { ...policy };
   if (offer.free) {
-    return {
-      ...policy,
-      bilan: policy.bilan || "offert",
-      discovery: policy.discovery || "offerte",
-    };
+    if (!next.bilan && fillBilan) {
+      next.bilan = "offert";
+    }
+    if (!next.discovery && namedDiscovery) {
+      next.discovery = "offerte";
+    }
+    return next;
   }
-  return {
-    ...policy,
-    bilan: offer.amount,
-    discovery: offer.amount,
-  };
+  if (!next.bilan && fillBilan) {
+    next.bilan = offer.amount;
+  }
+  if (!next.discovery && namedDiscovery) {
+    next.discovery = offer.amount;
+  }
+  return next;
 }
 
 function hasPaidOfferMaps(seya) {
@@ -368,24 +381,30 @@ function analysisPhrase(family) {
   return "un bilan pilaire";
 }
 
+function spokenTariff(label, value) {
+  const text = String(value || "").trim();
+  if (!text) {
+    return "";
+  }
+  return `${label} : ${text}.`;
+}
+
 function bilanReply(policy, options = {}) {
   if (!policy.bilan) {
     return unknownPriceReply();
   }
+  const label = options.family === "visage" ? "Le diagnostic" : "Le bilan";
   if (isFree(policy.bilan)) {
-    return `Le bilan est offert. On y fait ${analysisPhrase(options.family)} pour établir le protocole.`;
+    return `${label} est ${policy.bilan}. On y fait ${analysisPhrase(options.family)} pour établir le protocole.`;
   }
-  return `Le bilan est à ${policy.bilan}.`;
+  return `${label} : ${policy.bilan}.`;
 }
 
 function discoveryReply(policy) {
   if (!policy.discovery) {
     return unknownPriceReply();
   }
-  if (isFree(policy.discovery)) {
-    return "La séance découverte est offerte.";
-  }
-  return `La séance découverte est à ${policy.discovery}.`;
+  return spokenTariff("La séance découverte", policy.discovery);
 }
 
 function alreadyGaveSessionPrice(conversation) {
@@ -443,26 +462,13 @@ function genericPriceReply(policy, options = {}) {
   }
   const parts = [];
   if (family === "epilation") {
-    if (isFree(policy.bilan) || isFree(policy.discovery)) {
-      const freeBits = [];
-      if (policy.bilan) {
-        freeBits.push(
-          /sans engagement/i.test(policy.bilan)
-            ? `Le bilan pilaire est ${policy.bilan}.`
-            : "Le bilan pilaire est offert, c’est gratuit.",
-        );
-      }
-      if (policy.discovery && !isNearDuplicate(policy.discovery, policy.bilan)) {
-        freeBits.push(
-          /test laser|sans engagement/i.test(policy.discovery)
-            ? `La séance découverte : ${policy.discovery}.`
-            : "La séance découverte est offerte.",
-        );
-      }
-      parts.push(freeBits.join(" ") || "Le bilan pilaire est offert, c’est gratuit.");
-    } else if (policy.bilan) {
-      parts.push(`Le bilan pilaire : ${policy.bilan}.`);
-    } else if (!policy.session && !policy.package) {
+    if (policy.bilan) {
+      parts.push(spokenTariff("Le bilan pilaire", policy.bilan));
+    }
+    if (policy.discovery && !isNearDuplicate(policy.discovery, policy.bilan)) {
+      parts.push(spokenTariff("La séance découverte", policy.discovery));
+    }
+    if (!policy.bilan && !policy.discovery && !policy.session && !policy.package) {
       return "Pour l’épilation laser, le tarif de la zone se précise après le bilan pilaire. Je n’ai pas ce montant en fiche, je peux demander au centre.";
     }
     if (policy.session && ["fixed", "from", "range"].includes(policy.sessionPolicy)) {
@@ -483,18 +489,12 @@ function genericPriceReply(policy, options = {}) {
   if (family && family !== "minceur" && family !== "visage") {
     return unknownPriceReply();
   }
-  if (isFree(policy.bilan) || isFree(policy.discovery)) {
-    parts.push(
-      family === "visage"
-        ? "Le diagnostic visage est offert, c’est gratuit."
-        : "Le bilan et la séance découverte sont offerts, c’est gratuit.",
-    );
-  } else if (policy.bilan || policy.discovery) {
-    if (family === "visage" && policy.bilan) {
-      parts.push(`Le diagnostic et le soin du visage commencent à ${policy.bilan}.`);
-    } else {
-      if (policy.bilan) parts.push(`Le bilan : ${policy.bilan}.`);
-      if (policy.discovery) parts.push(`La séance découverte : ${policy.discovery}.`);
+  if (policy.bilan || policy.discovery) {
+    if (policy.bilan) {
+      parts.push(spokenTariff(family === "visage" ? "Le diagnostic" : "Le bilan", policy.bilan));
+    }
+    if (policy.discovery) {
+      parts.push(spokenTariff(family === "visage" ? "Le soin découverte" : "La séance découverte", policy.discovery));
     }
   } else if (!policy.session && !policy.package) {
     return unknownPriceReply();
@@ -745,7 +745,7 @@ function buildPriceReply(text, seya, conversation) {
     return (
       laserZonePriceReply(policy.zoneGrid, zoneHay) ||
       laserZonePriceReply(policy.zoneGrid, `${qualification.zone || ""} ${qualification.detail || ""}`) ||
-      askZoneReply(policy.zoneGrid, isFree(policy.bilan) || isFree(policy.discovery))
+      askZoneReply(policy.zoneGrid, policy)
     );
   }
   if (intent === "repeat_complaint") {

@@ -233,10 +233,13 @@ function hasZoneGrid(source) {
   return parseZoneGrid(source).length >= 2;
 }
 
-function askZoneReply(source, policyFree) {
+function askZoneReply(source, policy = {}) {
+  const bilan = String(policy?.bilan || "").trim();
+  const discovery = String(policy?.discovery || "").trim();
   return [
     `Les tarifs sont au forfait et dépendent de la zone. ${programSentence(source, false)}`,
-    policyFree ? "Le bilan pilaire et le test laser sont offerts et sans engagement." : "",
+    bilan ? `Le bilan pilaire : ${bilan}.` : "",
+    discovery ? `Le test laser : ${discovery}.` : "",
     "Quelle zone souhaitez-vous traiter ?",
   ]
     .filter(Boolean)

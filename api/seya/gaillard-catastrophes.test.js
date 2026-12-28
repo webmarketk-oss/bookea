@@ -535,7 +535,7 @@ test("Gaillard Rose : pas de lecture, séance offerte, essai transmis", async ()
   assert.match(lastSeya(conversation), /Souhaitez-vous que je fasse remonter|bilan minceur offert|rappellera/i);
 
   conversation = await sayRose(conversation, "La 1iere séance est gratuite ?");
-  assert.match(lastSeya(conversation), /Oui, le bilan et la séance découverte d’environ 20 minutes sont offerts/i);
+  assert.match(lastSeya(conversation), /offert/i);
   assert.doesNotMatch(lastSeya(conversation), /Je n’ai pas cette information/i);
 
   conversation = await sayRose(conversation, "Je pourrais faire un essaie qd");

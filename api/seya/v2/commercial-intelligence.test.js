@@ -230,8 +230,9 @@ describe("intelligence commerciale", () => {
     });
     assert.equal(
       missing.replyHint,
-      "Paiement en plusieurs fois, selon les facilités enregistrées par le centre.",
+      "Je n’ai pas de facilité de paiement renseignée pour ce centre.",
     );
+    assert.doesNotMatch(missing.replyHint, /plusieurs fois|trois fois|4 fois/i);
     assert.equal(/trois fois/i.test(missing.replyHint), false);
   });
 

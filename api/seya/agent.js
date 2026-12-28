@@ -3314,7 +3314,10 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
       seya,
     );
     if (pending?.step === "path" || (!pending && family === "minceur" && merged.pathOffered)) {
-      return gaillard.pathQuestion();
+      const pathBrief =
+        findTreatmentBrief(seya, `${merged.need || ""} ${base.treatment || ""}`, family) ||
+        findTreatmentBrief(seya, base.treatment, family);
+      return gaillard.pathQuestion(pathBrief?.pricing || {});
     }
     return pending?.text || "";
   };
@@ -3449,12 +3452,12 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
     !acceptsCallbackNow &&
     (gaillard.asksTrialWhen(text) || gaillard.asksDiscoveryFree(text))
   ) {
-    const offer = `${base.offerLabel || ""} ${brief?.pricing?.bilan || ""} ${brief?.pricing?.discovery || ""}`;
     const known = gaillard.asksTrialWhen(text)
-      ? gaillard.trialWhenReply(brief?.pricing || {}, offer)
-      : gaillard.discoveryOfferedReply(brief?.pricing || {}, offer) ||
-        "Oui, le bilan et la séance découverte d’environ 20 minutes sont offerts.";
-    return answer(known.includes("?") ? known : `${known} ${gaillard.pathQuestion()}`);
+      ? gaillard.trialWhenReply(brief?.pricing || {})
+      : gaillard.discoveryOfferedReply(brief?.pricing || {}) ||
+        priceReply(seya, merged, { ...base, _seya: seya }, text) ||
+        unknownPriceReply();
+    return answer(known.includes("?") ? known : `${known} ${gaillard.pathQuestion(brief?.pricing || {})}`);
   }
   // « Des paquets intéressants » : un protocole de soins, pas un tarif.
   if (gaillard.asksCarePackage(text)) {
@@ -3469,7 +3472,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
     (asksPrice(text) || classifyPriceQuestion(text)) &&
     !/\d+\s*€/.test(String(brief?.pricing?.session || ""))
   ) {
-    return answer(gaillard.cryoPriceUnknownReply());
+    return answer(gaillard.cryoPriceUnknownReply(brief?.pricing || {}));
   }
   if (
     !slotAndNeed &&
@@ -3495,7 +3498,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
         ? gaillard.sessionCountReply(topicFamily || priceFamily, sourceBag)
         : "",
       gaillard.asksPermanence(text)
-        ? gaillard.permanenceReply(topicFamily || priceFamily)
+        ? gaillard.permanenceReply(topicFamily || priceFamily, brief?.pricing || {})
         : "",
     ]
       .filter(Boolean)
@@ -3655,7 +3658,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
           { ...qualification, declined: true },
           status,
           text,
-          gaillard.declinedReply(family),
+          gaillard.declinedReply(family, brief?.pricing || {}),
           bookingState,
         ),
         shouldBook: null,
@@ -3776,7 +3779,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
       const afterBloat = gaillardNextQuestion(family, qualification, leadTexts, seya);
       const follow =
         afterBloat?.step === "path"
-          ? gaillard.minceurPathReply(sourceBag, brief?.pricing || {})
+          ? gaillard.minceurPathReply(brief?.pricing || {})
           : afterBloat?.text || gaillard.triedQuestion(family);
       return ask(
         `${gaillard.bloatingNotedReply(text, gaillardMinceurZoneLabel(qualification, leadTexts))} ${follow}`.trim(),
@@ -3787,7 +3790,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
     if (gaillard.expressesInterest(text) && (askedPath || qualification.pathOffered || family === "minceur")) {
       qualification.pathOffered = true;
       return ask(
-        [gaillard.minceurPathFacts(sourceBag, brief?.pricing || {}), gaillard.pathQuestion()]
+        [gaillard.minceurPathFacts(sourceBag, brief?.pricing || {}), gaillard.pathQuestion(brief?.pricing || {})]
           .filter(Boolean)
           .join(" "),
       );
@@ -3799,7 +3802,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
       if (notedTried) {
         qualification.tried = qualification.tried || said;
         qualification.pathOffered = true;
-        return ask(`${notedTried} ${gaillard.pathQuestion()}`);
+        return ask(`${notedTried} ${gaillard.pathQuestion(brief?.pricing || {})}`);
       }
     }
 
@@ -3825,7 +3828,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
 
     if (nextQuestion?.step === "path") {
       qualification.pathOffered = true;
-      return ask(gaillard.minceurPathReply(sourceBag, brief?.pricing || {}));
+      return ask(gaillard.minceurPathReply(brief?.pricing || {}));
     }
 
     if (nextQuestion) {
@@ -3848,7 +3851,7 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
       if (gaillard.acceptedCallbackInThread(base) || acceptsOfferNow) {
         return fixed(next, status, "C’est bien noté 😊 Votre demande est déjà transmise à l’équipe.");
       }
-      return ask(gaillard.pathQuestion());
+      return ask(gaillard.pathQuestion(brief?.pricing || {}));
     }
 
     const handoffNeed = [
@@ -3980,7 +3983,19 @@ function gaillardLeadReply(conversation, text, seya, slots, extras = {}) {
     !asksPrice(text) &&
     !classifyPriceQuestion(text)
   ) {
-    return fixed(next, status, "Très bien 😊 Votre demande est déjà chez l’équipe pour organiser le bilan avec la séance découverte offerte.");
+    const discovery = String(brief?.pricing?.discovery || "").trim();
+    const bilan = String(brief?.pricing?.bilan || "").trim();
+    const offerBits = [
+      bilan ? `bilan : ${bilan}` : "",
+      discovery ? `séance découverte : ${discovery}` : "",
+    ].filter(Boolean);
+    return fixed(
+      next,
+      status,
+      offerBits.length
+        ? `Très bien 😊 Votre demande est déjà chez l’équipe pour organiser le bilan (${offerBits.join(", ")}).`
+        : "Très bien 😊 Votre demande est déjà chez l’équipe pour organiser le bilan.",
+    );
   }
   if (
     handedOff &&
@@ -4452,6 +4467,7 @@ function relanceCopy(conversation, round = 1, centerName = "", seya) {
         ? fillRelanceTemplate(custom, { prenom: firstName, centre, offre: crmOffer || care || "" })
         : "",
       conversation,
+      findTreatmentBrief(seya, conversation?.qualification?.need || conversation?.treatment, "minceur")?.pricing || {},
     );
   }
   if (custom && relanceTextFitsMission(seya, custom)) {

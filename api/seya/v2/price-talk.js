@@ -239,6 +239,20 @@ function byName(items, offer) {
   return list.find((item) => tokens.some((token) => plain(item.name).includes(token))) || null;
 }
 
+function priceFromBrief(brief, kind) {
+  const text = String(brief || "");
+  if (!text) {
+    return "";
+  }
+  const topic = kind === "discovery" ? "(?:s[ée]ance\\s+)?d[ée]couverte|test(?:\\s+laser)?" : "bilan|diagnostic";
+  const free = text.match(new RegExp(`(?:${topic})[^.\\n]{0,48}(offert(?:e)?|gratuit(?:e)?)`, "i"));
+  if (free) {
+    return free[1];
+  }
+  const amount = text.match(new RegExp(`(?:${topic})[^.\\n]{0,48}(\\d+(?:[.,]\\d+)?)\\s*€`, "i"));
+  return amount ? `${amount[1]} €` : "";
+}
+
 function catalog(policy, offer) {
   const briefs = policy?.briefs || [];
   let brief = byName(briefs, offer);
@@ -512,10 +526,22 @@ function selectPriceLines({ policy, offer, text, context, history }) {
     if (!chosen.length) {
       chosen = pickKinds(entries, ["discovery"]);
     }
+    if (!chosen.length) {
+      const fromBrief = priceFromBrief(brief?.brief, "bilan");
+      if (fromBrief) {
+        chosen = [{ kind: "bilan", line: `Bilan : ${fromBrief}` }];
+      }
+    }
   } else if (explicitDiscovery) {
     chosen = pickKinds(entries, ["discovery"]);
     if (!chosen.length) {
       chosen = pickKinds(entries, ["bilan"]);
+    }
+    if (!chosen.length) {
+      const fromBrief = priceFromBrief(brief?.brief, "discovery") || priceFromBrief(brief?.brief, "bilan");
+      if (fromBrief) {
+        chosen = [{ kind: "discovery", line: `Séance découverte : ${fromBrief}` }];
+      }
     }
   } else if (explicitCure) {
     chosen = pickKinds(entries, ["package"]);
@@ -623,7 +649,7 @@ function speakPrices(lines) {
       }
       if (/offert|offerte|gratuit/i.test(clean)) {
         const offered = /^(séance|seance)/i.test(name) ? clean.replace(/offert\b/i, "offerte") : clean;
-        return `${spokenName} est ${offered} et sans engagement.`;
+        return `${spokenName} est ${offered}.`;
       }
       if (/^à partir|^a partir|selon /i.test(clean)) {
         return `${spokenName} est ${clean.replace(/\.$/, "")}.`;

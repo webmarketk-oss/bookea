@@ -105,7 +105,7 @@ describe("communication des tarifs", () => {
     assert.equal(/890|180|90/.test(result.reply), false);
     assert.equal(result.reply.split("?").length - 1 <= 1, true);
     assert.equal(/créneau/i.test(result.reply), false);
-    assert.equal(speakPrices(["Bilan : offert"]), "Le bilan est offert et sans engagement.");
+    assert.equal(speakPrices(["Bilan : offert"]), "Le bilan est offert.");
   });
 
   it("refuse une cure qui n'est pas dans les tarifs autorisés pour ce tour", () => {
