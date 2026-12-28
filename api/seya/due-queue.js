@@ -492,6 +492,15 @@ async function runPilotDuePass(supabase, centers, now = new Date(), req) {
         centerId: String(center.id),
         conversationKey: row.conversation_key,
       }));
+      try {
+        const { resumeStoredFailures } = require("./whatsapp");
+        await resumeStoredFailures(supabase, conversations, now);
+      } catch (resumeError) {
+        console.error(
+          "[seya/inbound] reprise",
+          resumeError instanceof Error ? resumeError.message : "reprise",
+        );
+      }
       const { deliverDueAutomations } = require("./automation-send");
       await deliverDueAutomations(supabase, { ...center, settings: head.settings }, conversations, now);
       for (const conversation of conversations) {

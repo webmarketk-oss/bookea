@@ -78,7 +78,9 @@ function conversationStartedAt(conversation) {
 }
 
 function periodConversationCount(conversations, quota, now = new Date()) {
-  const list = Array.isArray(conversations) ? conversations : [];
+  const list = (Array.isArray(conversations) ? conversations : []).filter(
+    (conversation) => conversation?.quotaBlocked !== true,
+  );
   const start = currentPeriodStart(quota, now);
   if (start == null) {
     return list.length;

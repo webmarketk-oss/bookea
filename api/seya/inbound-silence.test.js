@@ -142,44 +142,62 @@ test("un nouveau message pendant la recherche de créneau s’envoie", () => {
   assert.match(sent[0], /18h00/);
 });
 
-test("seule une réponse tombée avant l'envoi est reprise, une fois", () => {
-  const now = new Date("2026-12-18T05:00:00.000Z");
+test("une réponse tombée avant l'envoi est reprise, y compris après une erreur WhatsApp", () => {
+  const now = new Date("2026-12-28T08:00:00.000Z");
   const stuck = {
     phone: "0600000000",
     sendError: "Seya n’a pas pu répondre (loadCenterHead is not a function). Reprenez la conversation.",
     lastInboundIds: ["wamid.stuck"],
     messages: [
-      { author: "seya", text: "Bonjour.", at: "2026-12-17T16:00:00.000Z" },
-      { author: "lead", text: "C'est chère", at: "2026-12-17T18:10:00.000Z" },
+      { author: "seya", text: "Bonjour.", at: "2026-12-27T16:00:00.000Z" },
+      { author: "lead", text: "C'est chère", at: "2026-12-27T18:10:00.000Z" },
     ],
   };
   const candidate = replyResumeCandidate(stuck, now);
   assert.equal(candidate.text, "C'est chère");
   assert.equal(candidate.messageId, "wamid.stuck");
+  assert.equal(candidate.resume, true);
 
   const answered = {
     ...stuck,
+    sendError: null,
     messages: [
       ...stuck.messages,
-      { author: "seya", text: "Je comprends.", at: "2026-12-17T18:12:00.000Z" },
+      { author: "seya", text: "Je comprends.", at: "2026-12-27T18:12:00.000Z" },
     ],
   };
   assert.equal(replyResumeCandidate(answered, now), null);
-  assert.equal(
-    replyResumeCandidate(
-      { ...stuck, sendError: "Seya n’a pas pu envoyer sa réponse WhatsApp : Meta." },
-      now,
-    ),
-    null,
+  const whatsapp = replyResumeCandidate(
+    { ...stuck, sendError: "Seya n’a pas pu envoyer sa réponse WhatsApp : Meta." },
+    now,
   );
+  assert.equal(whatsapp.text, "C'est chère");
   assert.equal(
     replyResumeCandidate(
       {
         ...stuck,
-        messages: [{ author: "lead", text: "C'est chère", at: "2026-12-15T18:10:00.000Z" }],
+        messages: [{ author: "lead", text: "C'est chère", at: "2026-12-10T18:10:00.000Z" }],
       },
       now,
     ),
     null,
+  );
+});
+
+test("un identifiant déjà vu reste un doublon hors reprise, sauf si l’envoi a échoué", () => {
+  const conversation = {
+    lastInboundIds: ["wamid.1"],
+    messages: [{ author: "lead", text: "Jeudi", at: "2026-10-09T08:00:00.000Z" }],
+  };
+  assert.equal(
+    alreadyHandledInbound(conversation, { messageId: "wamid.1", text: "Jeudi" }),
+    true,
+  );
+  assert.equal(
+    alreadyHandledInbound(
+      { ...conversation, sendError: "Seya n’a pas pu répondre. Reprenez la conversation." },
+      { messageId: "wamid.1", text: "Jeudi" },
+    ),
+    false,
   );
 });

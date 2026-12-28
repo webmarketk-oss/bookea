@@ -268,7 +268,10 @@ test("une relance sans identifiant Meta n'est pas comptée comme envoyée", asyn
   });
   assert.equal(calls.length, 1);
   assert.equal(sent.length, 0);
-  assert.equal(updates.length, 0);
+  assert.equal(updates.length, 1);
+  const failed = JSON.parse(updates[0].patch.note);
+  assert.equal(failed.sentCount || 0, 0);
+  assert.match(String(failed.lastSendError), /non confirmé|not_sent|WhatsApp/i);
 });
 
 test("l'envoi explicite ne concerne que le prospect demandé et exige un identifiant Meta", async () => {

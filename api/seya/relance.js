@@ -491,10 +491,15 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
       continue;
     }
 
+    const providerId = String(result?.id || result?.providerId || "").trim();
     if (result.sent) {
-      updated.messages = [...(updated.messages || []), message("seya", text)];
+      updated.messages = [
+        ...(updated.messages || []),
+        { ...message("seya", text), delivery: "sent", waId: providerId || null },
+      ];
       updated.lastRelanceAt = now.toISOString();
       updated.relanceCount = round;
+      updated.relanceError = null;
       updated.updatedAt = updated.lastRelanceAt;
       const keepOffered = /horaire vu ensemble|convient toujours/.test(text);
       if (!keepOffered) {
@@ -520,6 +525,8 @@ async function relanceCenter(supabase, center, now = new Date(), preloaded = nul
         updated.correctionHoldUntil = new Date(now.getTime() + PARK_MS).toISOString();
         closed = true;
       }
+      updated.relanceError = String(result.error || result.reason || result.cause || "envoi WhatsApp non confirmé").slice(0, 180);
+      updated.lastRelanceAttemptAt = now.toISOString();
       failed += 1;
       if (result.code && !sent.graph) {
         Object.defineProperty(sent, "graph", {
@@ -749,8 +756,11 @@ async function recoverGaillardCallbacks(center, seya, conversations, now) {
       current = {
         ...current,
         messages: result.sent
-          ? [...(current.messages || []), message("seya", text)]
+          ? [...(current.messages || []), { ...message("seya", text), delivery: "sent", waId: result.id || result.providerId || null }]
           : current.messages,
+        relanceError: result.sent
+          ? current.relanceError || null
+          : String(result.error || result.reason || "confirmation de rappel non envoyée").slice(0, 180),
         teamNotes: { ...(current.teamNotes || {}), callbackConfirmDue: false },
         updatedAt: now.toISOString(),
       };

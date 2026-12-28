@@ -180,6 +180,16 @@ async function sendDueQuoteFollowUps({ supabase, now, isQuiet, deliver, budget }
       });
       const acceptedId = quoteProviderId(result);
       if (!acceptedId) {
+        const failed = {
+          ...sheet,
+          lastSendError: String(result?.error || result?.reason || "envoi WhatsApp non confirmé").slice(0, 180),
+          lastSendAttemptAt: new Date().toISOString(),
+        };
+        await supabase
+          .from("lead_events")
+          .update({ note: serializeQuoteSheet(failed) })
+          .eq("id", eventId)
+          .eq("center_id", center.id);
         continue;
       }
       const next = advanceQuoteSheet({ ...sheet, nextMessage: message }, acceptedId);

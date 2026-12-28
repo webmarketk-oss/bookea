@@ -273,10 +273,8 @@ function scheduleAfterAck(work) {
   return false;
 }
 
-const REPLY_RESUME_UNTIL = Date.parse("2026-12-19T09:00:00.000Z");
 const REPLY_RESUME_MAX = 8;
 const REPLY_RESUME_WINDOW_MS = 50 * 1000;
-const REPLY_RESUME_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 let replyResumeLeft = REPLY_RESUME_MAX;
 let replyResumeAt = 0;
 const replyResumeSeen = new Set();
@@ -290,60 +288,14 @@ function beginReplyResume(now = new Date()) {
   replyResumeSeen.clear();
 }
 
-function replyResumeOpen(now = new Date()) {
-  return now.getTime() <= REPLY_RESUME_UNTIL;
-}
-
-/** Message entrant resté sans réponse à cause de l'appel manquant, et seulement celui-là. */
+/** Message entrant resté sans réponse pour une cause technique, reprise limitée. */
 function replyResumeCandidate(conversation, now = new Date()) {
-  if (!replyResumeOpen(now)) {
-    return null;
-  }
-  const error = String(conversation?.sendError || "");
-  if (!error.includes("loadCenterHead")) {
-    return null;
-  }
-  const messages = Array.isArray(conversation?.messages) ? conversation.messages : [];
-  let lastLead = null;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const item = messages[index];
-    const text = String(item?.text || "").trim();
-    if (!text) {
-      continue;
-    }
-    if (item.author !== "lead") {
-      return null;
-    }
-    lastLead = item;
-    break;
-  }
-  if (!lastLead) {
-    return null;
-  }
-  const at = Date.parse(lastLead.at || "");
-  if (Number.isFinite(at) && now.getTime() - at > REPLY_RESUME_MAX_AGE_MS) {
-    return null;
-  }
-  const phone = String(conversation?.phone || "").trim();
-  if (!phone) {
-    return null;
-  }
-  const ids = Array.isArray(conversation.lastInboundIds)
-    ? conversation.lastInboundIds.map((item) => String(item || "")).filter(Boolean)
-    : [];
-  const messageId = ids.length ? ids[ids.length - 1] : "";
-  const key = `${phone.replace(/\D/g, "").slice(-9)}|${messageId}|${String(lastLead.text).trim()}`;
-  return {
-    phone,
-    text: String(lastLead.text).trim(),
-    messageId,
-    messageIds: messageId ? [messageId] : [],
-    key,
-  };
+  const { resumeCandidate } = require("./continuity");
+  return resumeCandidate(conversation, now);
 }
 
 async function resumeStoredFailures(supabase, conversations, now = new Date()) {
-  if (!replyResumeOpen(now) || !Array.isArray(conversations)) {
+  if (!Array.isArray(conversations)) {
     return 0;
   }
   beginReplyResume(now);
@@ -377,7 +329,7 @@ async function resumeStoredFailures(supabase, conversations, now = new Date()) {
 }
 
 async function resumeTableFailures(supabase, now = new Date()) {
-  if (!replyResumeOpen(now) || typeof supabase?.from !== "function") {
+  if (typeof supabase?.from !== "function") {
     return 0;
   }
   beginReplyResume(now);
@@ -389,7 +341,7 @@ async function resumeTableFailures(supabase, now = new Date()) {
     listed = await supabase
       .from("seya_conversations")
       .select("data")
-      .filter("data->>sendError", "ilike", "%loadCenterHead%")
+      .not("data->>sendError", "is", null)
       .limit(REPLY_RESUME_MAX);
   } catch (error) {
     console.error(
@@ -1184,6 +1136,7 @@ async function recordInboundWithoutReply(supabase, center, seya, context, incomi
       .filter(Boolean)
       .slice(-40),
     welcomeSendAt: null,
+    quotaBlocked: incoming.quotaBlocked === true ? true : existing.quotaBlocked === true,
     updatedAt: new Date().toISOString(),
   };
   const stamped = context.crmLoaded
@@ -1321,11 +1274,16 @@ async function handleIncoming(
         center._periodCount,
       )
     ) {
+      const recorded = await recordInboundWithoutReply(supabase, center, seya, context, {
+        ...incoming,
+        quotaBlocked: true,
+      });
       return {
         phone: incoming.phone,
         routed: true,
         centerId: center.id,
         skipped: "conversation_cap",
+        recorded,
       };
     }
     existing = startConversation(
@@ -1333,6 +1291,31 @@ async function handleIncoming(
       center.name,
       seya,
     );
+  }
+  if (
+    existing.quotaBlocked &&
+    isNewSeyaConversationBlocked(
+      center.settings,
+      conversations,
+      null,
+      center.name,
+      center._periodCount,
+    )
+  ) {
+    const recorded = await recordInboundWithoutReply(supabase, center, seya, context, {
+      ...incoming,
+      quotaBlocked: true,
+    });
+    return {
+      phone: incoming.phone,
+      routed: true,
+      centerId: center.id,
+      skipped: "conversation_cap",
+      recorded,
+    };
+  }
+  if (existing.quotaBlocked) {
+    existing.quotaBlocked = false;
   }
   existing.centerId = center.id;
   if (context.crmLoaded) {
@@ -1350,7 +1333,9 @@ async function handleIncoming(
   const knownInboundId = Boolean(
     incoming.messageId && (existing.lastInboundIds || []).includes(incoming.messageId),
   );
-  if (alreadyHandledInbound(existing, incoming) && !existing.sendError) {
+  const lastSpoken = [...(existing.messages || [])].reverse().find((item) => String(item?.text || "").trim());
+  const resumeUnanswered = incoming.resume === true && lastSpoken?.author === "lead";
+  if (!resumeUnanswered && alreadyHandledInbound(existing, incoming) && !existing.sendError) {
     return {
       phone: incoming.phone,
       routed: true,
@@ -1402,7 +1387,7 @@ async function handleIncoming(
   const lastMessage = [...(existing.messages || [])].reverse()[0];
   let recordedLead = null;
   if (
-    existing.sendError &&
+    (existing.sendError || incoming.resume) &&
     knownInboundId &&
     lastMessage?.author === "lead" &&
     String(lastMessage.text || "").trim() === String(incoming.text || "").trim()
@@ -1447,6 +1432,13 @@ async function handleIncoming(
   }
 
   existing.lastInboundIds = inboundIds;
+  if (incoming.resume) {
+    const { resumeAttempts } = require("./continuity");
+    existing.continuityResume = {
+      attempts: resumeAttempts(existing) + 1,
+      at: new Date().toISOString(),
+    };
+  }
   const previousSeya = [...(existing.messages || [])]
     .reverse()
     .find((item) => item.author === "seya")?.text || "";
@@ -2265,7 +2257,7 @@ async function handleIncoming(
     console.error("[seya/whatsapp] fresh read", freshError);
     return null;
   });
-  if (fresh && alreadyHandledInbound(fresh, incoming) && !fresh.sendError) {
+  if (!incoming.resume && fresh && alreadyHandledInbound(fresh, incoming) && !fresh.sendError) {
     trace.claimHandled = true;
     return {
       phone: incoming.phone,

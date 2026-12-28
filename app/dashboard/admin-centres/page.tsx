@@ -22,6 +22,7 @@ import {
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 
+import { SeyaContinuity } from "@/components/admin/seya-continuity";
 import { SeyaV2Access } from "@/components/admin/seya-v2-access";
 import { withSettingsBaseline } from "@/api/seya/guard-center-update";
 import { publicUsageView } from "@/api/seya/openai-usage";
@@ -1842,6 +1843,8 @@ function CenterCard({
             saving={savingAccess}
             onSave={onSaveAccess}
           />
+
+          <SeyaContinuity centerId={center.id} />
 
           <form onSubmit={submitSmsCredit} className="mt-5 border-t border-slate-200 pt-4">
             <div className="mb-3 flex items-center justify-between gap-3">

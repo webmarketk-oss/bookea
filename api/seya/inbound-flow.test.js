@@ -751,6 +751,46 @@ test("premier RDV choisi parmi les créneaux proposés : écrit dans l’agenda,
   assert.equal(currentDb.db.leads[0].status, "RDV pris");
 });
 
+test("plafond atteint : le message est conservé, sans réponse automatique", async () => {
+  const data = seed(null);
+  data.centers[0].settings.seyaQuota = { conversationLimit: 1 };
+  data.centers[0].settings.seya.conversations = [
+    welcomeThread({ leadId: "other", id: "other", phone: "+33600000000" }),
+  ];
+  currentDb = createFakeDb(data);
+  const meta = installMeta();
+  const res = await post(webhook("Les jambes", "wamid.in.cap"));
+  assert.equal(res.payload.results[0].skipped, "conversation_cap");
+  assert.equal(res.payload.results[0].recorded, true);
+  assert.equal(meta.sent.length, 0);
+  const stored = currentDb.db.centers[0].settings.seya.conversations.find(
+    (item) => item.leadId === "lead-1" || String(item.phone || "").includes("612345678"),
+  );
+  assert.equal(stored.quotaBlocked, true);
+  assert.equal(stored.messages.at(-1).text, "Les jambes");
+});
+
+test("une reprise limitée répond au message resté sans suite, sans second envoi ensuite", async () => {
+  const stuck = welcomeThread({
+    lastInboundIds: ["wamid.stuck"],
+    sendError: "Seya n’a pas pu répondre. Reprenez la conversation.",
+    messages: [
+      ...welcomeThread().messages,
+      { id: "m-stuck", author: "lead", at: minutesAgo(10), text: "Les jambes" },
+    ],
+  });
+  currentDb = createFakeDb(seed(stuck));
+  const meta = installMeta();
+  const { resumeStoredFailures } = require("./whatsapp");
+  const resumed = await resumeStoredFailures(currentDb, [stuck], new Date());
+  assert.equal(resumed, 1);
+  assert.equal(meta.sent.length, 1);
+  const again = await resumeStoredFailures(currentDb, [storedThread()], new Date());
+  assert.equal(again, 0);
+  assert.equal(meta.sent.length, 1);
+  assert.equal(storedThread().messages.filter((item) => item.author === "lead" && item.text === "Les jambes").length, 1);
+});
+
 test("« Non merci » après « autre question ? » : clôture polie, pas « Pas intéressé »", async () => {
   const offered = welcomeThread({
     messages: [

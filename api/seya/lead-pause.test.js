@@ -7,7 +7,7 @@ const whatsapp = require("./whatsapp");
 const sentWhatsApp = [];
 whatsapp.sendSharedWhatsApp = async (phone, text) => {
   sentWhatsApp.push({ phone, text });
-  return { sent: true, via: "whatsapp" };
+  return { sent: true, via: "whatsapp", id: `wamid.relance.${sentWhatsApp.length}` };
 };
 
 const { generateSeyaReply } = require("./ai");
