@@ -133,6 +133,51 @@ async function loadTableConversationRows(supabase, centerId, { limit = TABLE_REA
   }
 }
 
+/** Fils de ce numéro, tous centres confondus. Sert uniquement au rattachement d'un prospect. */
+async function loadPhoneThreads(supabase, last9) {
+  if (String(last9 || "").length < 9 || typeof supabase?.from !== "function") {
+    return { failed: true, rows: [] };
+  }
+  try {
+    const query = supabase.from(TABLE);
+    if (typeof query?.select !== "function") {
+      return { failed: true, rows: [] };
+    }
+    const selected = query.select(
+      "center_id,conversation_key,updated_at,data,lead_id,phone_last9",
+    );
+    if (typeof selected?.eq !== "function") {
+      return { failed: true, rows: [] };
+    }
+    const { data, error } = await selected.eq("phone_last9", String(last9));
+    if (error || !Array.isArray(data)) {
+      return { failed: true, rows: [] };
+    }
+    return {
+      failed: false,
+      rows: data
+        .filter((row) => {
+          if (!row?.center_id || !row?.data || typeof row.data !== "object") {
+            return false;
+          }
+          const phoneKey = String(row.data.phone || "")
+            .replace(/\D/g, "")
+            .slice(-9);
+          return !phoneKey || phoneKey === String(last9);
+        })
+        .map((row) => ({
+          centerId: String(row.center_id),
+          key: String(row.conversation_key || ""),
+          updatedAt: String(row.updated_at || ""),
+          leadId: row.lead_id ? String(row.lead_id) : "",
+          conversation: { ...asRecord(row.data), centerId: String(row.center_id) },
+        })),
+    };
+  } catch {
+    return { failed: true, rows: [] };
+  }
+}
+
 /** Centres dont la table contient une conversation pour ce numéro (9 derniers chiffres). */
 async function centersWithPhoneThread(supabase, last9) {
   if (String(last9 || "").length < 9 || typeof supabase?.from !== "function") {
@@ -206,11 +251,14 @@ async function removeMovedThreads(supabase, moved) {
         .eq("phone_last9", phone);
       if (error) {
         console.error("[seya/source] moved thread cleanup", error.message);
+        return false;
       }
     } catch (error) {
       console.error("[seya/source] moved thread cleanup", error instanceof Error ? error.message : error);
+      return false;
     }
   }
+  return true;
 }
 
 function clearConversationSourceCache() {
@@ -325,6 +373,7 @@ module.exports = {
   loadCenterHead,
   latestThreadForPhone,
   loadCenterThread,
+  loadPhoneThreads,
   loadConversationList,
   loadTableConversationRows,
   loadTableConversations,

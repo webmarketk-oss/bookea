@@ -9,9 +9,11 @@ const {
   pickArrivalHome,
   pickPhoneHome,
   planRehome,
+  rehomeMisplacedConversations,
   rehomePhoneThread,
 } = require("./center-route");
 const { isSameSeyaConversation, mergeSeyaConversationLists } = require("./conversation-key");
+const { clearConversationSourceCache } = require("./conversation-source");
 
 const clermont = "center-clermont";
 const gaillard = "center-gaillard";
@@ -226,6 +228,15 @@ test("déplacer un fil ne remet pas les anciens réglages Seya du centre", async
             },
           };
         },
+        delete() {
+          return {
+            eq() {
+              return {
+                eq: async () => ({ error: null }),
+              };
+            },
+          };
+        },
       };
     },
   };
@@ -432,4 +443,319 @@ test("une arrivée nouvelle reste sur le lead du centre, pas sur le doublon le p
   const list = homes.get("611223344");
   assert.equal(pickPhoneHome(list).centerId, ilot);
   assert.equal(pickArrivalHome(list).centerId, gaillard);
+});
+
+test("le rattachement global de toute la plateforme est désactivé", async () => {
+  await assert.rejects(() => rehomeMisplacedConversations(), /rehome_global_scan_disabled/);
+});
+
+test("un fil table ne déplace que le numéro concerné et n'efface pas les autres conversations", async () => {
+  clearConversationSourceCache();
+  const phone = "0611223344";
+  const otherPhone = "0699887766";
+  const tableRows = [
+    {
+      center_id: gaillard,
+      conversation_key: "phone:611223344",
+      phone_last9: "611223344",
+      lead_id: null,
+      updated_at: "2026-12-01T10:00:00.000Z",
+      data: {
+        phone,
+        centerId: gaillard,
+        firstName: "Camille",
+        messages: [{ author: "lead", text: "hello", at: "2026-12-01T10:00:00.000Z" }],
+      },
+    },
+    {
+      center_id: gaillard,
+      conversation_key: "phone:699887766",
+      phone_last9: "699887766",
+      lead_id: null,
+      updated_at: "2026-12-01T11:00:00.000Z",
+      data: {
+        phone: otherPhone,
+        centerId: gaillard,
+        firstName: "Autre",
+        messages: [{ author: "lead", text: "autre fil", at: "2026-12-01T11:00:00.000Z" }],
+      },
+    },
+  ];
+  const writes = [];
+  const deletes = [];
+  const owners = [
+    {
+      id: "cli-clermont",
+      center_id: clermont,
+      first_name: "Camille",
+      last_name: "Martin",
+      phone,
+      updated_at: "2026-10-01T10:00:00.000Z",
+    },
+  ];
+  const supabase = {
+    from(table) {
+      if (table === "clients") {
+        const payload = Promise.resolve({ data: owners, error: null });
+        const chain = {
+          is() { return chain; },
+          or() { return chain; },
+          in() { return chain; },
+          eq() { return chain; },
+          limit() { return payload; },
+        };
+        return { select() { return chain; } };
+      }
+      if (table === "leads") {
+        const payload = Promise.resolve({ data: [], error: null });
+        const chain = {
+          is() { return chain; },
+          or() { return chain; },
+          in() { return chain; },
+          eq() { return chain; },
+          limit() { return payload; },
+        };
+        return { select() { return chain; } };
+      }
+      if (table === "seya_conversation_backfills") {
+        return {
+          select() {
+            return {
+              eq(_column, centerId) {
+                return {
+                  maybeSingle: async () => ({
+                    data: { read_source: "table" },
+                    error: null,
+                    centerId,
+                  }),
+                };
+              },
+            };
+          },
+        };
+      }
+      if (table === "centers") {
+        const snapshot = [
+          { id: gaillard, settings: { seya: { conversations: [] } } },
+          { id: clermont, settings: { seya: { conversations: [] } } },
+        ];
+        const result = Promise.resolve({ data: snapshot, error: null });
+        return {
+          select() {
+            return Object.assign(result, { or: () => result });
+          },
+        };
+      }
+      if (table === "seya_conversations") {
+        const filters = {};
+        const query = {
+          select() { return query; },
+          eq(column, value) {
+            filters[column] = value;
+            return query;
+          },
+          then(resolve, reject) {
+            return Promise.resolve({
+              data: tableRows.filter((row) =>
+                Object.entries(filters).every(([key, value]) => row[key] === value),
+              ),
+              error: null,
+            }).then(resolve, reject);
+          },
+          update(payload) {
+            const updateFilters = {};
+            const updateQuery = {
+              eq(column, value) {
+                updateFilters[column] = value;
+                return updateQuery;
+              },
+              select: async () => {
+                const row = tableRows.find(
+                  (item) =>
+                    item.center_id === updateFilters.center_id &&
+                    item.conversation_key === updateFilters.conversation_key &&
+                    item.updated_at === updateFilters.updated_at,
+                );
+                if (!row) {
+                  return { data: [], error: null };
+                }
+                Object.assign(row, payload);
+                writes.push({ type: "update", centerId: row.center_id, phone: row.phone_last9 });
+                return { data: [{ id: "row" }], error: null };
+              },
+            };
+            return updateQuery;
+          },
+          upsert: async (payload) => {
+            tableRows.push({
+              ...payload,
+              updated_at: payload.updated_at,
+            });
+            writes.push({
+              type: "upsert",
+              centerId: payload.center_id,
+              phone: payload.phone_last9,
+            });
+            return { error: null };
+          },
+          delete() {
+            const deleteFilters = {};
+            return {
+              eq(column, value) {
+                deleteFilters[column] = value;
+                return {
+                  eq: async (column2, value2) => {
+                    deleteFilters[column2] = value2;
+                    deletes.push({ ...deleteFilters });
+                    for (let index = tableRows.length - 1; index >= 0; index -= 1) {
+                      if (
+                        tableRows[index].center_id === deleteFilters.center_id &&
+                        tableRows[index].phone_last9 === deleteFilters.phone_last9
+                      ) {
+                        tableRows.splice(index, 1);
+                      }
+                    }
+                    return { error: null };
+                  },
+                };
+              },
+            };
+          },
+        };
+        return query;
+      }
+      throw new Error(`table inattendue ${table}`);
+    },
+  };
+
+  const planned = await rehomePhoneThread(supabase, phone, clermont);
+  assert.equal(planned.moved.length, 1);
+  assert.equal(planned.moved[0].from, gaillard);
+  assert.equal(planned.moved[0].to, clermont);
+  assert.equal(writes[0].centerId, clermont);
+  assert.deepEqual(deletes, [{ center_id: gaillard, phone_last9: "611223344" }]);
+  assert.equal(
+    tableRows.some((row) => row.center_id === gaillard && row.phone_last9 === "699887766"),
+    true,
+  );
+  assert.equal(
+    tableRows.some((row) => row.center_id === clermont && row.phone_last9 === "611223344"),
+    true,
+  );
+  assert.equal(
+    tableRows.some((row) => row.center_id === gaillard && row.phone_last9 === "611223344"),
+    false,
+  );
+});
+
+test("deux centres propriétaires gardent chacun leur historique en mode table", async () => {
+  clearConversationSourceCache();
+  const phone = "0611223344";
+  const tableRows = [
+    {
+      center_id: gaillard,
+      conversation_key: "phone:611223344",
+      phone_last9: "611223344",
+      updated_at: "2026-12-01T10:00:00.000Z",
+      data: {
+        phone,
+        centerId: gaillard,
+        messages: [{ author: "lead", text: "JFG Clinic Gaillard", at: "2026-12-01T10:00:00.000Z" }],
+      },
+    },
+    {
+      center_id: ilot,
+      conversation_key: "phone:611223344",
+      phone_last9: "611223344",
+      updated_at: "2026-12-02T10:00:00.000Z",
+      data: {
+        phone,
+        centerId: ilot,
+        messages: [{ author: "lead", text: "Îlot du bien-être", at: "2026-12-02T10:00:00.000Z" }],
+      },
+    },
+  ];
+  const owners = [
+    { id: "cli-gaillard", center_id: gaillard, phone, updated_at: "2026-12-01T09:00:00.000Z" },
+    { id: "cli-ilot", center_id: ilot, phone, updated_at: "2026-12-08T09:00:00.000Z" },
+  ];
+  const supabase = {
+    from(table) {
+      if (table === "clients") {
+        const payload = Promise.resolve({ data: owners, error: null });
+        const chain = {
+          is() { return chain; },
+          or() { return chain; },
+          limit() { return payload; },
+        };
+        return { select() { return chain; } };
+      }
+      if (table === "leads") {
+        const payload = Promise.resolve({ data: [], error: null });
+        const chain = {
+          in() { return chain; },
+          limit() { return payload; },
+        };
+        return { select() { return chain; } };
+      }
+      if (table === "seya_conversation_backfills") {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  maybeSingle: async () => ({ data: { read_source: "table" }, error: null }),
+                };
+              },
+            };
+          },
+        };
+      }
+      if (table === "centers") {
+        const result = Promise.resolve({
+          data: [
+            { id: gaillard, settings: { seya: { conversations: [] } } },
+            { id: ilot, settings: { seya: { conversations: [] } } },
+          ],
+          error: null,
+        });
+        return { select() { return Object.assign(result, { or: () => result }); } };
+      }
+      if (table === "seya_conversations") {
+        const filters = {};
+        const query = {
+          select() { return query; },
+          eq(column, value) {
+            filters[column] = value;
+            return query;
+          },
+          then(resolve, reject) {
+            return Promise.resolve({
+              data: tableRows.filter((row) =>
+                Object.entries(filters).every(([key, value]) => row[key] === value),
+              ),
+              error: null,
+            }).then(resolve, reject);
+          },
+          update() {
+            throw new Error("aucune écriture attendue");
+          },
+          upsert() {
+            throw new Error("aucune écriture attendue");
+          },
+          delete() {
+            throw new Error("aucune suppression attendue");
+          },
+        };
+        return query;
+      }
+      throw new Error(`table inattendue ${table}`);
+    },
+  };
+
+  const planned = await rehomePhoneThread(supabase, phone, ilot);
+  assert.equal(planned.moved.length, 0);
+  assert.equal(tableRows.length, 2);
+  assert.match(tableRows[0].data.messages[0].text, /Gaillard/);
+  assert.match(tableRows[1].data.messages[0].text, /Îlot/);
 });

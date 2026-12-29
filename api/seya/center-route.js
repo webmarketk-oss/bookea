@@ -2,9 +2,11 @@ const { last9Phone, persistableConversations, mergeSeyaConversationLists } = req
 const { patchCenterSeya } = require("./settings-write");
 const {
   centersWithPhoneThread,
+  loadPhoneThreads,
+  readsFromTable,
   removeMovedThreads,
-  withConversationSource,
 } = require("./conversation-source");
+const { mirrorConversationKey, writeConversationRows } = require("./conversation-mirror");
 
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -392,26 +394,6 @@ async function resolveCenterFromPhone(supabase, phone, { preferCenterId } = {}) 
   };
 }
 
-async function loadOwnershipIndex(supabase) {
-  const [{ data: clients, error: clientError }, { data: leads, error: leadError }] =
-    await Promise.all([
-      supabase
-        .from("clients")
-        .select("id,center_id,phone,updated_at")
-        .is("merged_into_client_id", null),
-      supabase
-        .from("leads")
-        .select("id,center_id,client_id,status,created_at,last_activity_at,updated_at,clients(phone)"),
-    ]);
-  if (clientError) {
-    throw new Error(clientError.message);
-  }
-  if (leadError) {
-    throw new Error(leadError.message);
-  }
-  return ownershipFromRows({ clients, leads: withClientPhone(leads, clients) });
-}
-
 // Formats saisis courants : 0672675888, +33672675888, 06 72 67 58 88, 06.72.67.58.88, 06-72-67-58-88.
 function phoneTextPatterns(last9) {
   const digits = String(last9 || "");
@@ -419,68 +401,287 @@ function phoneTextPatterns(last9) {
   return [digits, parts.join(" "), parts.join("."), parts.join("-")];
 }
 
-function phoneThreadFilter(last9, targetCenterId) {
+function phoneThreadFilter(last9, targetCenterId, extraCenterIds = []) {
+  const ids = [targetCenterId, ...extraCenterIds]
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
   return [
-    `id.eq.${targetCenterId}`,
+    ...ids.map((id) => `id.eq.${id}`),
     ...phoneTextPatterns(last9).map(
       (pattern) => `settings->seya->>conversations.ilike."*${pattern}*"`,
     ),
   ].join(",");
 }
 
-async function loadCenterConversationLists(supabase, { last9, targetCenterId } = {}) {
-  let query = supabase.from("centers").select("id,settings");
-  if (last9 && targetCenterId) {
-    // Centres basculés sur la table : le numéro n'apparaît plus dans le bloc des réglages.
-    const tableCenters = await centersWithPhoneThread(supabase, last9);
-    const filter = [
-      phoneThreadFilter(last9, targetCenterId),
-      ...tableCenters.map((id) => `id.eq.${id}`),
-    ].join(",");
-    query = query.or(filter);
+function phoneConversations(list, last9) {
+  return (Array.isArray(list) ? list : []).filter(
+    (item) => last9Phone(item?.phone) === last9,
+  );
+}
+
+function mergePhoneConversations(fullList, last9, nextPhoneList) {
+  const others = (Array.isArray(fullList) ? fullList : []).filter(
+    (item) => last9Phone(item?.phone) !== last9,
+  );
+  return persistableConversations(
+    mergeSeyaConversationLists([...others, ...(nextPhoneList || [])]),
+  );
+}
+
+async function loadCenterConversationLists(
+  supabase,
+  { last9, targetCenterId, extraCenterIds = [] } = {},
+) {
+  if (!last9 || !targetCenterId) {
+    throw new Error("rehome_scope_required");
   }
-  const { data: centers, error } = await query;
+  const tableCenters = await centersWithPhoneThread(supabase, last9);
+  const knownIds = [
+    ...new Set(
+      [targetCenterId, ...extraCenterIds, ...tableCenters]
+        .map((id) => String(id || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+  const filter = [
+    phoneThreadFilter(last9, targetCenterId, extraCenterIds),
+    ...tableCenters.map((id) => `id.eq.${id}`),
+  ].join(",");
+  let { data: centers, error } = await supabase
+    .from("centers")
+    .select("id,settings")
+    .or(filter);
   if (error) {
-    if (last9 && targetCenterId) {
-      console.error("[seya/center-route] phone prefilter", error.message);
-      return loadCenterConversationLists(supabase);
+    const fallback = await supabase
+      .from("centers")
+      .select("id,settings")
+      .in("id", knownIds);
+    if (fallback.error) {
+      throw new Error(fallback.error.message);
     }
-    throw new Error(error.message);
+    centers = fallback.data;
   }
   const lists = new Map();
   const settingsById = new Map();
   for (const center of centers || []) {
     const settings = asRecord(center.settings);
-    const seya = asRecord(
-      await withConversationSource(supabase, center.id, asRecord(settings.seya)),
-    );
+    const seya = asRecord(settings.seya);
     lists.set(center.id, Array.isArray(seya.conversations) ? seya.conversations : []);
     settingsById.set(center.id, { settings, seya });
+  }
+  if (!lists.has(targetCenterId)) {
+    lists.set(targetCenterId, []);
   }
   return { lists, settingsById };
 }
 
-async function applyRehomeUpdates(supabase, settingsById, planned) {
-  for (const update of planned.updates) {
-    if (!settingsById.get(update.centerId)) {
+async function applySettingsPhoneRehome(supabase, settingsById, planned, last9) {
+  const destIds = new Set((planned.moved || []).map((item) => item.to).filter(Boolean));
+  const ordered = [...planned.updates].sort((left, right) => {
+    const leftDest = destIds.has(left.centerId) ? 0 : 1;
+    const rightDest = destIds.has(right.centerId) ? 0 : 1;
+    return leftDest - rightDest;
+  });
+  const writtenDest = new Set();
+  for (const update of ordered) {
+    const stored = settingsById.get(update.centerId);
+    if (!stored) {
       continue;
     }
+    const next = mergePhoneConversations(
+      stored.seya.conversations,
+      last9,
+      update.conversations,
+    );
     await patchCenterSeya(supabase, update.centerId, (seya) => ({
       ...seya,
-      conversations: update.conversations,
+      conversations: next,
     }));
+    if (destIds.has(update.centerId)) {
+      writtenDest.add(update.centerId);
+    }
   }
-  if (planned.moved.length) {
-    await removeMovedThreads(supabase, planned.moved);
+  for (const destId of destIds) {
+    if (!planned.updates.some((update) => update.centerId === destId)) {
+      writtenDest.add(destId);
+    }
+  }
+  const moved = (planned.moved || []).filter((item) => writtenDest.has(item.to));
+  if (moved.length) {
+    const cleaned = await removeMovedThreads(supabase, moved);
+    if (cleaned === false) {
+      throw new Error("rehome_source_cleanup_failed");
+    }
   }
   return planned;
 }
 
-async function rehomeMisplacedConversations(supabase) {
-  const { lists, settingsById } = await loadCenterConversationLists(supabase);
-  const ownership = await loadOwnershipIndex(supabase);
-  const planned = planRehome(lists, ownership);
-  return applyRehomeUpdates(supabase, settingsById, planned);
+async function rehomeMisplacedConversations() {
+  throw new Error("rehome_global_scan_disabled");
+}
+
+function listsFromPhoneRows(rows, targetCenterId) {
+  const lists = new Map();
+  const versions = new Map();
+  for (const row of rows || []) {
+    const centerId = String(row.centerId || "");
+    if (!centerId) {
+      continue;
+    }
+    const current = lists.get(centerId) || [];
+    current.push(row.conversation);
+    lists.set(centerId, current);
+    const key = row.key || mirrorConversationKey(row.conversation);
+    if (key) {
+      versions.set(`${centerId}:${key}`, row.updatedAt);
+    }
+  }
+  if (targetCenterId && !lists.has(String(targetCenterId))) {
+    lists.set(String(targetCenterId), []);
+  }
+  return { lists, versions };
+}
+
+function versionsForCenter(versions, centerId) {
+  const centerVersions = new Map();
+  const prefix = `${centerId}:`;
+  for (const [key, updatedAt] of versions) {
+    if (key.startsWith(prefix)) {
+      centerVersions.set(key.slice(prefix.length), updatedAt);
+    }
+  }
+  return centerVersions;
+}
+
+async function writeCenterPhoneThreads(supabase, centerId, conversations, versions) {
+  if (!conversations.length) {
+    return { ok: true, conflict: false, written: 0 };
+  }
+  return writeConversationRows(
+    supabase,
+    centerId,
+    versionsForCenter(versions, centerId),
+    conversations,
+  );
+}
+
+async function applyMixedPhoneRehome(
+  supabase,
+  last9,
+  planned,
+  { versions, settingsById, tableCenters },
+) {
+  const destIds = new Set((planned.moved || []).map((item) => item.to).filter(Boolean));
+  const ordered = [...planned.updates].sort((left, right) => {
+    const leftDest = destIds.has(left.centerId) ? 0 : 1;
+    const rightDest = destIds.has(right.centerId) ? 0 : 1;
+    return leftDest - rightDest;
+  });
+  const writtenDest = new Set();
+  for (const update of ordered) {
+    const nextPhone = phoneConversations(update.conversations, last9);
+    if (tableCenters.has(update.centerId)) {
+      const wrote = await writeCenterPhoneThreads(
+        supabase,
+        update.centerId,
+        nextPhone,
+        versions,
+      );
+      if (wrote?.conflict) {
+        const error = new Error("rehome_write_conflict");
+        error.conflict = true;
+        throw error;
+      }
+      if (!wrote?.ok) {
+        throw new Error(wrote?.error?.message || "rehome_write_failed");
+      }
+    } else {
+      const stored = settingsById.get(update.centerId);
+      if (!stored) {
+        continue;
+      }
+      const next = mergePhoneConversations(
+        stored.seya.conversations,
+        last9,
+        nextPhone,
+      );
+      await patchCenterSeya(supabase, update.centerId, (seya) => ({
+        ...seya,
+        conversations: next,
+      }));
+    }
+    if (destIds.has(update.centerId)) {
+      writtenDest.add(update.centerId);
+    }
+  }
+  for (const destId of destIds) {
+    if (!planned.updates.some((update) => update.centerId === destId)) {
+      writtenDest.add(destId);
+    }
+  }
+  const moved = (planned.moved || []).filter((item) => writtenDest.has(item.to));
+  if (moved.length) {
+    const cleaned = await removeMovedThreads(supabase, moved);
+    if (cleaned === false) {
+      throw new Error("rehome_source_cleanup_failed");
+    }
+  }
+  return planned;
+}
+
+async function collectPhoneRehomeState(supabase, last9, targetCenterId, homes) {
+  const extraCenterIds = [
+    ...new Set((homes || []).map((home) => home.centerId).filter(Boolean)),
+  ];
+  const table = await loadPhoneThreads(supabase, last9);
+  let settingsLists = new Map();
+  let settingsById = new Map();
+  try {
+    ({ lists: settingsLists, settingsById } = await loadCenterConversationLists(
+      supabase,
+      { last9, targetCenterId, extraCenterIds },
+    ));
+  } catch (error) {
+    if (table.failed) {
+      throw error;
+    }
+  }
+  const tableCenters = new Set();
+  const lists = new Map();
+  let versions = new Map();
+
+  if (!table.failed) {
+    const fromTable = listsFromPhoneRows(table.rows, targetCenterId);
+    versions = fromTable.versions;
+    for (const [centerId, conversations] of fromTable.lists) {
+      lists.set(centerId, conversations);
+    }
+  }
+
+  for (const [centerId, conversations] of settingsLists) {
+    const tableMode = !table.failed && (await readsFromTable(supabase, centerId));
+    if (tableMode) {
+      tableCenters.add(centerId);
+      if (!lists.has(centerId)) {
+        lists.set(centerId, []);
+      }
+      continue;
+    }
+    const fromSettings = phoneConversations(conversations, last9);
+    lists.set(
+      centerId,
+      mergeSeyaConversationLists(lists.get(centerId) || [], fromSettings),
+    );
+  }
+
+  if (!lists.has(targetCenterId)) {
+    lists.set(targetCenterId, []);
+  }
+  if (!table.failed && (await readsFromTable(supabase, targetCenterId))) {
+    tableCenters.add(targetCenterId);
+  }
+
+  return { lists, versions, settingsById, tableCenters, tableFailed: table.failed };
 }
 
 async function rehomePhoneThread(supabase, phone, targetCenterId) {
@@ -488,25 +689,47 @@ async function rehomePhoneThread(supabase, phone, targetCenterId) {
   if (last9.length < 9 || !targetCenterId) {
     return { moved: [] };
   }
-  // Seuls les centres où ce numéro apparaît (et le centre visé) peuvent être concernés par le déplacement.
-  const { lists, settingsById } = await loadCenterConversationLists(supabase, {
-    last9,
-    targetCenterId,
-  });
-  // Propriété réelle (client ou lead). Un fil qui vit dans un centre qui possède
-  // le numéro n'est jamais déplacé vers l'autre, même si la cible est forcée.
-  // Un fil orphelin (le centre où il est assis ne possède pas le numéro) peut
-  // encore rejoindre le centre qui, lui, possède le numéro.
   const homes = await loadPhoneHomes(supabase, phone);
   const ownership = new Map();
   for (const home of homes) {
     addHome(ownership, last9, home);
   }
-  const planned = planRehome(lists, ownership);
-  if (!planned.moved.length && !planned.updates.length) {
-    return planned;
+
+  let lastConflict = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const state = await collectPhoneRehomeState(
+      supabase,
+      last9,
+      targetCenterId,
+      homes,
+    );
+    const planned = planRehome(state.lists, ownership);
+    planned.updates = planned.updates.map((update) => ({
+      ...update,
+      conversations: phoneConversations(update.conversations, last9),
+    }));
+    if (!planned.moved.length && !planned.updates.length) {
+      return planned;
+    }
+    try {
+      if (state.tableFailed) {
+        return await applySettingsPhoneRehome(
+          supabase,
+          state.settingsById,
+          planned,
+          last9,
+        );
+      }
+      return await applyMixedPhoneRehome(supabase, last9, planned, state);
+    } catch (error) {
+      if (error?.conflict && attempt === 0) {
+        lastConflict = error;
+        continue;
+      }
+      throw error;
+    }
   }
-  return applyRehomeUpdates(supabase, settingsById, planned);
+  throw lastConflict || new Error("rehome_write_conflict");
 }
 
 module.exports = {

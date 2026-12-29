@@ -609,20 +609,6 @@ export default function SeyaCrmPage() {
 
     async function loadInbox() {
       try {
-        if (!openSettings) {
-          // Rangement des fils entre centres : lourd (toute la plateforme), jamais bloquant,
-          // au plus une fois par heure depuis ce navigateur.
-          const REHOME_KEY = "bookea-seya-rehome-at";
-          const lastRehome = Number(window.localStorage.getItem(REHOME_KEY) || 0);
-          if (Date.now() - lastRehome > 60 * 60 * 1000) {
-            window.localStorage.setItem(REHOME_KEY, String(Date.now()));
-            void fetch("/api/seya/rehome", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: "{}",
-            }).catch(() => null);
-          }
-        }
         const seya = await loadSeyaAgentSettings({
           includeConversations: false,
           centerId: savedCenterId || undefined,
