@@ -843,6 +843,11 @@ let notificationsCache: {
   items: CenterNotification[];
 } | null = null;
 
+let notificationsInflight: {
+  centerId: string;
+  promise: Promise<CenterNotification[]>;
+} | null = null;
+
 function invalidateNotificationsCache() {
   notificationsCache = null;
 }
@@ -869,11 +874,15 @@ function bookingsForCenter(centerName: string) {
   return readPublicBookings();
 }
 
-export async function loadCenterNotifications(): Promise<CenterNotification[]> {
+export async function loadCenterNotifications(options?: {
+  fresh?: boolean;
+}): Promise<CenterNotification[]> {
   const context = await resolveNotificationContext();
   const state = readNotificationState(context.centerId);
+  const fresh = options?.fresh === true;
 
   if (
+    !fresh &&
     notificationsCache &&
     notificationsCache.centerId === context.centerId &&
     Date.now() - notificationsCache.at < 8_000
@@ -881,6 +890,46 @@ export async function loadCenterNotifications(): Promise<CenterNotification[]> {
     return applyReadState(notificationsCache.items, state);
   }
 
+  if (
+    notificationsInflight &&
+    notificationsInflight.centerId === context.centerId
+  ) {
+    const items = await notificationsInflight.promise;
+    if (!fresh) {
+      return applyReadState(items, readNotificationState(context.centerId));
+    }
+    if (
+      notificationsInflight &&
+      notificationsInflight.centerId === context.centerId
+    ) {
+      const nextItems = await notificationsInflight.promise;
+      return applyReadState(nextItems, readNotificationState(context.centerId));
+    }
+  }
+
+  const promise = loadCenterNotificationsFresh(
+    context,
+    readNotificationState(context.centerId),
+  );
+  notificationsInflight = { centerId: context.centerId, promise };
+
+  try {
+    return await promise;
+  } finally {
+    if (notificationsInflight?.promise === promise) {
+      notificationsInflight = null;
+    }
+  }
+}
+
+async function loadCenterNotificationsFresh(
+  context: {
+    centerId: string;
+    centerName: string;
+    centerSlug: string;
+  },
+  state: NotificationState,
+): Promise<CenterNotification[]> {
   const [
     leadsResult,
     appointmentsResult,

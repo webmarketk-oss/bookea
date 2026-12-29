@@ -53,14 +53,46 @@ export function NotificationsBell({
     right?: number;
   } | null>(null);
 
-  const refresh = useCallback(async () => {
+  const refreshInflight = useRef<Promise<void> | null>(null);
+  const refreshQueued = useRef(false);
+  const refreshQueuedFresh = useRef(false);
+
+  const refresh = useCallback(async (options?: { fresh?: boolean }) => {
+    if (refreshInflight.current) {
+      refreshQueued.current = true;
+      if (options?.fresh) {
+        refreshQueuedFresh.current = true;
+      }
+      await refreshInflight.current;
+      return;
+    }
+
+    const fresh = options?.fresh === true;
+    const run = (async () => {
+      try {
+        const next = await loadCenterNotifications(fresh ? { fresh: true } : undefined);
+        setItems(next);
+      } catch {
+        // Keep the last list: a failed reload must not empty the bell.
+      } finally {
+        setReady(true);
+      }
+    })();
+
+    refreshInflight.current = run;
+
     try {
-      const next = await loadCenterNotifications();
-      setItems(next);
-    } catch {
-      // Keep the last list: a failed reload must not empty the bell.
+      await run;
     } finally {
-      setReady(true);
+      if (refreshInflight.current === run) {
+        refreshInflight.current = null;
+      }
+      if (refreshQueued.current) {
+        const queuedFresh = refreshQueuedFresh.current;
+        refreshQueued.current = false;
+        refreshQueuedFresh.current = false;
+        void refresh(queuedFresh ? { fresh: true } : undefined);
+      }
     }
   }, []);
 
@@ -71,7 +103,7 @@ export function NotificationsBell({
   useEffect(() => {
     void refresh();
     const unsubscribe = subscribeCenterNotificationSources(() => {
-      void refresh();
+      void refresh({ fresh: true });
     });
     const timer = window.setInterval(() => {
       void refresh();
@@ -90,7 +122,7 @@ export function NotificationsBell({
 
     let cancelled = false;
     void (async () => {
-      await refresh();
+      await refresh({ fresh: true });
       if (cancelled) {
         return;
       }

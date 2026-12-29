@@ -18,6 +18,7 @@ import {
 } from "@/lib/center-categories";
 import { explicitCenterHours, type CenterDayHours } from "@/lib/center-hours";
 import { createClient } from "@/lib/supabase";
+import { centerSettingsWritePlan } from "@/lib/center-settings-write";
 
 export {
   defaultProductCategories,
@@ -531,7 +532,9 @@ export async function loadPublicCenterProfile() {
     const remote = storedSettingsFromCenterRow(data as CenterProfileRow);
     const hasRemotePublic = hasStoredPublicSettings(data.settings);
     const merged = mergeLocalAndRemote(local, remote, hasRemotePublic);
-    writeCenterSettingsSafe(merged, true, context.centerId);
+    // Une lecture met à jour le cache local. Elle n'est pas une modification
+    // de réglages et ne doit donc jamais émettre bookea-center-settings-updated.
+    writeCenterSettingsSafe(merged, false, context.centerId);
 
     return { centerId: context.centerId, settings: merged };
   } catch {
@@ -791,8 +794,14 @@ function writeCenterSettingsSafe(
   }
 
   const id = centerId ?? readActiveCenterId();
-  const merged = { ...(readCenterSettings(id) ?? {}), ...nextSettings };
+  const previous = readCenterSettings(id);
+  const merged = { ...(previous ?? {}), ...nextSettings };
   const key = settingsStorageKey(id);
+  const plan = centerSettingsWritePlan(previous, merged, emit);
+
+  if (!plan.write) {
+    return;
+  }
 
   try {
     window.localStorage.setItem(key, JSON.stringify(merged));
@@ -810,7 +819,7 @@ function writeCenterSettingsSafe(
     }
   }
 
-  if (emit) {
+  if (plan.emit) {
     window.dispatchEvent(new Event("bookea-center-settings-updated"));
   }
 }
