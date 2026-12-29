@@ -5,6 +5,7 @@ const {
   clearConversationSourceCache,
   latestThreadForPhone,
   loadCenterHead,
+  loadCenterThread,
   removeMovedThreads,
   withConversationSource,
 } = require("./conversation-source");
@@ -68,6 +69,8 @@ const tableRows = [
   {
     center_id: VICHY,
     phone_last9: "622222222",
+    conversation_key: "phone:622222222",
+    updated_at: "2026-10-19T10:00:00.000Z",
     last_activity_at: "2026-10-19T10:00:00.000Z",
     data: { phone: "0622222222", messages: [{ author: "lead", text: "Bonjour" }] },
   },
@@ -125,6 +128,15 @@ test("la fiche allégée est désactivée : la lecture complète reste le chemin
   );
   assert.equal(head, null);
   assert.equal(called, false);
+});
+
+test("un changement de statut ne lit que le fil du prospect", async () => {
+  const supabase = fakeSupabase({ modes: { [VICHY]: "table" }, rows: tableRows });
+  const loaded = await loadCenterThread(supabase, VICHY, { phone: "0622222222" });
+  assert.equal(loaded.failed, false);
+  assert.equal(loaded.key, "phone:622222222");
+  assert.equal(loaded.updatedAt, "2026-10-19T10:00:00.000Z");
+  assert.equal(loaded.conversation.phone, "0622222222");
 });
 
 test("conversation déplacée : sa copie est retirée du centre d'origine seulement", async () => {

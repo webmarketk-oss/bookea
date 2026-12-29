@@ -11,7 +11,7 @@ describe("fiche client fictive", () => {
     const block = crm.slice(start, end);
     assert.equal(block.includes(".delete("), false);
     assert.match(block, /ensureClientForConvertedLead/);
-    assert.match(block, /clientLeadStatuses\.includes\(status\)/);
+    assert.match(block, /clientLeadStatuses\.includes\(liveStatus\)/);
   });
 
   it("une fiche convertie reste visible après correction du statut", () => {

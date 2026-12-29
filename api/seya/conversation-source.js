@@ -229,7 +229,7 @@ async function loadCenterThread(supabase, centerId, { leadId, phone } = {}) {
     if (phoneKey.length >= 9) {
       const { data, error } = await supabase
         .from(TABLE)
-        .select("data")
+        .select("conversation_key,updated_at,data")
         .eq("center_id", String(centerId))
         .eq("phone_last9", phoneKey)
         .order("last_activity_at", { ascending: false, nullsFirst: false })
@@ -242,7 +242,7 @@ async function loadCenterThread(supabase, centerId, { leadId, phone } = {}) {
     if (!row && leadId) {
       const { data, error } = await supabase
         .from(TABLE)
-        .select("data")
+        .select("conversation_key,updated_at,data")
         .eq("center_id", String(centerId))
         .eq("lead_id", String(leadId))
         .order("last_activity_at", { ascending: false, nullsFirst: false })
@@ -257,6 +257,8 @@ async function loadCenterThread(supabase, centerId, { leadId, phone } = {}) {
     }
     return {
       failed: false,
+      key: String(row.conversation_key || ""),
+      updatedAt: String(row.updated_at || ""),
       conversation: { ...asRecord(row.data), centerId: String(centerId) },
     };
   } catch {

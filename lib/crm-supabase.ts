@@ -42,8 +42,8 @@ import {
   parseDepositTracked,
   type DepositReminderIndex,
 } from "@/lib/crm-deposit";
+import { decideCrmStatusWrite } from "@/lib/crm-status-write";
 import {
-  closeSeyaThreadsForBookedLead,
   closeSeyaThreadsForCrmStatus,
   enqueueSeyaSync,
 } from "@/lib/seya-close-booking";
@@ -1394,54 +1394,134 @@ async function writeCrmLeadStatus(
   status: LeadStatus,
 ) {
   const supabase = createClient();
-  const centerId = await getLeadCenterId(supabase, lead.id);
-  const nextReminder = reminderDateAfterStatusChange(
-    lead.reminderDate,
-    lead.reminderDate,
-  );
-  const consumedDueReminder = isReminderDueOn(lead.reminderDate) && !nextReminder;
-
-  await updateLeadFields(
-    supabase,
-    lead.id,
-    {
-      status,
-      updated_at: new Date().toISOString(),
-      ...(consumedDueReminder ? { recall_date: null, recall_time: null } : {}),
-    },
-    { requireRow: true },
-  );
-
-  await insertLeadEvent(supabase, centerId, lead.id, {
-    event_type: "status",
-    from_value: lead.status,
-    to_value: status,
-    note: statusChangeNote(lead.commercial, lead.status, status),
+  const { data: stored, error: storedError } = await supabase
+    .from("leads")
+    .select("center_id,status,updated_at,recall_date")
+    .eq("id", lead.id)
+    .single();
+  if (storedError) {
+    throw new Error(storedError.message);
+  }
+  const centerId = String(stored.center_id || "");
+  const storedStatus = String(stored.status || "");
+  const decision = decideCrmStatusWrite({
+    snapshotStatus: lead.status,
+    storedStatus,
+    requestedStatus: status,
   });
-
-  await ensureAcompteSuiviEvent(supabase, centerId, lead, status);
-
-  if (clientLeadStatuses.includes(status)) {
-    await ensureClientForConvertedLead(supabase, centerId, lead.id, lead);
+  if (decision === "stale") {
+    await closeSeyaThreadsForCrmStatus(
+      supabase,
+      centerId,
+      { leadId: lead.id, phone: lead.phone },
+      storedStatus,
+      toDateOnlyIso(stored.recall_date) || null,
+    );
+    throw new Error(
+      "Le statut a déjà été modifié. Rechargez la fiche avant de réessayer.",
+    );
   }
 
-  if (status === "RDV pris" || status === "RDV confirmé") {
-    await closeSeyaThreadsForBookedLead(supabase, centerId, {
-      leadId: lead.id,
-      phone: lead.phone,
+  const reminderSource = stored.recall_date || lead.reminderDate;
+  const nextReminder = reminderDateAfterStatusChange(
+    reminderSource,
+    reminderSource,
+  );
+  const consumedDueReminder = isReminderDueOn(reminderSource) && !nextReminder;
+
+  if (decision === "write") {
+    const now = new Date().toISOString();
+    const payload = {
       status,
+      updated_at: now,
+      ...(consumedDueReminder ? { recall_date: null, recall_time: null } : {}),
+    };
+    const writeStatus = async (body: Record<string, unknown>) =>
+      supabase
+        .from("leads")
+        .update(body)
+        .eq("id", lead.id)
+        .eq("center_id", centerId)
+        .eq("updated_at", stored.updated_at)
+        .select("id,status,updated_at,recall_date");
+    let { data: written, error: writeError } = await writeStatus(
+      recallTimeSupported ? payload : withoutRecallTime(payload),
+    );
+    if (writeError && missingRecallTime(writeError.message) && "recall_time" in payload) {
+      recallTimeSupported = false;
+      ({ data: written, error: writeError } = await writeStatus(withoutRecallTime(payload)));
+    }
+    if (writeError) {
+      throw new Error(writeError.message);
+    }
+    if (!written?.length) {
+      const { data: latest, error: latestError } = await supabase
+        .from("leads")
+        .select("status,recall_date")
+        .eq("id", lead.id)
+        .eq("center_id", centerId)
+        .single();
+      if (latestError) {
+        throw new Error(latestError.message);
+      }
+      if (String(latest.status || "") !== status) {
+        await closeSeyaThreadsForCrmStatus(
+          supabase,
+          centerId,
+          { leadId: lead.id, phone: lead.phone },
+          String(latest.status || storedStatus),
+          toDateOnlyIso(latest.recall_date) || null,
+        );
+        throw new Error(
+          "Le statut a déjà été modifié. Rechargez la fiche avant de réessayer.",
+        );
+      }
+    } else {
+      await insertLeadEvent(supabase, centerId, lead.id, {
+        event_type: "status",
+        from_value: storedStatus,
+        to_value: status,
+        note: statusChangeNote(lead.commercial, storedStatus, status),
+      });
+    }
+  }
+
+  const { data: latestLead, error: latestLeadError } = await supabase
+    .from("leads")
+    .select("status,recall_date")
+    .eq("id", lead.id)
+    .eq("center_id", centerId)
+    .single();
+  if (latestLeadError) {
+    throw new Error(latestLeadError.message);
+  }
+  const liveStatus = normalizeLeadStatus(String(latestLead.status || status));
+  const liveReminder = consumedDueReminder && liveStatus === status
+    ? null
+    : toDateOnlyIso(latestLead.recall_date) || null;
+
+  await ensureAcompteSuiviEvent(supabase, centerId, lead, liveStatus);
+
+  if (clientLeadStatuses.includes(liveStatus)) {
+    await ensureClientForConvertedLead(supabase, centerId, lead.id, {
+      ...lead,
+      status: liveStatus,
     });
   }
+
   await closeSeyaThreadsForCrmStatus(
     supabase,
     centerId,
     { leadId: lead.id, phone: lead.phone },
-    status,
-    consumedDueReminder ? null : toDateOnlyIso(lead.reminderDate) || null,
+    liveStatus,
+    liveReminder,
   );
   if (
-    status !== lead.status &&
-    (status === "Annulation" || status === "No show" || status === "RDV pris" || status === "RDV confirmé")
+    decision === "write" &&
+    (liveStatus === "Annulation" ||
+      liveStatus === "No show" ||
+      liveStatus === "RDV pris" ||
+      liveStatus === "RDV confirmé")
   ) {
     enqueueSeyaSync(centerId, "automation", () =>
       requestSeyaAutomation(supabase, { centerId, leadId: lead.id }),
@@ -2251,7 +2331,7 @@ async function writeCrmLeadDetails(lead: Lead, input: NewCrmLeadInput) {
   const centerId = await getLeadCenterId(supabase, lead.id);
   const { data: currentLead, error: leadError } = await supabase
     .from("leads")
-    .select("client_id")
+    .select("client_id,status,updated_at")
     .eq("id", lead.id)
     .single();
 
@@ -2296,7 +2376,18 @@ async function writeCrmLeadDetails(lead: Lead, input: NewCrmLeadInput) {
 
   const now = new Date().toISOString();
   const nextStatus = normalizeLeadStatus(input.status);
-  const statusChanged = nextStatus !== lead.status;
+  const storedStatus = String(currentLead.status || lead.status);
+  const statusDecision = decideCrmStatusWrite({
+    snapshotStatus: lead.status,
+    storedStatus,
+    requestedStatus: nextStatus,
+  });
+  if (statusDecision === "stale") {
+    throw new Error(
+      "Le statut a déjà été modifié. Rechargez la fiche avant de réessayer.",
+    );
+  }
+  const statusChanged = statusDecision === "write";
   const nextReminder = statusChanged
     ? reminderDateAfterStatusChange(lead.reminderDate, input.reminderDate)
     : input.reminderDate;
@@ -2332,12 +2423,12 @@ async function writeCrmLeadDetails(lead: Lead, input: NewCrmLeadInput) {
     await persistLeadCommercial(supabase, centerId, lead.id, nextCommercial);
   }
 
-  if (nextStatus !== lead.status) {
+  if (statusChanged) {
     await insertLeadEvent(supabase, centerId, lead.id, {
       event_type: "status",
-      from_value: lead.status,
+      from_value: storedStatus,
       to_value: nextStatus,
-      note: statusChangeNote(nextCommercial, lead.status, nextStatus),
+      note: statusChangeNote(nextCommercial, storedStatus, nextStatus),
     });
 
     await ensureAcompteSuiviEvent(supabase, centerId, lead, nextStatus);
@@ -2350,13 +2441,6 @@ async function writeCrmLeadDetails(lead: Lead, input: NewCrmLeadInput) {
       });
     }
 
-    if (nextStatus === "RDV pris" || nextStatus === "RDV confirmé") {
-      await closeSeyaThreadsForBookedLead(supabase, centerId, {
-        leadId: lead.id,
-        phone: input.phone || lead.phone,
-        status: nextStatus,
-      });
-    }
   }
   if (
     statusChanged ||
