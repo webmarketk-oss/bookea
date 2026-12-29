@@ -12,6 +12,7 @@ const whatsapp = require("./whatsapp");
 function conversationStore(message) {
   const row = {
     id: "row-1",
+    updated_at: "2026-12-01T10:00:00.000Z",
     data: {
       phone: "33600000000",
       messages: [message],
@@ -48,9 +49,15 @@ function conversationStore(message) {
         then(resolve) {
           if (state.action === "update") {
             row.data = state.payload.data;
+            if (state.payload.updated_at) {
+              row.updated_at = state.payload.updated_at;
+            }
             return Promise.resolve({ data: [{ id: row.id }], error: null }).then(resolve);
           }
-          return Promise.resolve({ data: [{ id: row.id, data: row.data }], error: null }).then(resolve);
+          return Promise.resolve({
+            data: [{ id: row.id, data: row.data, updated_at: row.updated_at }],
+            error: null,
+          }).then(resolve);
         },
       };
       return chain;
@@ -70,6 +77,7 @@ test("un accusé Meta met à jour le message déjà accepté, sans redescendre u
   ]);
   assert.equal(delivered[0].updated, true);
   assert.equal(store.row.data.messages[0].delivery, "delivered");
+  assert.notEqual(store.row.updated_at, "2026-12-01T10:00:00.000Z");
 
   const older = await whatsapp.applyDeliveryReceipts(store, [
     { id: "wamid.test", status: "sent", timestamp: "1765990000", recipientId: "33600000000" },

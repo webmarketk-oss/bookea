@@ -639,7 +639,7 @@ async function applyOneDelivery(supabase, status) {
   }
   let query = supabase
     .from("seya_conversations")
-    .select("id,data")
+    .select("id,data,updated_at")
     .eq("phone_last9", phoneKey)
     .order("last_activity_at", { ascending: false })
     .limit(1);
@@ -663,11 +663,19 @@ async function applyOneDelivery(supabase, status) {
     delivery: next,
     deliveryAt: deliveryStamp(status.timestamp),
   };
-  const saved = await supabase
+  const previous = row.updated_at ? String(row.updated_at) : "";
+  const { nextConversationUpdatedAt } = require("./conversation-mirror");
+  let write = supabase
     .from("seya_conversations")
-    .update({ data: { ...conversation, messages: patched } })
-    .eq("id", row.id)
-    .select("id");
+    .update({
+      data: { ...conversation, messages: patched },
+      updated_at: nextConversationUpdatedAt(previous),
+    })
+    .eq("id", row.id);
+  if (previous) {
+    write = write.eq("updated_at", previous);
+  }
+  const saved = typeof write?.select === "function" ? await write.select("id") : await write;
   return { updated: !saved?.error && Array.isArray(saved?.data) && saved.data.length > 0, delivery: next };
 }
 

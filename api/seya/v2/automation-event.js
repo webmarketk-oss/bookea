@@ -6,7 +6,7 @@
  */
 const { timezoneForCenter } = require("../../../lib/center-timezone");
 const { scheduleColumns } = require("../due-schedule");
-const { mirrorConversationKey } = require("../conversation-mirror");
+const { mirrorConversationKey, nextConversationUpdatedAt } = require("../conversation-mirror");
 const { serviceAllowed } = require("./automation-services");
 const { confirmationDueAt, secondReminderDueAt } = require("./confirmation");
 const { moduleAllowed } = require("./modules");
@@ -476,7 +476,7 @@ async function loadConversation(supabase, centerId, leadId, phone) {
   if (leadId) {
     const { data, error } = await supabase
       .from("seya_conversations")
-      .select("id,center_id,conversation_key,lead_id,data")
+      .select("id,center_id,conversation_key,lead_id,data,updated_at")
       .eq("center_id", centerId)
       .eq("lead_id", leadId)
       .limit(5);
@@ -488,7 +488,7 @@ async function loadConversation(supabase, centerId, leadId, phone) {
   if (last9.length >= 9) {
     const { data, error } = await supabase
       .from("seya_conversations")
-      .select("id,center_id,conversation_key,lead_id,data")
+      .select("id,center_id,conversation_key,lead_id,data,updated_at")
       .eq("center_id", centerId)
       .eq("phone_last9", last9)
       .limit(5);
@@ -509,15 +509,29 @@ async function saveConversation(supabase, centerId, lead, conversation, plan, st
   if (!key) {
     return next;
   }
+  const previous = stored?.updated_at ? String(stored.updated_at) : "";
   const row = {
     center_id: centerId,
     conversation_key: key,
     lead_id: String(next.leadId || "").trim() || null,
     phone_last9: String(next.phone || "").replace(/\D/g, "").slice(-9) || null,
     data: next,
-    updated_at: new Date().toISOString(),
+    updated_at: nextConversationUpdatedAt(previous),
     ...scheduleColumns(next, new Date(), {}),
   };
+  if (previous) {
+    const saved = await supabase
+      .from("seya_conversations")
+      .update(row)
+      .eq("center_id", centerId)
+      .eq("conversation_key", key)
+      .eq("updated_at", previous)
+      .select("id");
+    if (saved?.error || !Array.isArray(saved?.data) || saved.data.length === 0) {
+      return conversation;
+    }
+    return next;
+  }
   await supabase.from("seya_conversations").upsert(row, { onConflict: "center_id,conversation_key" });
   return next;
 }

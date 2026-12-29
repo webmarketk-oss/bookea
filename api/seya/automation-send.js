@@ -1,4 +1,4 @@
-const { mirrorConversationKey } = require("./conversation-mirror");
+const { mirrorConversationKey, nextConversationUpdatedAt } = require("./conversation-mirror");
 const { prepareAutomationSend } = require("./v2/automation-event");
 const { timezoneForCenter } = require("../../lib/center-timezone");
 
@@ -95,12 +95,27 @@ async function deliverDueAutomations(supabase, center, conversations, now = new 
     const key = next.conversationKey || mirrorConversationKey(next);
     delete next.conversationKey;
     if (key) {
-      const { error } = await supabase
+      const current = await supabase
         .from("seya_conversations")
-        .update({ data: next })
+        .select("updated_at")
+        .eq("center_id", center.id)
+        .eq("conversation_key", key)
+        .maybeSingle();
+      if (current?.error) {
+        continue;
+      }
+      const previous = current?.data?.updated_at ? String(current.data.updated_at) : "";
+      let write = supabase
+        .from("seya_conversations")
+        .update({ data: next, updated_at: nextConversationUpdatedAt(previous) })
         .eq("center_id", center.id)
         .eq("conversation_key", key);
-      if (error) {
+      if (previous) {
+        write = write.eq("updated_at", previous);
+      }
+      const saved =
+        typeof write?.select === "function" ? await write.select("id") : await write;
+      if (saved?.error || (previous && Array.isArray(saved?.data) && saved.data.length === 0)) {
         continue;
       }
     }

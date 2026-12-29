@@ -550,6 +550,10 @@ function fakeDb(tables) {
             writes.push({ table, payload, filters: updateFilters.slice() });
             resolve({ error: null });
           },
+          select() {
+            writes.push({ table, payload, filters: updateFilters.slice() });
+            return Promise.resolve({ data: [{ id: "row" }], error: null });
+          },
         };
         return updated;
       },

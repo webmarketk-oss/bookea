@@ -7,8 +7,10 @@ const {
   mirrorConversationChanges,
   mirrorConversationKey,
   resetMirrorAvailability,
+  nextConversationUpdatedAt,
   toMirrorRow,
   uniqueRows,
+  writeConversationRows,
 } = require("./conversation-mirror");
 const { mutateCenterSettings } = require("./settings-write");
 
@@ -83,6 +85,40 @@ test("ligne copiée : centre imposé, champs de recherche remplis, données comp
   assert.equal(row.last_activity_at, "2026-10-19T08:00:00.000Z");
   assert.equal(row.data.centerId, LAXOU);
   assert.equal(row.data._seya, undefined);
+  assert.equal(Boolean(row.updated_at), true);
+});
+
+test("une écriture de message avance toujours la version, même dans la même milliseconde", () => {
+  const previous = "2099-01-01T00:00:00.000Z";
+  const next = nextConversationUpdatedAt(previous);
+  assert.equal(Date.parse(next) > Date.parse(previous), true);
+});
+
+test("l'écriture d'un fil déjà connu pose une version plus récente que celle lue", async () => {
+  const previous = "2026-10-19T10:00:00.000Z";
+  let written = null;
+  const supabase = {
+    from() {
+      return {
+        update(payload) {
+          written = payload;
+          const chain = {
+            eq() { return chain; },
+            select: async () => ({ data: [{ id: "row" }], error: null }),
+          };
+          return chain;
+        },
+      };
+    },
+  };
+  const wrote = await writeConversationRows(
+    supabase,
+    LAXOU,
+    new Map([["phone:672675888", previous]]),
+    [conversation()],
+  );
+  assert.equal(wrote.ok, true);
+  assert.equal(Date.parse(written.updated_at) > Date.parse(previous), true);
 });
 
 test("seules les conversations modifiées sont recopiées, jamais celles d'un autre centre", () => {

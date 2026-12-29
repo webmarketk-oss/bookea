@@ -57,7 +57,15 @@ function validTimestamp(value) {
   return Number.isFinite(at) ? new Date(at).toISOString() : null;
 }
 
-function toMirrorRow(centerId, item) {
+/** Version strictement plus récente que celle lue, même si deux écritures tombent dans la même milliseconde. */
+function nextConversationUpdatedAt(previous) {
+  const prev = Date.parse(String(previous || ""));
+  const now = Date.now();
+  const ms = Number.isFinite(prev) ? Math.max(now, prev + 1) : now;
+  return new Date(ms).toISOString();
+}
+
+function toMirrorRow(centerId, item, previousUpdatedAt) {
   const data = { ...persistableConversation(item), centerId: String(centerId) };
   const phone = last9Phone(data.phone);
   return {
@@ -71,7 +79,7 @@ function toMirrorRow(centerId, item) {
     message_count: asList(data.messages).length,
     last_activity_at: validTimestamp(lastActivityAt(data)),
     data,
-    updated_at: new Date().toISOString(),
+    updated_at: nextConversationUpdatedAt(previousUpdatedAt),
   };
 }
 
@@ -169,7 +177,8 @@ function isMissingScheduleColumn(error) {
 async function writeConversationRows(supabase, centerId, versions, changed, options = {}) {
   const decorate = typeof options.decorate === "function" ? options.decorate : null;
   const built = changed.map((item) => {
-    const row = toMirrorRow(centerId, item);
+    const key = mirrorConversationKey(item);
+    const row = toMirrorRow(centerId, item, versions.get(key));
     if (!decorate) {
       return row;
     }
@@ -318,6 +327,7 @@ module.exports = {
   changedConversations,
   mirrorConversationChanges,
   mirrorConversationKey,
+  nextConversationUpdatedAt,
   resetMirrorAvailability,
   toMirrorRow,
   uniqueRows,

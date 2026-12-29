@@ -451,6 +451,61 @@ test("message simultané pendant le rattachement : aucun message n'est perdu", a
   );
 });
 
+test("message simultané dans le fil destinataire : la version avancée empêche l'écrasement", async () => {
+  const source = thread(gaillard);
+  const destConversation = thread(clermont, {
+    messages: [{ author: "seya", text: "Déjà au destinataire", at: "2026-10-01T09:00:00.000Z" }],
+  });
+  let injected = false;
+  const db = createTableDb({
+    rows: [sourceRow(gaillard, source), sourceRow(clermont, destConversation)],
+    owners: [{ id: "cli-clermont", center_id: clermont, phone, updated_at: "2026-10-01T09:00:00.000Z" }],
+    mutateDuringWrite(rows) {
+      if (injected) {
+        return;
+      }
+      injected = true;
+      const row = rows.find((item) => item.center_id === clermont);
+      if (row) {
+        row.updated_at = "2026-12-01T10:08:00.000Z";
+        row.data = {
+          ...row.data,
+          messages: [
+            ...row.data.messages,
+            {
+              author: "lead",
+              text: "Message arrivé dans le fil destinataire",
+              at: "2026-12-01T10:08:00.000Z",
+            },
+          ],
+        };
+      }
+    },
+  });
+  await rehomePhoneThread(db, phone, clermont);
+  const dest = db.tableRows.find((row) => row.center_id === clermont);
+  assert.equal(
+    dest.data.messages.some((item) => item.text === "Message arrivé dans le fil destinataire"),
+    true,
+  );
+  assert.equal(dest.data.messages.some((item) => item.text === "Message center-gaillard"), true);
+  assert.equal(db.tableRows.some((row) => row.center_id === gaillard), false);
+});
+
+test("les écritures de messages actualisent la version du fil", () => {
+  const files = [
+    "conversation-mirror.js",
+    "automation-send.js",
+    "whatsapp.js",
+    "v2/automation-event.js",
+  ];
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(__dirname, file), "utf8");
+    assert.match(source, /updated_at/);
+    assert.match(source, /nextConversationUpdatedAt/);
+  }
+});
+
 test("un membre d'un centre ne peut pas lancer le rattachement d'un autre établissement", async () => {
   let called = false;
   const handler = createRehomeHandler({
