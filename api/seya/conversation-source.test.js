@@ -39,6 +39,14 @@ function fakeSupabase({ modes = {}, rows = [], failTable = false } = {}) {
             return query;
           },
           order: () => query,
+          then(resolve, reject) {
+            return Promise.resolve({
+              data: rows.filter((row) =>
+                Object.entries(filters).every(([key, value]) => row[key] === value),
+              ),
+              error: null,
+            }).then(resolve, reject);
+          },
           limit: async () =>
             failTable
               ? { data: null, error: { message: "boom" } }
@@ -48,14 +56,24 @@ function fakeSupabase({ modes = {}, rows = [], failTable = false } = {}) {
                   ),
                   error: null,
                 },
-          delete: () => ({
-            eq: (_c1, centerId) => ({
-              eq: async (_c2, phone) => {
-                calls.deletes.push({ centerId, phone });
-                return { error: null };
+          delete: () => {
+            const filters = {};
+            const query = {
+              eq: (column, value) => {
+                filters[column] = value;
+                return query;
               },
-            }),
-          }),
+              select: async () => {
+                calls.deletes.push({
+                  centerId: filters.center_id,
+                  phone: filters.phone_last9,
+                  updatedAt: filters.updated_at,
+                });
+                return { data: [{ id: "row" }], error: null };
+              },
+            };
+            return query;
+          },
         };
         return query;
       }
@@ -142,9 +160,32 @@ test("un changement de statut ne lit que le fil du prospect", async () => {
 test("conversation déplacée : sa copie est retirée du centre d'origine seulement", async () => {
   const supabase = fakeSupabase();
   await removeMovedThreads(supabase, [
-    { phone: "622222222", from: GAP, to: VICHY },
-    { phone: "6222", from: GAP, to: VICHY },
-    { phone: "633333333", from: VICHY, to: VICHY },
+    { phone: "622222222", from: GAP, to: VICHY, updatedAt: "2026-10-19T10:00:00.000Z" },
+    { phone: "6222", from: GAP, to: VICHY, updatedAt: "2026-10-19T10:00:00.000Z" },
+    { phone: "633333333", from: VICHY, to: VICHY, updatedAt: "2026-10-19T10:00:00.000Z" },
   ]);
-  assert.deepEqual(supabase.calls.deletes, [{ centerId: GAP, phone: "622222222" }]);
+  assert.deepEqual(supabase.calls.deletes, [
+    { centerId: GAP, phone: "622222222", updatedAt: "2026-10-19T10:00:00.000Z" },
+  ]);
+});
+
+test("suppression source refusée si la version a changé", async () => {
+  const supabase = fakeSupabase();
+  supabase.from = (table) => {
+    if (table !== "seya_conversations") {
+      throw new Error(`table inattendue ${table}`);
+    }
+    const query = {
+      eq: () => query,
+      select: async () => ({ data: [], error: null }),
+    };
+    return { delete: () => query };
+  };
+  await assert.rejects(
+    () =>
+      removeMovedThreads(supabase, [
+        { phone: "622222222", from: GAP, to: VICHY, updatedAt: "2026-10-19T10:00:00.000Z" },
+      ]),
+    /rehome_write_conflict/,
+  );
 });

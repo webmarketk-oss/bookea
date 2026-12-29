@@ -236,6 +236,12 @@ async function latestThreadForPhone(supabase, last9) {
   }
 }
 
+function rehomeConflict() {
+  const error = new Error("rehome_write_conflict");
+  error.conflict = true;
+  return error;
+}
+
 /** Conversation déplacée vers un autre centre : sa copie ne doit plus apparaître dans le centre d'origine. */
 async function removeMovedThreads(supabase, moved) {
   for (const item of moved || []) {
@@ -243,17 +249,42 @@ async function removeMovedThreads(supabase, moved) {
     if (phone.length < 9 || !item?.from || item.from === item.to) {
       continue;
     }
+    const expected = String(item?.updatedAt || "").trim();
     try {
-      const { error } = await supabase
+      if (!expected) {
+        const existing = await supabase
+          .from(TABLE)
+          .select("updated_at")
+          .eq("center_id", String(item.from))
+          .eq("phone_last9", phone);
+        if (existing.error) {
+          console.error("[seya/source] moved thread cleanup", existing.error.message);
+          return false;
+        }
+        if (Array.isArray(existing.data) && existing.data.length) {
+          throw rehomeConflict();
+        }
+        continue;
+      }
+      const deleted = supabase
         .from(TABLE)
         .delete()
         .eq("center_id", String(item.from))
-        .eq("phone_last9", phone);
-      if (error) {
-        console.error("[seya/source] moved thread cleanup", error.message);
+        .eq("phone_last9", phone)
+        .eq("updated_at", expected);
+      const result =
+        typeof deleted?.select === "function" ? await deleted.select("id") : await deleted;
+      if (result?.error) {
+        console.error("[seya/source] moved thread cleanup", result.error.message);
         return false;
       }
+      if (!Array.isArray(result?.data) || result.data.length === 0) {
+        throw rehomeConflict();
+      }
     } catch (error) {
+      if (error?.conflict) {
+        throw error;
+      }
       console.error("[seya/source] moved thread cleanup", error instanceof Error ? error.message : error);
       return false;
     }

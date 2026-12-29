@@ -475,6 +475,127 @@ async function loadCenterConversationLists(
   return { lists, settingsById };
 }
 
+function mergeLivePhoneConversation(currentList, plannedList, last9, centerId) {
+  const live = phoneConversations(currentList, last9).map((item) => stampCenter(item, centerId));
+  const plannedPhone = phoneConversations(plannedList, last9).map((item) =>
+    stampCenter(item, centerId),
+  );
+  return mergeSeyaConversationLists(plannedPhone, live);
+}
+
+async function loadLiveSettingsPhone(supabase, centerId, last9) {
+  const { data, error } = await supabase
+    .from("centers")
+    .select("id,settings")
+    .or(`id.eq.${centerId}`);
+  if (error) {
+    throw new Error(error.message);
+  }
+  const row = (Array.isArray(data) ? data : []).find((item) => item.id === centerId);
+  const seya = asRecord(asRecord(row?.settings).seya);
+  return phoneConversations(seya.conversations, last9);
+}
+
+async function mergeLiveSettingsSourceIntoDest(
+  supabase,
+  last9,
+  fromCenterId,
+  toCenterId,
+  destIsTable,
+) {
+  const live = (await loadLiveSettingsPhone(supabase, fromCenterId, last9)).map((item) =>
+    stampCenter(item, toCenterId),
+  );
+  if (!live.length) {
+    return;
+  }
+  if (destIsTable) {
+    const latest = await loadPhoneThreads(supabase, last9);
+    if (latest.failed) {
+      throw new Error("rehome_source_reread_failed");
+    }
+    const dest = latest.rows.find((row) => row.centerId === toCenterId);
+    const merged = mergeSeyaConversationLists(
+      dest ? [stampCenter(dest.conversation, toCenterId)] : [],
+      live,
+    );
+    const versions = new Map();
+    if (dest?.key && dest.updatedAt) {
+      versions.set(dest.key, dest.updatedAt);
+    }
+    const wrote = await writeConversationRows(supabase, toCenterId, versions, merged);
+    if (wrote?.conflict) {
+      const error = new Error("rehome_write_conflict");
+      error.conflict = true;
+      throw error;
+    }
+    if (!wrote?.ok) {
+      throw new Error(wrote?.error?.message || "rehome_write_failed");
+    }
+    return;
+  }
+  await patchCenterSeya(supabase, toCenterId, (seya) => ({
+    ...seya,
+    conversations: mergePhoneConversations(
+      seya.conversations,
+      last9,
+      mergeLivePhoneConversation(seya.conversations, live, last9, toCenterId),
+    ),
+  }));
+}
+
+async function reconcileMovedTableThreads(supabase, last9, moved) {
+  const latest = await loadPhoneThreads(supabase, last9);
+  if (latest.failed) {
+    return;
+  }
+  for (const item of moved || []) {
+    const source = latest.rows.find((row) => row.centerId === item.from);
+    const settingsLive = (await loadLiveSettingsPhone(supabase, item.from, last9)).map(
+      (conversation) => stampCenter(conversation, item.to),
+    );
+    if (!source && !settingsLive.length) {
+      continue;
+    }
+    const dest = latest.rows.find((row) => row.centerId === item.to);
+    const merged = mergeSeyaConversationLists(
+      dest ? [stampCenter(dest.conversation, item.to)] : [],
+      [
+        ...(source ? [stampCenter(source.conversation, item.to)] : []),
+        ...settingsLive,
+      ],
+    );
+    const versions = new Map();
+    if (dest?.key && dest.updatedAt) {
+      versions.set(dest.key, dest.updatedAt);
+    }
+    const wrote = await writeConversationRows(supabase, item.to, versions, merged);
+    if (wrote?.conflict) {
+      const error = new Error("rehome_write_conflict");
+      error.conflict = true;
+      throw error;
+    }
+    if (!wrote?.ok) {
+      throw new Error(wrote?.error?.message || "rehome_write_failed");
+    }
+    const again = await loadPhoneThreads(supabase, last9);
+    if (again.failed) {
+      throw new Error("rehome_source_reread_failed");
+    }
+    const sourceAgain = again.rows.find((row) => row.centerId === item.from);
+    if (source && sourceAgain && sourceAgain.updatedAt !== source.updatedAt) {
+      const error = new Error("rehome_write_conflict");
+      error.conflict = true;
+      throw error;
+    }
+    if (sourceAgain?.updatedAt) {
+      item.updatedAt = sourceAgain.updatedAt;
+    } else if (source?.updatedAt) {
+      item.updatedAt = source.updatedAt;
+    }
+  }
+}
+
 async function applySettingsPhoneRehome(supabase, settingsById, planned, last9) {
   const destIds = new Set((planned.moved || []).map((item) => item.to).filter(Boolean));
   const ordered = [...planned.updates].sort((left, right) => {
@@ -488,15 +609,45 @@ async function applySettingsPhoneRehome(supabase, settingsById, planned, last9) 
     if (!stored) {
       continue;
     }
-    const next = mergePhoneConversations(
-      stored.seya.conversations,
-      last9,
-      update.conversations,
-    );
-    await patchCenterSeya(supabase, update.centerId, (seya) => ({
-      ...seya,
-      conversations: next,
-    }));
+    const movingAway = (planned.moved || []).some((item) => item.from === update.centerId);
+    let mergedFingerprint = "";
+    if (movingAway) {
+      for (const item of planned.moved.filter((entry) => entry.from === update.centerId)) {
+        await mergeLiveSettingsSourceIntoDest(
+          supabase,
+          last9,
+          update.centerId,
+          item.to,
+          false,
+        );
+      }
+      mergedFingerprint = phoneMessagesFingerprint(
+        await loadLiveSettingsPhone(supabase, update.centerId, last9),
+        last9,
+      );
+    }
+    await patchCenterSeya(supabase, update.centerId, (seya) => {
+      if (movingAway && phoneMessagesFingerprint(seya.conversations, last9) !== mergedFingerprint) {
+        const error = new Error("rehome_write_conflict");
+        error.conflict = true;
+        throw error;
+      }
+      return {
+        ...seya,
+        conversations: mergePhoneConversations(
+          seya.conversations,
+          last9,
+          movingAway
+            ? []
+            : mergeLivePhoneConversation(
+                seya.conversations,
+                update.conversations,
+                last9,
+                update.centerId,
+              ),
+        ),
+      };
+    });
     if (destIds.has(update.centerId)) {
       writtenDest.add(update.centerId);
     }
@@ -508,12 +659,25 @@ async function applySettingsPhoneRehome(supabase, settingsById, planned, last9) 
   }
   const moved = (planned.moved || []).filter((item) => writtenDest.has(item.to));
   if (moved.length) {
+    await reconcileMovedTableThreads(supabase, last9, moved);
     const cleaned = await removeMovedThreads(supabase, moved);
     if (cleaned === false) {
       throw new Error("rehome_source_cleanup_failed");
     }
   }
   return planned;
+}
+
+function phoneMessagesFingerprint(list, last9) {
+  return JSON.stringify(
+    phoneConversations(list, last9).flatMap((item) =>
+      (Array.isArray(item.messages) ? item.messages : []).map((message) => [
+        message?.author || "",
+        message?.text || "",
+        message?.at || "",
+      ]),
+    ),
+  );
 }
 
 async function rehomeMisplacedConversations() {
@@ -600,15 +764,45 @@ async function applyMixedPhoneRehome(
       if (!stored) {
         continue;
       }
-      const next = mergePhoneConversations(
-        stored.seya.conversations,
-        last9,
-        nextPhone,
-      );
-      await patchCenterSeya(supabase, update.centerId, (seya) => ({
-        ...seya,
-        conversations: next,
-      }));
+      const movingAway = (planned.moved || []).some((item) => item.from === update.centerId);
+      let mergedFingerprint = "";
+      if (movingAway) {
+        for (const item of planned.moved.filter((entry) => entry.from === update.centerId)) {
+          await mergeLiveSettingsSourceIntoDest(
+            supabase,
+            last9,
+            update.centerId,
+            item.to,
+            tableCenters.has(item.to),
+          );
+        }
+        mergedFingerprint = phoneMessagesFingerprint(
+          await loadLiveSettingsPhone(supabase, update.centerId, last9),
+          last9,
+        );
+      }
+      await patchCenterSeya(supabase, update.centerId, (seya) => {
+        if (movingAway && phoneMessagesFingerprint(seya.conversations, last9) !== mergedFingerprint) {
+          const error = new Error("rehome_write_conflict");
+          error.conflict = true;
+          throw error;
+        }
+        return {
+          ...seya,
+          conversations: mergePhoneConversations(
+            seya.conversations,
+            last9,
+            movingAway
+              ? []
+              : mergeLivePhoneConversation(
+                  seya.conversations,
+                  nextPhone,
+                  last9,
+                  update.centerId,
+                ),
+          ),
+        };
+      });
     }
     if (destIds.has(update.centerId)) {
       writtenDest.add(update.centerId);
@@ -621,6 +815,7 @@ async function applyMixedPhoneRehome(
   }
   const moved = (planned.moved || []).filter((item) => writtenDest.has(item.to));
   if (moved.length) {
+    await reconcileMovedTableThreads(supabase, last9, moved);
     const cleaned = await removeMovedThreads(supabase, moved);
     if (cleaned === false) {
       throw new Error("rehome_source_cleanup_failed");
@@ -696,7 +891,7 @@ async function rehomePhoneThread(supabase, phone, targetCenterId) {
   }
 
   let lastConflict = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const state = await collectPhoneRehomeState(
       supabase,
       last9,
@@ -722,7 +917,7 @@ async function rehomePhoneThread(supabase, phone, targetCenterId) {
       }
       return await applyMixedPhoneRehome(supabase, last9, planned, state);
     } catch (error) {
-      if (error?.conflict && attempt === 0) {
+      if (error?.conflict && attempt < 2) {
         lastConflict = error;
         continue;
       }

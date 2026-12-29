@@ -211,6 +211,14 @@ test("déplacer un fil ne remet pas les anciens réglages Seya du centre", async
             const result = Promise.resolve({ data: snapshot, error: null });
             return Object.assign(result, { or: () => result });
           }
+          if (table === "seya_conversations" || columns === "updated_at") {
+            const empty = Promise.resolve({ data: [], error: null });
+            const chain = {
+              eq() { return chain; },
+              then: empty.then.bind(empty),
+            };
+            return chain;
+          }
           return {
             eq: (_column, id) => ({
               maybeSingle: async () => ({
@@ -229,13 +237,15 @@ test("déplacer un fil ne remet pas les anciens réglages Seya du centre", async
           };
         },
         delete() {
-          return {
-            eq() {
-              return {
-                eq: async () => ({ error: null }),
-              };
+          const filters = {};
+          const query = {
+            eq(column, value) {
+              filters[column] = value;
+              return query;
             },
+            select: async () => ({ data: [{ id: "row" }], error: null }),
           };
+          return query;
         },
       };
     },
@@ -600,26 +610,26 @@ test("un fil table ne déplace que le numéro concerné et n'efface pas les autr
           },
           delete() {
             const deleteFilters = {};
-            return {
+            const deleteQuery = {
               eq(column, value) {
                 deleteFilters[column] = value;
-                return {
-                  eq: async (column2, value2) => {
-                    deleteFilters[column2] = value2;
-                    deletes.push({ ...deleteFilters });
-                    for (let index = tableRows.length - 1; index >= 0; index -= 1) {
-                      if (
-                        tableRows[index].center_id === deleteFilters.center_id &&
-                        tableRows[index].phone_last9 === deleteFilters.phone_last9
-                      ) {
-                        tableRows.splice(index, 1);
-                      }
-                    }
-                    return { error: null };
-                  },
-                };
+                return deleteQuery;
+              },
+              select: async () => {
+                const matched = tableRows.filter((row) =>
+                  Object.entries(deleteFilters).every(([key, value]) => row[key] === value),
+                );
+                deletes.push({ ...deleteFilters });
+                for (const row of matched) {
+                  const index = tableRows.indexOf(row);
+                  if (index >= 0) {
+                    tableRows.splice(index, 1);
+                  }
+                }
+                return { data: matched.map(() => ({ id: "row" })), error: null };
               },
             };
+            return deleteQuery;
           },
         };
         return query;
@@ -633,7 +643,9 @@ test("un fil table ne déplace que le numéro concerné et n'efface pas les autr
   assert.equal(planned.moved[0].from, gaillard);
   assert.equal(planned.moved[0].to, clermont);
   assert.equal(writes[0].centerId, clermont);
-  assert.deepEqual(deletes, [{ center_id: gaillard, phone_last9: "611223344" }]);
+  assert.equal(deletes[0].center_id, gaillard);
+  assert.equal(deletes[0].phone_last9, "611223344");
+  assert.equal(Boolean(deletes[0].updated_at), true);
   assert.equal(
     tableRows.some((row) => row.center_id === gaillard && row.phone_last9 === "699887766"),
     true,
