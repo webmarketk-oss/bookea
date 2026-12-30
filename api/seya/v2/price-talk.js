@@ -77,13 +77,14 @@ function askedZones(text) {
       found.push(label);
     }
   }
-  if (found.includes("demi-jambes") || found.includes("jambes entières") || found.includes("trois-quarts jambes")) {
-    return found.filter((item) => item !== "jambes");
+  let next = found;
+  if (next.includes("demi-jambes") || next.includes("jambes entières") || next.includes("trois-quarts jambes")) {
+    next = next.filter((item) => item !== "jambes");
   }
-  if (found.includes("maillot intégral") || found.includes("maillot brésilien")) {
-    return found.filter((item) => item !== "maillot");
+  if (next.includes("maillot intégral") || next.includes("maillot brésilien")) {
+    next = next.filter((item) => item !== "maillot");
   }
-  return found;
+  return next;
 }
 
 function isLaserCare(policy, offer, text) {
@@ -101,7 +102,6 @@ function zoneGridLines(policy, offer, zones) {
     brief?.brief,
     brief?.pricing?.package,
     brief?.pricing?.session,
-    ...(briefs.map((item) => item.brief)),
     policy?.centerInstructions,
   ];
   const entries = [];
@@ -178,6 +178,19 @@ function asksNamedCarePrice(text, offer, policy) {
 
 function startingPriceLine(line) {
   return /a partir|selon la zone|selon le protocole|selon la zone a traiter/.test(plain(line));
+}
+
+function lineFitsRequestedZones(line, zones) {
+  const named = askedZones(line);
+  if (!zones.length) {
+    return true;
+  }
+  if (!named.length) {
+    return /selon la zone/.test(plain(line));
+  }
+  const covers = zones.every((zone) => named.includes(zone) || (zone === "maillot intégral" && named.includes("maillot")) || (zone === "maillot" && named.includes("maillot intégral")));
+  const extra = named.some((zone) => !zones.includes(zone) && !(zone === "maillot" && zones.includes("maillot intégral")) && !(zone === "maillot intégral" && zones.includes("maillot")));
+  return covers && !extra;
 }
 
 function asksAmbiguousTariffs(text) {
@@ -276,7 +289,7 @@ function catalog(policy, offer) {
   push("discovery", "Séance découverte", pricing.discovery);
   push("session", brief?.name || "Séance", pricing.session);
   push("package", "Cure", pricing.package);
-  if (service?.price != null && Number.isFinite(Number(service.price))) {
+  if (service?.price != null && Number.isFinite(Number(service.price)) && Number(service.price) > 0) {
     push("service", service.name, `${service.price} €`);
   }
   return entries;
@@ -296,13 +309,25 @@ function careFamily(text) {
   return "";
 }
 
-function briefForFamily(policy, family) {
+function briefForFamily(policy, family, text = "") {
   const briefs = policy?.briefs || [];
+  const asked = plain(text);
   if (family === "visage") {
-    return briefs.find((item) => /visage|lift/.test(plain(item.name)));
+    const matches = briefs.filter((item) => /visage|lift|hydra/.test(plain(`${item.name} ${item.brief}`)));
+    if (/hydra/.test(asked)) {
+      return matches.find((item) => /hydra/.test(plain(`${item.name} ${item.brief}`))) || matches[0] || null;
+    }
+    return matches.find((item) => /soin visage/.test(plain(item.name)))
+      || matches.find((item) => !/hydra/.test(plain(`${item.name} ${item.brief}`)))
+      || matches[0]
+      || null;
   }
   if (family === "minceur") {
-    return briefs.find((item) => /minceur|silhouette/.test(plain(item.name)));
+    const matches = briefs.filter((item) => /minceur|silhouette|cryo/.test(plain(`${item.name} ${item.brief}`)));
+    if (/cryo/.test(asked)) {
+      return matches.find((item) => /cryo/.test(plain(`${item.name} ${item.brief}`))) || matches[0] || null;
+    }
+    return matches.find((item) => /minceur|silhouette/.test(plain(item.name))) || matches[0] || null;
   }
   if (family === "laser") {
     return briefs.find((item) => /laser|epilation/.test(plain(item.name)));
@@ -327,7 +352,7 @@ function offerForTurn(policy, formOffer, text) {
     family = "minceur";
   }
   if (family && family !== current) {
-    const brief = briefForFamily(policy, family);
+    const brief = briefForFamily(policy, family, text);
     if (brief?.name) {
       return brief.name;
     }
@@ -377,15 +402,18 @@ function caresMentioned(policy, text) {
       push(item.name);
     }
   }
+  if (names.length) {
+    return names;
+  }
   const family = careFamily(text);
   if (family) {
-    push(briefForFamily(policy, family)?.name);
+    push(briefForFamily(policy, family, text)?.name);
   }
   if ((/\bvisage\b/.test(value) || /\btaches?\b/.test(value)) && family !== "laser" && !/epilation|laser/.test(value)) {
-    push(briefForFamily(policy, "visage")?.name);
+    push(briefForFamily(policy, "visage", text)?.name);
   }
-  if (/\b(minceur|silhouette|ventre)\b/.test(value) && family !== "laser") {
-    push(briefForFamily(policy, "minceur")?.name);
+  if (/\b(minceur|silhouette|ventre|cryo)\b/.test(value) && family !== "laser") {
+    push(briefForFamily(policy, "minceur", text)?.name);
   }
   return names;
 }
@@ -436,8 +464,8 @@ function careTariffEntries(policy, name) {
     }
   }
   const packages = pickKinds(entries, ["package"]);
-  const starting = entries.filter((item) => startingPriceLine(item.line));
-  const sessions = sessionCommunicable(brief) ? pickKinds(entries, ["session"]) : [];
+  const starting = entries.filter((item) => startingPriceLine(item.line) && hasRecordedTariff(item.line));
+  const sessions = sessionCommunicable(brief) ? pickKinds(entries, ["session"]).filter((item) => hasRecordedTariff(item.line)) : [];
   const services = pickKinds(entries, ["service"]);
   if (starting.some((item) => item.kind === "package" || item.kind === "session")) {
     return starting;
@@ -448,7 +476,19 @@ function careTariffEntries(policy, name) {
   if (services.length) {
     return services;
   }
+  const pricedPackages = packages.filter((item) => hasRecordedTariff(item.line));
+  if (pricedPackages.length) {
+    return pricedPackages;
+  }
+  const entryPrices = pickKinds(entries, ["discovery", "bilan"]).filter((item) => hasRecordedTariff(item.line));
+  if (entryPrices.length) {
+    return entryPrices;
+  }
   return packages;
+}
+
+function hasRecordedTariff(line) {
+  return recordedAmounts([line]).length > 0 || /offert|offerte|gratuit/i.test(String(line || ""));
 }
 
 function recordedAmounts(lines) {
@@ -480,7 +520,7 @@ function selectPriceLines({ policy, offer, text, context, history }) {
     for (const name of several) {
       const tariffs = careTariffEntries(policy, name);
       const zoneSafe = zones.length && isLaserCare(policy, name, hay)
-        ? (zoneLines.length ? zoneLines.map((line) => ({ line })) : tariffs.filter((item) => startingPriceLine(item.line)))
+        ? (zoneLines.length ? zoneLines.map((line) => ({ line })) : tariffs.filter((item) => lineFitsRequestedZones(item.line, zones)))
         : tariffs;
       if (!zoneSafe.length) {
         missing.push(name);
@@ -515,12 +555,10 @@ function selectPriceLines({ policy, offer, text, context, history }) {
   const paymentOnly = asksPaymentTerms(text) && !priceAsked;
   const discovery = isDiscoveryOffer(chosenOffer);
   const trialOffer = /\bessai\b/.test(plain(chosenOffer));
-  const namedCarePrice = asksNamedCarePrice(text, chosenOffer, policy)
-    || (priceAsked && Boolean(String(chosenOffer || "").trim()) && !discovery && !trialOffer);
-  const withholdPackage = ((mode !== "all_relevant" || !explicitCure) && !namedCarePrice);
+  const withholdPackage = (mode !== "all_relevant" || !explicitCure) && !explicitCure;
   let chosen = [];
   if (paymentOnly) {
-    chosen = [];
+    chosen = entries.filter((item) => /paiement|plusieurs fois|mensualit|en \d+ fois|jusqu.?a \d+ fois/.test(plain(item.line)));
   } else if (explicitBilan) {
     chosen = pickKinds(entries, ["bilan"]);
     if (!chosen.length) {
@@ -583,17 +621,26 @@ function selectPriceLines({ policy, offer, text, context, history }) {
     }
   }
   if (withholdPackage && !explicitCure) {
-    chosen = chosen.filter((item) => item.kind !== "package");
+    const kept = chosen.filter((item) => item.kind !== "package");
+    chosen = kept.some((item) => hasRecordedTariff(item.line)) || !chosen.some((item) => item.kind === "package" && startingPriceLine(item.line))
+      ? kept
+      : chosen.filter((item) => item.kind === "package");
+  }
+  if (!paymentOnly && !explicitCure && !explicitSession && !explicitBilan && !explicitDiscovery && String(brief?.pricing?.sessionPolicy || "").trim() === "after_bilan" && !zones.length) {
+    const first = pickKinds(entries, ["bilan", "discovery"]).filter((item) => hasRecordedTariff(item.line));
+    if (first.length) {
+      chosen = first;
+    }
   }
   if (zones.length && zoneLines.length) {
     chosen = zoneLines.map((line) => ({ kind: "zone", line }));
   } else if (zones.length && (laser || zoneLines.length)) {
     chosen = chosen.filter((item) => !genericLaserService(item) && item.kind !== "service");
-    chosen = chosen.filter((item) => askedZones(item.line).some((zone) => zones.includes(zone)));
+    chosen = chosen.filter((item) => lineFitsRequestedZones(item.line, zones) && (askedZones(item.line).length || /selon la zone/.test(plain(item.line)) || item.kind === "bilan" || item.kind === "discovery"));
     if (!chosen.length) {
-      const starting = entries.filter((item) => (item.kind === "package" || item.kind === "session") && startingPriceLine(item.line));
+      const fitted = entries.filter((item) => (item.kind === "session" || item.kind === "package") && lineFitsRequestedZones(item.line, zones) && (item.kind === "session" || explicitCure || /selon la zone/.test(plain(item.line))));
       const offered = pickKinds(entries, ["bilan", "discovery"]);
-      chosen = [...offered, ...starting];
+      chosen = [...offered, ...fitted];
     }
   } else if (laser && !zones.length && !explicitBilan && !explicitDiscovery && !discovery) {
     const sessionPolicy = String(brief?.pricing?.sessionPolicy || "").trim();
@@ -608,7 +655,11 @@ function selectPriceLines({ policy, offer, text, context, history }) {
     ? ""
     : nextQuestion(policy, text, chosenOffer);
   const lines = chosen.map((item) => item.line);
-  const missing = priceAsked && chosenOffer && !recordedAmounts(lines).length && !lines.some((line) => /offert|offerte|gratuit/i.test(line))
+  const zonePriceMissing = zones.length && !lines.some((line) => askedZones(line).length && recordedAmounts([line]).length);
+  const missing = priceAsked && chosenOffer && (
+    zonePriceMissing
+    || (!recordedAmounts(lines).length && !lines.some((line) => /offert|offerte|gratuit/i.test(line)))
+  )
     ? [chosenOffer]
     : [];
   return {
@@ -714,14 +765,7 @@ function completePriceReply(draft, plan) {
   if (!missing.length) {
     return text;
   }
-  const amounts = recordedAmounts(missing);
-  const conditions = missing
-    .map((line) => String(line).split(" : ").slice(1).join(" : "))
-    .filter(Boolean)
-    .map((value) => value.replace(/\buros\b/gi, "euros").replace(/à partir d\s+/gi, "à partir de "));
-  const spoken = amounts.length
-    ? conditions.map((value) => (/^à partir|^a partir|selon /i.test(value) ? `Le tarif enregistré est ${value.replace(/\.$/, "")}.` : `Le tarif enregistré est ${value.replace(/\.$/, "")}.`)).join(" ")
-    : speakPrices(missing);
+  const spoken = speakPrices(missing);
   if (!text || /experte pourra vous renseigner/i.test(text)) {
     return spoken;
   }

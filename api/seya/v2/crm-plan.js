@@ -71,7 +71,24 @@ function isInformationAsk(text) {
   if (!value || /dispo|creneau|venir|rendez|rappel|rappelez|appel/.test(value)) {
     return false;
   }
-  return /renseignement|information|\bprix\b|\btarif\b|combien|horaire|adresse|ouvert/.test(value);
+  return /renseignement|information|\bprix\b|\btarifs?\b|combien|horaire|adresse|ouvert/.test(value);
+}
+
+function confirmsAttendance(text) {
+  const value = plain(text);
+  return /je serai la|je serais la|je confirme (ma venue|ma presence|le rendez-vous)|oui je (viens|serai la|confirme)/.test(value);
+}
+
+function acceptsCallback(text, history) {
+  const previous = [...(Array.isArray(history) ? history : [])]
+    .reverse()
+    .find((item) => item && item.author && item.author !== "lead" && String(item.text || "").trim());
+  const offered = /rappelle|rappel|vous appeler|etre rappelee|pour un appel|joignable|disponible pour un appel/.test(plain(previous?.text || ""));
+  if (!offered) {
+    return false;
+  }
+  const value = plain(text);
+  return /^(oui|ok|d'accord|dac)\b/.test(value) || /disponible|a tout moment|rappelez|rappel|aujourd|demain|matin|apres-midi|soir/.test(value);
 }
 
 function isInterested(text) {
@@ -211,6 +228,8 @@ function planCrmChange({
   phone = "",
   centerName = "",
   messageAt = "",
+  history = [],
+  confirmationGranted = false,
 } = {}) {
   const clock = now instanceof Date ? now : new Date(now);
   const current = currentLead(lead);
@@ -256,12 +275,14 @@ function planCrmChange({
     nextStatus = "Acompte reçu";
     origin = "stripe";
     comment = "Acompte reçu, paiement confirmé.";
-  } else if (facts?.presenceConfirmed === true && facts?.appointmentDate) {
-    appointmentDate = String(facts.appointmentDate).slice(0, 10);
-    appointmentTime = String(facts.appointmentTime || "").slice(0, 5);
+  } else if ((facts?.presenceConfirmed === true && facts?.appointmentDate) || (confirmationGranted === true && confirmsAttendance(text) && /^RDV pris$/i.test(current.status))) {
+    appointmentDate = String(facts?.appointmentDate || current.appointmentDate || "").slice(0, 10);
+    appointmentTime = String(facts?.appointmentTime || current.appointmentTime || "").slice(0, 5);
     nextStatus = "RDV confirmé";
     origin = "agenda";
-    comment = `Présence confirmée pour le ${appointmentDate}${appointmentTime ? ` à ${appointmentTime}` : ""}.`;
+    comment = appointmentDate
+      ? `Présence confirmée pour le ${appointmentDate}${appointmentTime ? ` à ${appointmentTime}` : ""}.`
+      : "Présence confirmée.";
     if (regresses(current.status, nextStatus)) {
       return { ...base, reason: "locked" };
     }
@@ -316,7 +337,7 @@ function planCrmChange({
       comment = recallDate
         ? `Rappel demandé le ${recallDate}${recallTime ? ` à ${recallTime}` : ""}.`
         : `${nextStatus}.`;
-    } else if (asksForCallback(text)) {
+    } else if (asksForCallback(text) || acceptsCallback(text, history)) {
       nextStatus = "À relancer";
       comment = "Demande de rappel.";
     } else if (isInformationAsk(text)) {

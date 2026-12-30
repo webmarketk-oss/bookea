@@ -1,6 +1,7 @@
 const { createToolbelt } = require("./tools");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 const { rememberConversation } = require("./remember");
+const { classifyHealthMessage } = require("../health");
 const { asksPriceTurn, completePriceReply, leadContext, offerForConversation, selectPriceLines } = require("./price-talk");
 
 function crmForModel(plan) {
@@ -107,9 +108,11 @@ async function decideTurn({
     if (!result) {
       const plan = selectPriceLines({ policy, offer: turnOffer, text, context: leadContext(history), history });
       const priced = (plan.lines || []).filter((line) => /\d|offert|gratuit/i.test(line));
-      const reply = asksPriceTurn(policy, text, leadContext(history)) && priced.length
-        ? completePriceReply("", plan)
-        : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
+      const reply = classifyHealthMessage(text).personal
+        ? "Je transmets votre situation à l'équipe du centre. Une experte vous recontactera sur ce point."
+        : asksPriceTurn(policy, text, leadContext(history)) && priced.length
+          ? completePriceReply("", plan)
+          : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
       return {
         ok: true,
         reply,
@@ -190,9 +193,11 @@ async function decideTurn({
   const plan = selectPriceLines({ policy, offer: turnOffer, text, context: leadContext(history), history });
   return {
     ok: true,
-    reply: asksPriceTurn(policy, text, leadContext(history)) && (plan.lines || []).some((line) => /\d|offert|gratuit/i.test(line))
-      ? completePriceReply("", plan)
-      : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.",
+    reply: classifyHealthMessage(text).personal
+      ? "Je transmets votre situation à l'équipe du centre. Une experte vous recontactera sur ce point."
+      : asksPriceTurn(policy, text, leadContext(history)) && (plan.lines || []).some((line) => /\d|offert|gratuit/i.test(line))
+        ? completePriceReply("", plan)
+        : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.",
     action: "reply",
     recovered: true,
     error: "no_commit",

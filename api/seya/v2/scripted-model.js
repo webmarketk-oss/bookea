@@ -34,9 +34,18 @@ function hasAvailability(text) {
 function needKnown({ text, history } = {}) {
   const leads = (history || [])
     .filter((item) => !item?.author || item.author === "lead")
-    .map((item) => item?.text || "");
-  const blob = qualifyPlain([text, ...leads].join(" "));
-  return /ventre|hanche|cuisse|visage|ride|ovale|relachement|minceur|cellulite|kilo|laser|epil|aisselle|maillot|poil|tache|rafferm|silhouette/.test(blob);
+    .map((item) => item?.text || "")
+    .filter(Boolean);
+  const current = String(text || "").trim();
+  if (current && leads.at(-1) !== current) {
+    leads.push(current);
+  }
+  const blob = qualifyPlain(leads.join(" "));
+  const hasNeed = /ventre|hanche|cuisse|visage|ride|ovale|relachement|minceur|cellulite|kilo|laser|epil|aisselle|maillot|poil|tache|rafferm|silhouette/.test(blob);
+  if (!hasNeed) {
+    return false;
+  }
+  return leads.length >= 2 || /jamais|deja (?:fait|essaye)|premiere (?:fois|seance)|objectif|depuis|seance/.test(blob);
 }
 
 function plain(text) {

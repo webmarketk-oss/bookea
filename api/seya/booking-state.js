@@ -915,12 +915,17 @@ function parseExplicitDate(text, now) {
     }
     return toIso(date);
   }
-  const slash = value.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  const slash = value.match(/\b(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?\b/);
   if (slash) {
     const year = slash[3]
       ? Number(slash[3].length === 2 ? `20${slash[3]}` : slash[3])
       : now.getFullYear();
-    return `${year}-${String(slash[2]).padStart(2, "0")}-${String(slash[1]).padStart(2, "0")}`;
+    const iso = `${year}-${String(slash[2]).padStart(2, "0")}-${String(slash[1]).padStart(2, "0")}`;
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    if (!slash[3] && iso < today) {
+      return `${year + 1}-${String(slash[2]).padStart(2, "0")}-${String(slash[1]).padStart(2, "0")}`;
+    }
+    return iso;
   }
   const weekdayNumber = value.match(
     /\b(lundi|mardi|mercredi|jeudi|vendredi|samedi)\s+(\d{1,2})(?!\s*h)/,

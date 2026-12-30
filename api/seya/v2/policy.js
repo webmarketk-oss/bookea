@@ -55,6 +55,11 @@ function policyFromCenter(center) {
   }));
   const storedBrief = String(seya.brief || "").trim();
   const address = formatCenterAddress(center);
+  const planning = asRecord(asRecord(settings.agenda).team);
+  const horizonMonths = Math.max(
+    3,
+    ...asList(planning.schedules).map((item) => Number(item?.months) || 0),
+  );
 
   return {
     centerId: String(center?.id || ""),
@@ -71,6 +76,8 @@ function policyFromCenter(center) {
     relanceEnabled: typeof seya.relanceEnabled === "boolean" ? seya.relanceEnabled : mission === "welcome_relance" || mission === "welcome_relance_book",
     relances,
     hours: readHours(settings),
+    planning,
+    bookingHorizonDays: Math.min(186, Math.max(62, horizonMonths * 31)),
     services,
     briefs,
     offerMaps: asList(seya.offerMaps).map((item) => ({

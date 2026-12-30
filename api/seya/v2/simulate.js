@@ -106,17 +106,18 @@ function mapAppointments(rows) {
 }
 
 async function loadAgenda(supabase, centerId, now) {
-  const start = (now instanceof Date ? now : new Date()).toISOString().slice(0, 10);
-  const endDate = new Date(now instanceof Date ? now : new Date());
-  endDate.setUTCDate(endDate.getUTCDate() + 21);
+  const clock = now instanceof Date ? now : new Date();
+  const start = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(clock);
+  const endDate = new Date(`${start}T12:00:00Z`);
+  endDate.setUTCDate(endDate.getUTCDate() + 186);
   const end = endDate.toISOString().slice(0, 10);
   const { data, error } = await supabase
     .from("appointments")
-    .select("appointment_date,starts_at,status,room_id")
+    .select("appointment_date,starts_at,status,room_id,duration_minutes")
     .eq("center_id", centerId)
     .gte("appointment_date", start)
     .lte("appointment_date", end)
-    .limit(400);
+    .limit(1000);
   if (error) {
     return [];
   }
@@ -191,7 +192,7 @@ function plain(text) {
 }
 
 function needsAgenda(text) {
-  return /dispo|creneau|venir|apres\s+\d|deplacer|decaler|annul|no show|no-show|pas venue|absente|absent|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche/.test(
+  return /dispo|creneau|venir|apres\s+\d|deplacer|decaler|annul|no show|no-show|pas venue|absente|absent|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre|\d{1,2}\s*\/\s*\d{1,2}/.test(
     plain(text),
   );
 }
@@ -421,7 +422,12 @@ async function handleSimulate(req, res, deps = {}) {
       : needsAgenda(body.text)
         ? await loadAgenda(supabase, centerId, new Date())
         : [],
+    rooms: Array.isArray(body.rooms) ? body.rooms : [],
   };
+  if (!agenda.rooms.length && needsAgenda(body.text)) {
+    const { data: rooms } = await supabase.from("rooms").select("id,name").eq("center_id", centerId);
+    agenda.rooms = rooms || [];
+  }
   const result = await runTurn({
     policy,
     seya: data.settings?.seya || {},

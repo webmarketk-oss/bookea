@@ -1,4 +1,5 @@
 const { TEAM_QUESTION_REPLY } = require("./center-knowledge");
+const { classifyHealthMessage } = require("./health");
 const { policyFromCenter } = require("./v2/policy");
 const { askedZones, asksPriceTurn, completePriceReply, isLaserCare, leadContext, selectPriceLines, speakPrices } = require("./v2/price-talk");
 
@@ -28,16 +29,31 @@ function deadEndReply(text) {
 
 function refusedCallback(text) {
   const value = qualifyPlain(text);
-  return /^(non|non merci|pas maintenant|pas pour l'instant|pas pour le moment)\b/.test(value)
+  if (/jamais|premiere|pas encore|pas fait/.test(value) && !/rappel|rappeler|appeler/.test(value)) {
+    return false;
+  }
+  return /^(non merci|pas maintenant|pas pour l'instant|pas pour le moment)\b/.test(value)
+    || /^non\b/.test(value) && !/jamais/.test(value)
     || /ne (me )?rappelez pas|pas de rappel|je ne veux pas (etre|qu'on me) rappel/.test(value);
 }
 
 function needKnown({ text, history } = {}) {
   const leads = (history || [])
     .filter((item) => !item?.author || item.author === "lead")
-    .map((item) => item?.text || "");
-  const blob = qualifyPlain([text, ...leads].join(" "));
-  return /ventre|hanche|cuisse|visage|ride|ovale|relachement|minceur|cellulite|kilo|laser|epil|aisselle|maillot|poil|tache|rafferm|silhouette|relachement|ovale/.test(blob);
+    .map((item) => item?.text || "")
+    .filter(Boolean);
+  const current = String(text || "").trim();
+  if (current && leads.at(-1) !== current) {
+    leads.push(current);
+  }
+  const blob = qualifyPlain(leads.join(" "));
+  const hasNeed = /ventre|hanche|cuisse|visage|ride|ovale|relachement|minceur|cellulite|kilo|laser|epil|aisselle|maillot|poil|tache|rafferm|silhouette/.test(blob);
+  if (!hasNeed) {
+    return false;
+  }
+  const deepened = leads.length >= 2
+    || /jamais|deja (?:fait|essaye)|premiere (?:fois|seance)|objectif|depuis|seance/.test(blob);
+  return deepened;
 }
 
 function amountsIn(text) {
@@ -354,7 +370,22 @@ function commercialGuard({
   }
 
   if (/\b(bilan|diagnostic|test|d[ée]couverte|s[ée]ance)\b.{0,40}\b(offert|offerte|gratuit|gratuite)\b|\b(offert|offerte|gratuit|gratuite)\b.{0,40}\b(bilan|diagnostic|test|d[ée]couverte)\b/i.test(spoken)) {
-    const recordedFree = /offert|offerte|gratuit/i.test(`${recordedBlob(policy)} ${(plan.lines || []).join(" ")}`);
+    const brief = (policy?.briefs || []).find((item) => plain(item.name) === plain(offer))
+      || ((policy?.briefs || []).length === 1 ? policy.briefs[0] : null);
+    const axisFree = brief
+      ? `${brief.name} ${brief.brief} ${JSON.stringify(brief.pricing || {})}`
+      : "";
+    const spokenFree = plain(spoken);
+    const selected = plain((plan.lines || []).join(" "));
+    const bilanRecorded = /offert|offerte|gratuit/i.test(String(brief?.pricing?.bilan || ""))
+      || /\b(bilan|diagnostic)\b.{0,40}(offert|offerte|gratuit)|(offert|offerte|gratuit).{0,40}\b(bilan|diagnostic)\b/i.test(String(brief?.brief || ""));
+    const discoveryRecorded = /offert|offerte|gratuit/i.test(String(brief?.pricing?.discovery || ""))
+      || /(decouverte|\btest\b).{0,40}(offert|offerte|gratuit)|(offert|offerte|gratuit).{0,40}(decouverte|\btest\b)/i.test(plain(brief?.brief || ""));
+    const asksBilanFree = /\b(bilan|diagnostic)\b/.test(spokenFree);
+    const asksDiscoveryFree = /decouverte|\btest\b/.test(spokenFree);
+    const recordedFree = (asksBilanFree && (bilanRecorded || /\b(bilan|diagnostic)\b.{0,24}(offert|offerte|gratuit)/.test(selected)))
+      || (asksDiscoveryFree && (discoveryRecorded || /(decouverte|\btest\b).{0,24}(offert|offerte|gratuit)/.test(selected)))
+      || (!asksBilanFree && !asksDiscoveryFree && /offert|offerte|gratuit/.test(selected));
     if (!recordedFree) {
       errors.push("gratuité absente de la fiche");
     }
@@ -419,6 +450,9 @@ function commercialFallback(input, policy) {
 function secureCommercialReply(input = {}) {
   const reply = String(input.reply || "").trim().replace(/\buros\b/gi, "euros");
   if (!reply) {
+    return reply;
+  }
+  if (classifyHealthMessage(input.text).personal) {
     return reply;
   }
   const policy = input.policy || policyFromCenter(input.center || {});

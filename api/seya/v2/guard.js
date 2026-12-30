@@ -50,6 +50,8 @@ function concessionPercents(text) {
 }
 
 const { commercialGuard, deadEndReply, needKnown, offersCallbackAsk, refusedCallback } = require("../commercial-guard");
+const { isLeadRefusal } = require("../conversation");
+const { isStop } = require("./confirmation");
 
 function guardReply({ reply, policy, facts, slots, action, stopped, health, advantages, offer, prospectText, history, selectedLines }) {
   const errors = [];
@@ -59,6 +61,9 @@ function guardReply({ reply, policy, facts, slots, action, stopped, health, adva
   }
   if (stopped && action !== "stop") {
     errors.push("la personne a demandé l'arrêt");
+  }
+  if (action === "stop" && !isStop(prospectText) && !isLeadRefusal(prospectText)) {
+    errors.push("arrêt non demandé");
   }
   if (stopped && timesIn(text).length) {
     errors.push("un créneau est proposé après une demande d'arrêt");
@@ -74,7 +79,7 @@ function guardReply({ reply, policy, facts, slots, action, stopped, health, adva
   }
   if (policy?.mission === "qualify_callback") {
     const qualified = needKnown({ text: prospectText, history });
-    if (qualified && deadEndReply(text) && !refusedCallback(prospectText)) {
+    if (deadEndReply(text) && !refusedCallback(prospectText)) {
       errors.push("conversation qualifiée sans prochaine étape");
     }
     if (offersCallbackAsk(text) && !qualified && !/rappel|rappeler|appelez/i.test(String(prospectText || ""))) {

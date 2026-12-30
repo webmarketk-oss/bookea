@@ -119,7 +119,10 @@ async function tryLiveV2Reply({
       offer: conversation?.qualification?.need || conversation?.treatment || "",
       quote: String(quote || ""),
       crm: crm && typeof crm === "object" ? crm : null,
-      agenda: { appointments: Array.isArray(appointments) ? appointments : [] },
+      agenda: {
+        appointments: Array.isArray(appointments) ? appointments : [],
+        rooms: Array.isArray(source?.agendaRooms) ? source.agendaRooms : [],
+      },
       now: now instanceof Date ? now : new Date(),
       model: runner.model,
       complete: runner.complete,
@@ -207,8 +210,8 @@ async function tryLiveV2Reply({
         ? "Je vérifie l'annulation de votre rendez-vous."
         : described.reason === "already" && alreadyBookedReply
           ? alreadyBookedReply
-          : presence
-            ? (deniesBooking || !/confirm/i.test(reply) ? "C'est noté, votre rendez-vous est confirmé." : reply)
+          : (presence || described.reason === "presence") && policy.confirmation?.granted === true
+            ? (deniesBooking || !/confirm|noté|venue/i.test(reply) ? "C'est noté pour votre venue." : reply)
             : booked && deniesBooking
               ? alreadyBookedReply
               : described.reason === "ambiguous" && !asksWhichSlot

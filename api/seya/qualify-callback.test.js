@@ -96,7 +96,7 @@ test("la mission préqualification vise l'accord de rappel, sans questionnaire r
   assert.match(text, /Merci pour ces précisions/);
   assert.match(text, /recueilles ses disponibilités/);
   assert.match(text, /Tu ne suis jamais un questionnaire fixe/);
-  assert.match(text, /tu proposes le rappel au lieu d'ouvrir une nouvelle question de découverte/);
+  assert.match(text, /Nommer seulement une zone ne suffit pas/);
   assert.match(book, /Mission réservation/);
   assert.doesNotMatch(book, /accord explicite pour un rappel/);
   assert.doesNotMatch(book, /recueilles ses disponibilités/);
@@ -181,6 +181,15 @@ test("le garde-fou refuse une fin sèche et un rappel trop tôt en préqualifica
     action: "reply",
     prospectText: "Je voudrais perdre du ventre",
     history: [],
+  }).ok, false);
+  assert.equal(guardReply({
+    reply: CALLBACK_OFFER,
+    policy,
+    facts: [],
+    slots: [],
+    action: "reply",
+    prospectText: "Surtout le bas du ventre, depuis un an",
+    history: [{ author: "lead", text: "Je voudrais perdre du ventre" }],
   }).ok, true);
 });
 
@@ -197,15 +206,32 @@ test("V2 préqualification : besoin compris → rappel, accord → disponibilit�
     complete: scriptedComplete,
     simulator: true,
   });
-  assert.match(first.reply, /notre experte vous rappelle afin/);
+  assert.doesNotMatch(first.reply, /notre experte vous rappelle afin/);
   assert.doesNotMatch(first.reply, /Je note votre message|Merci pour ces précisions/);
-  const accepted = await decideTurn({
+  const deepened = await decideTurn({
     policy,
     memory: first.memory,
+    text: "Surtout le bas du ventre, depuis un an",
+    history: [
+      { author: "lead", text: "Je voudrais perdre du ventre" },
+      { author: "seya", text: first.reply },
+    ],
+    offer: "Soin minceur",
+    agenda: { appointments: [] },
+    now: new Date("2026-12-20T09:03:00.000Z"),
+    complete: scriptedComplete,
+    simulator: true,
+  });
+  assert.match(deepened.reply, /notre experte vous rappelle afin/);
+  const accepted = await decideTurn({
+    policy,
+    memory: deepened.memory,
     text: "Oui",
     history: [
       { author: "lead", text: "Je voudrais perdre du ventre" },
       { author: "seya", text: first.reply },
+      { author: "lead", text: "Surtout le bas du ventre, depuis un an" },
+      { author: "seya", text: deepened.reply },
     ],
     offer: "Soin minceur",
     agenda: { appointments: [] },

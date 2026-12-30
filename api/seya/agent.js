@@ -432,6 +432,14 @@ function faqReply(text, extras = {}) {
       sources,
     });
     if (reply) {
+      const offer = resolveOfferLabel(
+        extras.seya,
+        extras.conversation?.campaign,
+        extras.conversation?.treatment || extras.conversation?.qualification?.need,
+      );
+      if (offer && !normalize(reply).includes(normalize(offer))) {
+        return `${reply} L’offre actuelle : ${offer}.`;
+      }
       return reply;
     }
     return "Je n’ai pas le détail des technologies pour ce point. L’experte pourra le confirmer. Qu’est-ce que vous aimeriez améliorer en priorité ?";
@@ -803,10 +811,16 @@ function isBlockingAppointment(appointment, date) {
   return true;
 }
 
-function isSlotBusy(appointments, date, time, duration = BILAN_DURATION_MINUTES, cabinId = "") {
+function isSlotBusy(appointments, date, time, duration = BILAN_DURATION_MINUTES, cabinId = "", rooms = []) {
   const start = timeToMinutes(time);
   const end = start + (Number(duration) > 0 ? Number(duration) : BILAN_DURATION_MINUTES);
   const targetCabin = String(cabinId || "").trim();
+  const roomIds = (Array.isArray(rooms) ? rooms : [])
+    .map((room) => String(room?.id || room || "").trim())
+    .filter(Boolean);
+  if (!targetCabin && roomIds.length > 1) {
+    return roomIds.every((roomId) => isSlotBusy(appointments, date, time, duration, roomId));
+  }
   return (appointments || []).some((appointment) => {
     if (!isBlockingAppointment(appointment, date)) {
       return false;
@@ -818,6 +832,58 @@ function isSlotBusy(appointments, date, time, duration = BILAN_DURATION_MINUTES,
     const otherStart = timeToMinutes(appointment.start || appointment.starts_at);
     const otherEnd = otherStart + appointmentDurationMinutes(appointment);
     return rangesOverlap(start, end, otherStart, otherEnd);
+  });
+}
+
+function matchingSchedules(planning, date, practitioners) {
+  const schedules = Array.isArray(planning?.schedules) ? planning.schedules : [];
+  if (!schedules.length) {
+    return null;
+  }
+  const wanted = String(practitioners || "")
+    .split(/,| et /)
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item && item !== "toutes" && item !== "tous");
+  const people = Array.isArray(planning?.practitioners) ? planning.practitioners : [];
+  const weekday = parisWeekday(date);
+  return schedules.filter((schedule) => {
+    const person = people.find((item) => item.id === schedule.practitionerId);
+    const label = String(person?.name || schedule.practitionerId || "").trim().toLowerCase();
+    if (wanted.length && !wanted.some((name) => label.includes(name) || name.includes(label))) {
+      return false;
+    }
+    const days = Array.isArray(schedule.workingDays) ? schedule.workingDays.map(Number) : [];
+    if (days.length && !days.includes(weekday)) {
+      return false;
+    }
+    const absences = [
+      ...(Array.isArray(schedule.absences) ? schedule.absences : []),
+      schedule.absenceStartDate
+        ? { start: schedule.absenceStartDate, end: schedule.absenceEndDate || schedule.absenceStartDate }
+        : null,
+    ].filter(Boolean);
+    return !absences.some((absence) => {
+      const start = String(absence.start || absence.startDate || absence.absenceStartDate || "").slice(0, 10);
+      const end = String(absence.end || absence.endDate || absence.absenceEndDate || start).slice(0, 10);
+      return start && date >= start && date <= end;
+    });
+  });
+}
+
+function practitionerOpenOn(planning, date, practitioners) {
+  const open = matchingSchedules(planning, date, practitioners);
+  return open == null ? true : open.length > 0;
+}
+
+function practitionerCoversSlot(planning, date, practitioners, startMinutes, duration) {
+  const open = matchingSchedules(planning, date, practitioners);
+  if (open == null) {
+    return true;
+  }
+  return open.some((schedule) => {
+    const start = schedule.startTime ? timeToMinutes(schedule.startTime) : 0;
+    const end = schedule.endTime ? timeToMinutes(schedule.endTime) : 24 * 60;
+    return startMinutes >= start && startMinutes + duration <= end;
   });
 }
 
@@ -1515,12 +1581,16 @@ function parseFrenchDate(text) {
       0,
     );
   }
-  const slash = value.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  const slash = value.match(/\b(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?\b/);
   if (slash) {
     const year = slash[3]
       ? Number(slash[3].length === 2 ? `20${slash[3]}` : slash[3])
       : new Date().getFullYear();
-    return `${year}-${String(slash[2]).padStart(2, "0")}-${String(slash[1]).padStart(2, "0")}`;
+    const iso = `${year}-${String(slash[2]).padStart(2, "0")}-${String(slash[1]).padStart(2, "0")}`;
+    if (!slash[3] && iso < todayIso(new Date())) {
+      return `${year + 1}-${String(slash[2]).padStart(2, "0")}-${String(slash[1]).padStart(2, "0")}`;
+    }
+    return iso;
   }
   return "";
 }
@@ -1762,9 +1832,10 @@ function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration
       : { count: countOrOptions, duration };
   const count = options.count || 2;
   const slotDuration = options.duration || duration || BILAN_DURATION_MINUTES;
-  const maxSpan = Math.min(Math.max(Number(options.days) || 30, 1), 60);
+  const maxSpan = Math.min(Math.max(Number(options.days) || 30, 1), 186);
   const onlyWeekdays = Array.isArray(options.weekdays) ? options.weekdays : [];
-  const onlyDate = String(options.date || "");
+  const onlyDate = /^\d{4}-\d{2}-\d{2}$/.test(String(options.date || "")) ? String(options.date) : "";
+  const untilDate = /^\d{4}-\d{2}-\d{2}$/.test(String(options.untilDate || "")) ? String(options.untilDate) : "";
   const excludeWeekdays = Array.isArray(options.excludeWeekdays)
     ? options.excludeWeekdays
     : [];
@@ -1797,16 +1868,23 @@ function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration
     origin = onlyDate;
   }
   const startOffset = Math.max(0, daysBetweenIso(today, origin));
-  const endOffset = onlyDate ? startOffset + 1 : startOffset + maxSpan;
+  const untilOffset = untilDate ? Math.max(0, daysBetweenIso(today, untilDate)) : startOffset + maxSpan - 1;
+  const endOffset = onlyDate ? startOffset + 1 : Math.min(startOffset + maxSpan, untilOffset + 1);
   const collectAll = preferredList.length > 0 || Boolean(onlyDate);
 
   for (
     let offset = startOffset;
-    offset < endOffset && offset < startOffset + 60 && (collectAll || slots.length < count);
+    offset < endOffset && offset < startOffset + 186 && (collectAll || slots.length < count);
     offset += 1
   ) {
     const date = addDaysIso(today, offset);
     if (fromDate && date < fromDate) {
+      continue;
+    }
+    if (untilDate && date > untilDate) {
+      continue;
+    }
+    if (!practitionerOpenOn(options.planning, date, options.practitioners)) {
       continue;
     }
     const weekday = parisWeekday(date);
@@ -1850,7 +1928,10 @@ function suggestAvailableSlots(appointments, hours, countOrOptions = 2, duration
       if (excludeSlots.has(`${date}|${time}`)) {
         continue;
       }
-      if (isSlotBusy(appointments, date, time, slotDuration, options.cabinId)) {
+      if (!practitionerCoversSlot(options.planning, date, options.practitioners, minutes, slotDuration)) {
+        continue;
+      }
+      if (isSlotBusy(appointments, date, time, slotDuration, options.cabinId, options.rooms)) {
         continue;
       }
       slots.push({ date, time, label: formatSlotLabel(date, time) });

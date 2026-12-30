@@ -217,7 +217,7 @@ function isStop(text) {
 }
 
 function wantsConfirm(text) {
-  return /confirme ma presence|je confirme(?! que)\b|je serai la|oui je viens|je viendrai|c'est bon pour moi/.test(plain(text));
+  return /confirme ma presence|je confirme(?! que)\b|je serai la|je serais la|oui je viens|je viendrai|c'est bon pour moi/.test(plain(text));
 }
 
 function wantsMove(text) {

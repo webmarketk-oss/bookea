@@ -1,4 +1,5 @@
 const { isSlotBusy, suggestAvailableSlots, inferCareFamily, centerTechnologies, concernSummary, technologyStatus } = require("../agent");
+const { resolveSearchWindow } = require("../slot-window");
 const { chosenAcceptedSlot, slotChoiceAmbiguous } = require("./booking");
 const { classifyHealthMessage } = require("../health");
 const { decideConfirmation, isStop } = require("./confirmation");
@@ -17,6 +18,8 @@ function technologyFacts(policy, offer, text, brief) {
     ...(policy?.briefs || []).map((item) => `${item.name} ${item.brief}`),
     ...(policy?.services || []).map((item) => item.name),
     policy?.centerInstructions || "",
+    ...(policy?.offerMaps || []).map((item) => `${item.match || ""} ${item.label || ""}`),
+    offer || "",
   ].filter(Boolean);
   const family = inferCareFamily(`${offer || ""} ${text || ""}`);
   const status = technologyStatus(text, sources, family);
@@ -43,6 +46,32 @@ const { normalizeAutomationServices } = require("./automation-services");
 
 function slotId(slot) {
   return `${String(slot?.date || "").slice(0, 10)}|${String(slot?.time || "").slice(0, 5)}`;
+}
+
+function slotMinutes(slot) {
+  const [hour, minute] = String(slot?.time || "").slice(0, 5).split(":");
+  return Number(hour) * 60 + Number(minute || 0);
+}
+
+function varySlots(list, limit = 3) {
+  const slots = Array.isArray(list) ? list : [];
+  if (slots.length <= limit) {
+    return slots;
+  }
+  const picked = [];
+  const take = (slot) => {
+    if (slot && picked.length < limit && !picked.some((item) => slotId(item) === slotId(slot))) {
+      picked.push(slot);
+    }
+  };
+  take(slots[0]);
+  take(slots.find((slot) => slot.date !== slots[0].date));
+  take(slots.find((slot) => slot.date === slots[0].date && slotMinutes(slot) >= slotMinutes(slots[0]) + 90));
+  take(slots.find((slot) => !picked.some((item) => slotId(item) === slotId(slot)) && slot.date !== slots[0].date));
+  for (const slot of slots) {
+    take(slot);
+  }
+  return picked.sort((left, right) => `${left.date} ${left.time}`.localeCompare(`${right.date} ${right.time}`));
 }
 
 function depositFact(link, simulator) {
@@ -93,6 +122,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       person: "Prospect",
       phone: "",
       centerName: policy?.centerName || "",
+      history: thread,
+      confirmationGranted: policy?.confirmation?.granted === true,
+      messageAt: (now instanceof Date ? now : new Date(now || Date.now())).toISOString(),
     }));
   }
 
@@ -101,7 +133,9 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       return { slots: [], reason: "mission" };
     }
     const offer = serviceForOffer(policy, args.offer || state.offer || "");
-    const duration = offer?.duration || 45;
+    const bilan = (policy.services || []).find((item) => /bilan/i.test(item.name || ""));
+    const wantsBilan = /bilan/i.test(`${args.offer || ""} ${state.offer || ""} ${turnText}`);
+    const duration = offer?.duration || (wantsBilan && bilan?.duration) || 45;
     const afterHour = Number(args.afterHour);
     const beforeHour = Number(args.beforeHour);
     const weekdays = Array.isArray(args.weekdays) ? args.weekdays.map(Number).filter((item) => item >= 0 && item <= 6) : [];
@@ -115,14 +149,22 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     if (Number.isFinite(beforeHour) && beforeHour >= 0 && beforeHour <= 23) {
       bounds.beforeMinutes = beforeHour * 60;
     }
-    const found = suggestAvailableSlots(agenda?.appointments || [], policy.hours, {
+    const window = resolveSearchWindow({
+      date: args.date,
+      fromDate: args.fromDate,
+      untilDate: args.untilDate,
+      month: args.month,
+      text: turnText,
+      now: now instanceof Date ? now : new Date(),
+      horizonDays: policy.bookingHorizonDays || 93,
+    });
+    const cabinId = String(args.cabinId || "");
+    const rooms = Array.isArray(agenda?.rooms) ? agenda.rooms : [];
+    const searchBase = {
       count: 48,
       duration,
-      days: 21,
       now: now instanceof Date ? now : new Date(),
       weekdays,
-      date: String(args.date || ""),
-      fromDate: String(args.date || ""),
       excludeWeekdays: excludedWeekdays,
       excludeDates: Array.isArray(args.excludedDates) ? args.excludedDates : [],
       excludeSlots: [...sharedHolds].map((id) => {
@@ -130,8 +172,18 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
         return { date, time };
       }),
       dayPart: String(args.dayPart || ""),
-      cabinId: String(args.cabinId || ""),
+      cabinId,
+      rooms,
+      planning: policy.planning || null,
+      practitioners: offer?.practitioners || "",
       ...bounds,
+    };
+    const found = suggestAvailableSlots(agenda?.appointments || [], policy.hours, {
+      ...searchBase,
+      days: window.constrained ? window.spanDays : (policy.bookingHorizonDays || 93),
+      date: window.onlyDate || "",
+      fromDate: window.fromDate || "",
+      untilDate: window.untilDate || (window.constrained ? "" : window.horizon),
     });
     const keep = (slot) => {
       const [hour, minute] = String(slot.time || "").slice(0, 5).split(":");
@@ -145,34 +197,53 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       return !sharedHolds.has(slotId(slot));
     };
     const pack = (list) =>
-      list.filter(keep).slice(0, 3).map((slot) => ({
+      varySlots(list.filter(keep), 3).map((slot) => ({
         id: slotId(slot),
         date: String(slot.date || "").slice(0, 10),
         time: String(slot.time || "").slice(0, 5),
         label: String(slot.label || `${slot.date} ${slot.time}`),
       }));
-    let slots = pack(found);
+    let slots = pack(found).filter((slot) => !window.fromDate || slot.date >= window.fromDate);
     let requestedUnavailable = false;
-    const constrained = Boolean(args.date || args.dayPart || weekdays.length || Number.isFinite(afterHour) || Number.isFinite(beforeHour));
-    if (!slots.length && constrained) {
+    const constrained = Boolean(window.constrained || args.dayPart || weekdays.length || Number.isFinite(afterHour) || Number.isFinite(beforeHour));
+    if (!slots.length && constrained && window.reason !== "beyond_horizon") {
+      const laterFrom = window.onlyDate || window.fromDate || window.today;
       const wider = suggestAvailableSlots(agenda?.appointments || [], policy.hours, {
-        count: 48,
-        duration,
-        days: 21,
-        now: now instanceof Date ? now : new Date(),
-        excludeSlots: [...sharedHolds].map((id) => {
-          const [date, time] = String(id).split("|");
-          return { date, time };
-        }),
-        cabinId: String(args.cabinId || ""),
+        ...searchBase,
+        days: Math.max(window.spanDays, 21),
+        date: "",
+        fromDate: laterFrom,
+        untilDate: window.horizon,
+        weekdays: [],
+        dayPart: "",
       });
-      slots = pack(wider);
-      requestedUnavailable = slots.length > 0;
+      slots = pack(wider).filter((slot) => slot.date >= laterFrom);
+      requestedUnavailable = true;
     }
     offered.splice(0, offered.length, ...slots);
+    const coverage = {
+      searchedFrom: window.fromDate || window.today,
+      searchedUntil: window.untilDate || window.horizon,
+      covered: window.covered !== false,
+    };
+    if (!slots.length) {
+      return {
+        slots: [],
+        requestedUnavailable: constrained,
+        ...coverage,
+        note: constrained
+          ? "Aucun créneau réel sur la période demandée. Ne pas proposer de date antérieure à cette période."
+          : "",
+      };
+    }
     return requestedUnavailable
-      ? { slots, requestedUnavailable: true, note: "La période demandée n'a pas de créneau. Voici d'autres disponibilités réelles." }
-      : { slots };
+      ? {
+          slots,
+          requestedUnavailable: true,
+          ...coverage,
+          note: "La période demandée n'a pas de créneau. Voici des disponibilités réelles à partir de cette période, jamais avant.",
+        }
+      : { slots, ...coverage };
   }
 
   function readFacts() {
@@ -333,7 +404,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     }
     const service = serviceForOffer(policy, state.offer || "");
     const duration = service?.duration || 45;
-    if (sharedHolds.has(id) || isSlotBusy(agenda?.appointments || [], slot.date, slot.time, duration, args.cabinId || "")) {
+    if (sharedHolds.has(id) || isSlotBusy(agenda?.appointments || [], slot.date, slot.time, duration, args.cabinId || "", agenda?.rooms || [])) {
       return { ok: false, reason: "taken" };
     }
     sharedHolds.add(id);
@@ -450,6 +521,8 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
           appointmentDate: plan.appointment.date,
           appointmentTime: plan.appointment.time,
         },
+        confirmationGranted: policy?.confirmation?.granted === true,
+        messageAt: (now instanceof Date ? now : new Date(now || Date.now())).toISOString(),
       });
       state.plan = { ...crm, wrote: false, recorded: false };
       if (crm.applied && crm.lead) {
@@ -660,13 +733,16 @@ function toolCatalog() {
     },
     {
       name: "search_slots",
-      description: "Cherche des créneaux réels. N'invente rien. Les jours vont de 0 dimanche à 6 samedi. Si la période demandée est vide, l'outil renvoie d'autres disponibilités réelles et requestedUnavailable.",
+      description: "Cherche des créneaux réels sur la période demandée, y compris un mois entier ou une date à partir de. N'invente rien. Les jours vont de 0 dimanche à 6 samedi. Ne renvoie jamais une date antérieure à la disponibilité exprimée. N'affirme une période vérifiée que si searchedFrom et searchedUntil la couvrent.",
       parameters: {
         type: "object",
         additionalProperties: false,
         properties: {
           offer: { type: "string" },
           date: { type: "string" },
+          fromDate: { type: "string" },
+          untilDate: { type: "string" },
+          month: { type: "string" },
           dayPart: { type: "string" },
           weekdays: { type: "array", items: { type: "integer" } },
           excludedWeekdays: { type: "array", items: { type: "integer" } },

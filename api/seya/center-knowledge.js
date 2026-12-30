@@ -92,6 +92,14 @@ const TECHNOLOGIES = [
     zones: /ventre|cuisse|hanche|graisse|gras|poignee|bras/,
   },
   {
+    key: "laser",
+    family: "epilation",
+    pattern: /(?<!lipo)laser/,
+    name: "l’épilation laser",
+    role: "qui cible le poil jusqu’à la racine",
+    zones: /poil|aisselle|maillot|jambe|visage|levre|menton|dos|bras|torse/,
+  },
+  {
     key: "laser-diode",
     family: "epilation",
     pattern: /laser (a )?diode|diode laser/,
@@ -304,7 +312,7 @@ function explicitlyUnavailable(sources, tech) {
   if (!tech?.pattern) {
     return false;
   }
-  const deny = /pas de |pas d'|sans |n[' ]utilise pas|ne (fait|propose|pratique) pas|non propose|indisponible|pas disponible/;
+  const deny = /pas de |pas d'|sans |n[' ]utilise pas|n[' ]utilisons pas|ne (?:fait|faisons|font|propose|proposons|proposent|pratique|pratiquons|pratiquent) pas|non propose|indisponible|pas disponible/;
   for (const source of [].concat(sources).filter(Boolean)) {
     for (const sentence of String(source).split(/(?<=[.!?…\n])\s+/)) {
       const value = normalize(sentence);
@@ -321,7 +329,16 @@ function technologyStatus(text, sources, family) {
   if (!asked.length) {
     return { asked: [], status: "", recorded: centerTechnologies(sources, family) };
   }
-  const recorded = asked.filter((tech) => centerTechnologies(sources, "").some((item) => item.key === tech.key) && !explicitlyUnavailable(sources, tech));
+  const known = centerTechnologies(sources, "");
+  const recorded = asked.filter((tech) => {
+    if (explicitlyUnavailable(sources, tech)) {
+      return false;
+    }
+    if (known.some((item) => item.key === tech.key)) {
+      return true;
+    }
+    return tech.key === "laser" && known.some((item) => String(item.key || "").startsWith("laser"));
+  });
   if (recorded.length) {
     return { asked, status: "recorded", recorded, missing: asked.filter((tech) => !recorded.includes(tech)) };
   }

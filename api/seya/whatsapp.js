@@ -1177,6 +1177,7 @@ async function handleIncoming(
     };
   }
   trace.centerId = context.centerId;
+  context.messageAt = new Date().toISOString();
   await rehomePhoneThread(supabase, incoming.phone, context.centerId).catch(
     (error) => {
       console.error("[seya/whatsapp] rehome", error);
@@ -1534,6 +1535,7 @@ async function handleIncoming(
             status: context.status,
             recall_date: context.recall_date,
             comment: context.latestComment,
+            updatedAt: context.updatedAt || "",
           }
         : null,
     }).catch((v2Error) => {
@@ -1898,7 +1900,8 @@ async function handleIncoming(
   }
 
   let presenceApplied = false;
-  const askedPresence = wantsConfirm(incoming.text) || Boolean(result?.via === "v2" && result.presence);
+  const confirmationGranted = moduleAllowed(seya, "confirmation");
+  const askedPresence = confirmationGranted && (wantsConfirm(incoming.text) || Boolean(result?.via === "v2" && result.presence));
   const presence = askedPresence && !wantedSlot
     ? {
       status: "RDV confirmé",
@@ -2406,7 +2409,7 @@ async function loadCenterAppointments(supabase, centerId) {
     .from("appointments")
     .select("appointment_date,starts_at,duration_minutes,status,room_id")
     .eq("center_id", centerId)
-    .gte("appointment_date", new Date().toISOString().slice(0, 10));
+    .gte("appointment_date", new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
 
   if (error) {
     console.error("[seya/whatsapp] appointments", error.message);
@@ -2432,13 +2435,29 @@ async function applyV2CrmPlan(supabase, centerId, context, plan) {
     return null;
   }
   const reminderDate = plan.recallDate || plan.lead?.recall_date || null;
-  const current = String(context.status || "");
-  if (current === status && String(context.recall_date || "") === String(reminderDate || "")) {
+  const { data: fresh, error: freshError } = await supabase
+    .from("leads")
+    .select("id,status,recall_date,updated_at")
+    .eq("id", context.leadId)
+    .eq("center_id", centerId)
+    .maybeSingle();
+  if (freshError || !fresh) {
+    return null;
+  }
+  const messageAt = String(context.messageAt || "");
+  if (fresh.updated_at && messageAt && Date.parse(fresh.updated_at) > Date.parse(messageAt)) {
+    return null;
+  }
+  const current = String(fresh.status || context.status || "");
+  if (current !== String(context.status || "") && current !== String(plan.previousStatus || "")) {
+    return null;
+  }
+  if (current === status && String(fresh.recall_date || context.recall_date || "") === String(reminderDate || "")) {
     return null;
   }
   if (
     !canSeyaSetCrmStatus(
-      { status: current, recall_date: context.recall_date },
+      { status: current, recall_date: fresh.recall_date || context.recall_date },
       { status, reminderDate },
     )
   ) {
@@ -2453,13 +2472,20 @@ async function applyV2CrmPlan(supabase, centerId, context, plan) {
   if (reminderDate) {
     patch.recall_date = reminderDate;
   }
-  const { error } = await supabase
+  let write = supabase
     .from("leads")
     .update(patch)
     .eq("id", context.leadId)
     .eq("center_id", centerId);
+  if (fresh.updated_at) {
+    write = write.eq("updated_at", fresh.updated_at);
+  }
+  const { data: written, error } = await write.select("id,status").maybeSingle();
   if (error) {
     throw new Error(error.message);
+  }
+  if (!written) {
+    return null;
   }
   await supabase.from("lead_events").insert({
     center_id: centerId,
