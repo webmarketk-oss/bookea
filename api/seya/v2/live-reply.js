@@ -7,7 +7,10 @@ const { message } = require("../agent");
 const { offeredSlots } = require("../conversation");
 const { noteConversationUsage } = require("../openai-usage");
 const { CHECKING_REPLY, MOVE_REPLY, bookingIntent, describeBooking } = require("./booking");
+const { spokenSlots } = require("../catalog-booking");
 const { decideTurn } = require("./decide");
+const { isLeadRefusal } = require("../conversation");
+const { isStop } = require("./confirmation");
 const { conversationEngine } = require("./engine");
 const { chooseModel, modelUsesReasoning } = require("./models");
 const { policyFromCenter } = require("./policy");
@@ -66,6 +69,13 @@ async function tryLiveV2Reply({
   const policy = policyFromCenter(
     center && center.settings ? center : { ...(center || {}), settings: { seya: source || {} } },
   );
+  if (source && typeof source === "object") {
+    source.agendaRooms = Array.isArray(source.agendaRooms) ? source.agendaRooms : [];
+    source.catalogServices = Array.isArray(source.catalogServices) && source.catalogServices.length
+      ? source.catalogServices
+      : policy.services;
+    source.agendaPlanning = source.agendaPlanning || policy.planning || null;
+  }
   let result;
   try {
     const seededQuote = conversation?.v2Memory?.quote || quoteMemoryFromSheet(quoteSheet);
@@ -122,6 +132,7 @@ async function tryLiveV2Reply({
       agenda: {
         appointments: Array.isArray(appointments) ? appointments : [],
         rooms: Array.isArray(source?.agendaRooms) ? source.agendaRooms : [],
+        practitioners: Array.isArray(source?.agendaPractitioners) ? source.agendaPractitioners : [],
       },
       now: now instanceof Date ? now : new Date(),
       model: runner.model,
@@ -134,7 +145,10 @@ async function tryLiveV2Reply({
   }
   const reply = String(result?.reply || "").trim();
   if (!result?.ok || !reply) {
-    const recovered = "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
+    const closed = conversation?.stopped === true || conversation?.v2Memory?.stopped === true || isStop(text) || isLeadRefusal(text);
+    const recovered = closed
+      ? "Bien compris, nous ne vous recontacterons pas."
+      : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
     const nextConversation = {
       ...conversation,
       messages: [...(conversation?.messages || []), message("lead", text), message("seya", recovered)],
@@ -150,7 +164,7 @@ async function tryLiveV2Reply({
       presence: null,
       via: "v2",
       model: runner.model,
-      action: "reply",
+      action: closed ? "stop" : "reply",
       crm: null,
       commercial: null,
       recovered: true,
@@ -200,7 +214,7 @@ async function tryLiveV2Reply({
   const booked = conversation?.bookedSlot?.date && conversation?.bookedSlot?.time ? conversation.bookedSlot : null;
   const deniesBooking = /ne retrouve pas|introuvable|pas pu enregistrer|n'ai pas pu enregistrer|pas de rendez-vous/i.test(reply);
   const alreadyBookedReply = booked
-    ? `C'est noté, votre rendez-vous est confirmé${booked.label ? ` : ${booked.label}` : ""}.`
+    ? `C'est noté, votre rendez-vous est enregistré${booked.label ? ` : ${booked.label}` : ""}.`
     : "";
   const outgoing = described.reason === "taken"
     ? "Ce créneau n’est plus disponible. Souhaitez-vous que je regarde un autre horaire ?"
@@ -222,7 +236,7 @@ async function tryLiveV2Reply({
     messages: [...(conversation?.messages || []), message("lead", text), message("seya", outgoing)],
     v2Memory: result.memory,
     stopped,
-    proposedSlots: shouldBook ? [] : slots,
+    proposedSlots: shouldBook ? [] : spokenSlots(outgoing, slots, conversation?.proposedSlots),
     updatedAt: (now instanceof Date ? now : new Date()).toISOString(),
   };
   noteConversationUsage(nextConversation, result?.usage);

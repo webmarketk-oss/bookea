@@ -86,12 +86,23 @@ test("une acceptation réserve le créneau réel, une question non", () => {
   const taken = bookingIntent({
     policy,
     text: "18h30",
-    conversation,
+    conversation: {
+      ...conversation,
+      messages: [{ author: "seya", text: "Je peux vous proposer jeu. 17/12 à 18h00 ou jeu. 17/12 à 18h30." }],
+    },
     appointments: [{ date: "2026-12-17", start: "18:30", status: "confirmed", duration: 45 }],
     seya: center.settings.seya,
   });
   assert.equal(taken.book, false);
   assert.equal(taken.reason, "taken");
+  const unspoken = bookingIntent({
+    policy,
+    text: "18h30",
+    conversation,
+    appointments: [],
+    seya: center.settings.seya,
+  });
+  assert.equal(unspoken.book, false);
   const presence = bookingIntent({
     policy,
     text: "Je confirme",

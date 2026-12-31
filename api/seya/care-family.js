@@ -512,15 +512,48 @@ function familyDefaultOffer(maps, family) {
   return best;
 }
 
+function dedicatedBriefWithoutHistoricalMap(seya, parts) {
+  const { briefsOf, exactBrief, keysEqual, normalizeCare } = require("./care-association");
+  const briefs = briefsOf(seya);
+  if (!briefs.length) {
+    return null;
+  }
+  const historical = new Set(["soin minceur", "minceur", "soin visage", "visage", "epilation definitive", "epilation laser", "epilation", "laser"]);
+  for (const part of parts) {
+    const brief = exactBrief(seya, part);
+    if (brief && !historical.has(normalizeCare(brief.name))) {
+      return brief;
+    }
+  }
+  const hay = parts.filter(Boolean).join(" ");
+  const mentioned = briefs.filter((item) => {
+    const name = normalizeCare(item.name);
+    if (!name || historical.has(name)) {
+      return false;
+    }
+    return keysEqual(item.name, hay) || new RegExp(`(?:^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`).test(normalizeCare(hay));
+  });
+  return mentioned.length === 1 ? mentioned[0] : null;
+}
+
 function findOfferMap(seya, ...parts) {
-  const maps = Array.isArray(seya?.offerMaps) ? seya.offerMaps : [];
+  const { findAssociatedOfferMap, isOpaqueCampaignCode } = require("./care-association");
+  const associated = findAssociatedOfferMap(seya, parts);
+  if (associated) {
+    return associated;
+  }
   const campaign = parts[0];
+  if (isOpaqueCampaignCode(campaign) && !parts.slice(1).some(Boolean)) {
+    return null;
+  }
+  if (dedicatedBriefWithoutHistoricalMap(seya, parts)) {
+    return null;
+  }
+  const maps = Array.isArray(seya?.offerMaps) ? seya.offerMaps : [];
   const treatment = parts[parts.length - 1];
   const hay = parts.filter(Boolean).join(" ");
   const needle = normalizeCare(hay);
   const compactHay = compactOfferKey(hay);
-  const campaignNeedle = normalizeCare(campaign);
-  const compactCampaign = compactOfferKey(campaign);
   const family =
     dominantAxisFamily(...parts) ||
     inferCareFamily(campaign) ||
@@ -545,10 +578,6 @@ function findOfferMap(seya, ...parts) {
     if (nMatch.length < 2) {
       continue;
     }
-    const campaignHit = Boolean(
-      campaignNeedle &&
-        (campaignNeedle === nMatch || compactCampaign === cMatch),
-    );
     const labelHit = Boolean(
       nLabel.length > 8 &&
         (needle === nLabel ||
@@ -556,24 +585,21 @@ function findOfferMap(seya, ...parts) {
           (nLabel.length > 12 && (needle.includes(nLabel) || nLabel.includes(needle)))),
     );
     const itemFamily = inferCareFamily(`${match} ${label}`);
-    if (!campaignHit && !labelHit && family && itemFamily && itemFamily !== family) {
+    if (!labelHit && family && itemFamily && itemFamily !== family) {
       continue;
     }
     let score = 0;
-    if (
-      campaignNeedle &&
-      (campaignNeedle === nMatch || compactCampaign === cMatch)
-    ) {
-      score = 5000 + nMatch.length;
-    } else if (labelHit) {
+    if (labelHit) {
       score = 4500 + nLabel.length;
     } else if (needle === nMatch || compactHay === cMatch) {
       score = 4000 + nMatch.length;
-    } else if (needle.includes(nMatch) || nMatch.includes(needle)) {
+    } else if (nMatch.length >= 4 && (needle.includes(nMatch) || (nMatch.includes(needle) && needle.length >= 4))) {
       score = 2000 + nMatch.length;
     } else if (
       cMatch.length > 3 &&
-      (compactHay.includes(cMatch) || cMatch.includes(compactHay))
+      /[a-z]/.test(cMatch) &&
+      !/[0-9]/.test(cMatch) &&
+      compactHay.includes(cMatch)
     ) {
       score = 500 + cMatch.length;
     }
@@ -582,7 +608,13 @@ function findOfferMap(seya, ...parts) {
       best = offerMapRow(item);
     }
   }
-  return best || familyDefaultOffer(maps, family);
+  if (best) {
+    return best;
+  }
+  if (isOpaqueCampaignCode(campaign)) {
+    return null;
+  }
+  return familyDefaultOffer(maps, family);
 }
 
 function offeredFamilies(seya) {

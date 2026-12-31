@@ -16,7 +16,7 @@ const COME_BACK =
 const NOT_NOW =
   /pas pour (le moment|l'instant|maintenant|tout de suite)|pour (le moment|l'instant),? (non|pas|je ne)|pas maintenant|pas tout de suite|une autre fois|plus tard|je ne suis pas (encore )?prete?/;
 const BOOKING_INTENT =
-  /\brdv\b|rendez[- ]vous|creneau|dispo|reserv|j'ai reflechi|je suis (decidee?|partante?|prete?)|on (peut|pourrait) (fixer|caler|prendre)|lundi|mardi|mercredi|jeudi|vendredi|samedi|\d{1,2}\s*h\b|semaine prochaine|demain|apres[- ]?midi|matin|soir|\bheure/;
+  /\brdv\b|rendez[- ]vous|creneau|dispo|reserv|j'ai reflechi|je suis (decidee?|partante?|prete?)|on (peut|pourrait) (fixer|caler|prendre)|lundi|mardi|mercredi|jeudi|vendredi|samedi|\d{1,2}\s*h\b|semaine prochaine|demain|apres[- ]?midi|matin|soir|\bheure|journee|horaire/;
 const RESUME_INTENT =
   /\brdv\b|rendez[- ]vous|creneau|reserv|j'ai reflechi|je suis (decidee?|partante?|prete?)|on (peut|pourrait) (fixer|caler|prendre)|(je peux|je pourrais|je voudrais|je souhaite|j'aimerais|je veux) venir|je suis dispo|(des|vos|une|de la) dispo|\b(finalement|en fait)\b.*\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|demain)\b|\b(y\s*a|ya|il y a|normalement (y\s*a|ya))\s+(du\s+)?(lundi|mardi|mercredi|jeudi|vendredi|samedi)\b|je (serai[st]?|suis) dispo|dispo (demain|lundi|mardi|mercredi|jeudi|vendredi|samedi)/;
 const OPEN_QUESTION =
@@ -28,6 +28,12 @@ function isPauseRequest(text) {
     return false;
   }
   if (!REFLECTION.test(value) && !COME_BACK.test(value) && !NOT_NOW.test(value)) {
+    return false;
+  }
+  if (
+    /plus tard/.test(value) &&
+    /journee|apres[- ]?midi|matin|soir|creneau|horaire|dispo|\?/.test(value)
+  ) {
     return false;
   }
   return !BOOKING_INTENT.test(value.replace(/pas (de )?(rdv|rendez[- ]vous)/g, ""));

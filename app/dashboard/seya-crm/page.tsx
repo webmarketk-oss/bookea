@@ -41,8 +41,8 @@ import {
   whatsappHref,
 } from "@/lib/seya-agent";
 import { applyCentreMessage } from "@/api/seya/conversation";
+import { associationCheckLabel } from "@/api/seya/care-association";
 import {
-  careLabelForFamily,
   findOfferMap,
   inferCareFamily,
   pickApprovedTemplate,
@@ -343,25 +343,21 @@ function OfferMapCheck({
   templates,
 }: {
   offer: { match: string; label: string; template?: string };
-  briefs: { name: string }[];
+  briefs: { name: string; title?: string; brief?: string }[];
   templates: WaTemplate[] | null;
 }) {
   if (!offer.match.trim()) {
     return null;
   }
-  const family = inferCareFamily(`${offer.label} ${offer.match}`);
-  const brief = family
-    ? briefs.find((item) => inferCareFamily(item.name) === family)
-    : null;
+  const check = associationCheckLabel({ treatmentBriefs: briefs, offerMaps: [offer] }, offer);
+  const family = inferCareFamily(`${check.briefName || ""} ${offer.label} ${offer.match}`);
   const wanted = String(offer.template || "").trim();
   const found = wanted ? templates?.find((item) => item.name === wanted) : null;
   const auto = templates ? pickApprovedTemplate(templates, family) : null;
 
-  const soin = !family
-    ? { ok: false, text: "Soin non reconnu : ajoute minceur, laser ou visage dans le texte." }
-    : !brief
-      ? { ok: false, text: `${careLabelForFamily(family)} : aucune fiche soin correspondante plus bas.` }
-      : { ok: true, text: `${careLabelForFamily(family)} → fiche « ${brief.name} »` };
+  const soin = check.ok
+    ? { ok: true, text: check.text }
+    : { ok: false, text: check.text };
 
   const modele = !templates
     ? { ok: false, text: "Modèles WhatsApp non vérifiés (Meta injoignable)." }
@@ -939,7 +935,11 @@ export default function SeyaCrmPage() {
       return;
     }
     const activeId = readActiveCenterId();
-    if (activeId && activeId !== targetCenterId) {
+    if (
+      activeId &&
+      activeId !== targetCenterId &&
+      settingsCenterIdRef.current !== targetCenterId
+    ) {
       setAgentFeedback(
         "Le centre actif a changé : réglages non enregistrés.",
       );

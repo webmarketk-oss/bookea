@@ -1738,7 +1738,11 @@ test("hors zone, reviendra et rappel lundi ferment le fil sans créneaux", async
       reminderDate: null,
     },
   );
-  assert.equal(crmUpdateFromLeadMessage("Je suis hors zone", thursday), null);
+  assert.deepEqual(crmUpdateFromLeadMessage("Je suis hors zone", thursday), {
+    status: "Hors zone",
+    conversationStatus: "Terminé",
+    reminderDate: null,
+  });
   assert.equal(
     crmUpdateFromLeadMessage(
       "Bonjour, désolée, merci pour votre réponse !! Mais j’ai fait une erreur, j’habite dans le 01, et j’ai peur que cela me fasse beaucoup de route !! Bonne journée !!",
@@ -1801,7 +1805,7 @@ test("hors zone, reviendra et rappel lundi ferment le fil sans créneaux", async
   conversation = await reply(conversation, "Je suis trop loin, c’est hors zone");
   assert.notEqual(conversation.status, "Terminé");
   assert.notEqual(conversation.status, "Hors zone");
-  assert.match(lastSeya(conversation), /déplacer/i);
+  assert.match(lastSeya(conversation), /déplacer|secteur/i);
 
   conversation = startConversation(
     {

@@ -1,4 +1,5 @@
 const { APPOINTMENT_SELECT } = require("./issue");
+const { protectAppointmentWrite } = require("./booking-guard");
 const {
   CLIENT_CONFIRMED,
   appendStatusHistory,
@@ -445,26 +446,77 @@ async function applyReschedule(supabase, row, date, time, source = "client_link"
     updated_at: now,
   };
 
-  const { data, error } = await supabase
-    .from("appointments")
-    .update({
-      appointment_date: date,
-      starts_at: time,
-      ends_at: minutesToTime(end),
-      duration_minutes: duration,
-      status: "confirmed",
-      confirmed_at: row.confirmed_at || now,
-      cancelled_at: null,
-      client_response: CLIENT_CONFIRMED,
-      confirmation_token_slot: appointmentSlot(date, time),
-      confirmation_token_expires_at: confirmationExpiresAt(date),
-      status_history: nextHistory,
-      updated_at: now,
-    })
-    .eq("id", row.id)
-    .is("cancelled_at", null)
-    .select("id")
-    .maybeSingle();
+  let data = null;
+  let error = null;
+  try {
+    data = await protectAppointmentWrite({
+      supabase,
+      centerId: row.center_id,
+      candidate: {
+        id: row.id,
+        date,
+        time,
+        duration,
+        cabinId: row.room_id,
+        practitionerId: row.practitioner_id,
+      },
+      write: async () => {
+        const updated = await supabase
+          .from("appointments")
+          .update({
+            appointment_date: date,
+            starts_at: time,
+            ends_at: minutesToTime(end),
+            duration_minutes: duration,
+            status: "confirmed",
+            confirmed_at: row.confirmed_at || now,
+            cancelled_at: null,
+            client_response: CLIENT_CONFIRMED,
+            confirmation_token_slot: appointmentSlot(date, time),
+            confirmation_token_expires_at: confirmationExpiresAt(date),
+            status_history: nextHistory,
+            updated_at: now,
+          })
+          .eq("id", row.id)
+          .is("cancelled_at", null)
+          .select("id")
+          .maybeSingle();
+        if (updated.error) {
+          throw new Error(updated.error.message);
+        }
+        return updated.data;
+      },
+      rollback: async () => {
+        await supabase
+          .from("appointments")
+          .update({
+            appointment_date: previousDate,
+            starts_at: previousTime,
+            ends_at: row.ends_at,
+            duration_minutes: row.duration_minutes,
+            status: row.status,
+            confirmed_at: row.confirmed_at,
+            cancelled_at: row.cancelled_at,
+            client_response: row.client_response,
+            confirmation_token_slot: row.confirmation_token_slot,
+            confirmation_token_expires_at: row.confirmation_token_expires_at,
+            status_history: row.status_history,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", row.id)
+          .eq("center_id", row.center_id);
+      },
+    });
+  } catch (writeError) {
+    if (writeError?.code === "slot_taken" || writeError?.message === "slot_taken") {
+      return {
+        state: currentState,
+        row,
+        error: "unavailable",
+      };
+    }
+    error = writeError;
+  }
 
   if (error) {
     throw new Error(error.message);

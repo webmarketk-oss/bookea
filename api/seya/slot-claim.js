@@ -1,10 +1,11 @@
 /**
- * Empêche deux réservations simultanées du même créneau.
- * N'autorise personne de plus, et n'enlève personne : si la table n'existe pas
- * ou si l'écriture échoue pour une autre raison, la réservation continue
- * avec le contrôle déjà en place. Un créneau n'est confirmé qu'après l'insert.
+ * Empêche deux réservations simultanées qui se chevauchent dans une même cabine
+ * ou pour une même praticienne. Indépendant de tout drapeau d'optimisation.
+ * Si la table n'existe pas, la réservation continue avec le contrôle d'agenda.
+ * Un créneau n'est confirmé qu'après l'insert.
  */
 const CLAIM_MS = 15 * 1000;
+const LOCK_START = "lock";
 
 function isMissingRelation(error) {
   const code = String(error?.code || "");
@@ -24,6 +25,22 @@ function isDuplicate(error) {
 
 function bookingMayConfirm(saved) {
   return saved === true;
+}
+
+function bookingLockKeys(slot) {
+  const keys = [];
+  const cabin = String(slot?.roomKey || slot?.cabinId || "").trim();
+  const practitioner = String(slot?.practitionerKey || slot?.practitionerId || "").trim();
+  if (cabin) {
+    keys.push(cabin);
+  }
+  if (practitioner) {
+    keys.push(`practitioner:${practitioner}`);
+  }
+  if (!keys.length) {
+    keys.push("none");
+  }
+  return [...new Set(keys)].sort();
 }
 
 async function reserveSlot(supabase, slot) {
@@ -100,6 +117,34 @@ async function releaseSlot(supabase, row) {
   }
 }
 
+async function reserveBookingLocks(supabase, slot) {
+  const keys = bookingLockKeys(slot);
+  const rows = [];
+  for (const roomKey of keys) {
+    const reserved = await reserveSlot(supabase, {
+      ...slot,
+      roomKey,
+      start: LOCK_START,
+    });
+    if (reserved.taken) {
+      for (const row of rows) {
+        await releaseSlot(supabase, row);
+      }
+      return { claimed: false, taken: true, takenKey: roomKey, rows: [] };
+    }
+    if (reserved.claimed && reserved.row) {
+      rows.push(reserved.row);
+    }
+  }
+  return { claimed: rows.length > 0, taken: false, rows };
+}
+
+async function releaseBookingLocks(supabase, rows) {
+  for (const row of rows || []) {
+    await releaseSlot(supabase, row);
+  }
+}
+
 /**
  * insert() doit renvoyer true seulement si la ligne de rendez-vous est enregistrée.
  * Sinon aucune confirmation n'est produite.
@@ -108,10 +153,11 @@ async function guardBooking(supabase, enabled, slot, insert) {
   let claim = null;
   try {
     if (enabled) {
-      claim = await reserveSlot(supabase, slot);
+      claim = await reserveBookingLocks(supabase, slot);
       if (claim.taken) {
         const error = new Error("slot_taken");
         error.code = "slot_taken";
+        error.takenKey = claim.takenKey || "";
         throw error;
       }
     }
@@ -121,15 +167,18 @@ async function guardBooking(supabase, enabled, slot, insert) {
     }
     return { saved: true };
   } finally {
-    if (claim?.claimed) {
-      await releaseSlot(supabase, claim.row);
+    if (claim?.rows?.length) {
+      await releaseBookingLocks(supabase, claim.rows);
     }
   }
 }
 
 module.exports = {
+  bookingLockKeys,
   bookingMayConfirm,
   guardBooking,
+  releaseBookingLocks,
   releaseSlot,
+  reserveBookingLocks,
   reserveSlot,
 };

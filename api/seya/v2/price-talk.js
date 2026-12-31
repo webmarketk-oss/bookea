@@ -37,7 +37,7 @@ function asksPrice(text) {
   if (/combien de temps|combien de seances|duree|dure combien|combien de temps/.test(value) && !/prix|tarif|coute|\bcout\b/.test(value)) {
     return false;
   }
-  return /prix|tarif|combien|coute|\bcout\b|\bdevis\b/.test(value);
+  return /prix|tarif|combien|coute|\bcout\b|\bdevis\b/.test(value) || /\bc'?est\s+\d+(?:[.,]\d+)?\s*(?:€|euros?)/.test(value);
 }
 
 const ZONE_PATTERNS = [
@@ -152,6 +152,9 @@ function asksSessionPrice(text) {
   if (/decouverte|bilan|diagnostic/.test(value)) {
     return false;
   }
+  if (/a l'?unite|seance a l'?unite|une seule seance/.test(value) && asksPrice(text)) {
+    return true;
+  }
   return /seance suivante|une seance|la seance|par seance/.test(value) && asksPrice(text);
 }
 
@@ -234,6 +237,31 @@ function effectiveMode(disclosure, instructions) {
   return "packages_on_request";
 }
 
+function escaped(value) {
+  return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function nameInText(name, text) {
+  const needle = plain(name);
+  const hay = plain(text);
+  if (!needle || !hay) {
+    return false;
+  }
+  if (needle === hay) {
+    return true;
+  }
+  return new RegExp(`(?:^|[^a-z0-9])${escaped(needle)}(?:$|[^a-z0-9])`).test(hay);
+}
+
+function negatedName(name, text) {
+  const needle = plain(name);
+  const hay = plain(text);
+  if (!needle || !hay) {
+    return false;
+  }
+  return new RegExp(`(?:pas|non|sans|ni)\\s+(?:la |le |l'|une |un |de |d')?${escaped(needle)}`).test(hay);
+}
+
 function byName(items, offer) {
   const needle = plain(offer);
   const list = items || [];
@@ -241,15 +269,119 @@ function byName(items, offer) {
   if (exact) {
     return exact;
   }
-  const partial = list.find((item) => {
-    const name = plain(item.name);
-    return name && needle && (needle.includes(name) || name.includes(needle));
-  });
-  if (partial) {
-    return partial;
+  const contained = list
+    .filter((item) => {
+      const name = plain(item.name);
+      if (!name || !needle) {
+        return false;
+      }
+      if (nameInText(name, needle)) {
+        return true;
+      }
+      return name.includes(needle) && needle.length > 4;
+    })
+    .sort((left, right) => plain(right.name).length - plain(left.name).length);
+  if (contained[0]) {
+    return contained[0];
   }
   const tokens = needle.split(/[^a-z0-9]+/).filter((token) => token.length > 4);
-  return list.find((item) => tokens.some((token) => plain(item.name).includes(token))) || null;
+  const tokenHits = list
+    .filter((item) => tokens.some((token) => nameInText(token, item.name) || plain(item.name) === token))
+    .sort((left, right) => plain(right.name).length - plain(left.name).length);
+  return tokenHits[0] || null;
+}
+
+function offerMapFor(policy, offer) {
+  const { resolveCareAssociation } = require("../care-association");
+  const needle = plain(offer);
+  if (!needle) {
+    return null;
+  }
+  const resolved = resolveCareAssociation(
+    { offerMaps: policy?.offerMaps || [], treatmentBriefs: policy?.briefs || [] },
+    { campaign: offer, treatment: offer, offer },
+  );
+  if (resolved.map) {
+    return resolved.map;
+  }
+  if (resolved.brief) {
+    return null;
+  }
+  const maps = policy?.offerMaps || [];
+  const exact = maps.find((item) => plain(item.label) === needle || plain(item.match) === needle);
+  if (exact) {
+    return exact;
+  }
+  if (String(offer || "").trim().split(/\s+/).length > 4) {
+    return null;
+  }
+  return maps.find((item) => {
+    const label = plain(item.label);
+    const match = plain(item.match);
+    return (label && (needle.includes(label) || label.includes(needle)))
+      || (match && nameInText(match, needle) && !negatedName(match, offer));
+  }) || null;
+}
+
+function briefForOfferName(policy, offer) {
+  const { resolveCareAssociation, briefForOfferMap } = require("../care-association");
+  const resolved = resolveCareAssociation(
+    { offerMaps: policy?.offerMaps || [], treatmentBriefs: policy?.briefs || [] },
+    { campaign: offer, treatment: offer, offer },
+  );
+  if (resolved.brief) {
+    return resolved.brief;
+  }
+  const mapped = offerMapFor(policy, offer);
+  if (mapped) {
+    const matched = briefForOfferMap(
+      { offerMaps: policy?.offerMaps || [], treatmentBriefs: policy?.briefs || [] },
+      mapped,
+    );
+    if (matched) {
+      return matched;
+    }
+  }
+  return byName(policy?.briefs || [], offer);
+}
+
+function amountFromLabel(label) {
+  const match = String(label || "").match(/(\d+(?:[.,]\d+)?)\s*(?:€|euros?)/i);
+  return match ? `${String(match[1]).replace(".", ",")} €`.replace(",00 €", " €") : "";
+}
+
+function recordedDurationMinutes(brief) {
+  const stored = Number(brief?.durationMinutes);
+  if (Number.isFinite(stored) && stored > 0) {
+    return stored;
+  }
+  const text = String(brief?.brief || "");
+  const hours = text.match(/(\d+)\s*h(?:eures?)?(?:\s*(\d+))?/i) || text.match(/(\d+)\s*heures?/i);
+  if (hours) {
+    return Number(hours[1]) * 60 + Number(hours[2] || 0);
+  }
+  const minutes = text.match(/(\d+)\s*minutes?/i);
+  return minutes ? Number(minutes[1]) : 0;
+}
+
+function recordedDurationLine(brief) {
+  const minutes = recordedDurationMinutes(brief);
+  if (!minutes) {
+    return "";
+  }
+  if (minutes % 60 === 0) {
+    return `Durée : ${minutes / 60} h`;
+  }
+  if (minutes > 60) {
+    return `Durée : ${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
+  }
+  return `Durée : ${minutes} minutes`;
+}
+
+function sameRecordedAmount(left, right) {
+  const a = recordedAmounts([left])[0];
+  const b = recordedAmounts([right])[0];
+  return Boolean(a && b && a === b);
 }
 
 function priceFromBrief(brief, kind) {
@@ -268,7 +400,7 @@ function priceFromBrief(brief, kind) {
 
 function catalog(policy, offer) {
   const briefs = policy?.briefs || [];
-  let brief = byName(briefs, offer);
+  let brief = briefForOfferName(policy, offer);
   if (!brief && isDiscoveryOffer(offer)) {
     const priced = briefs.filter((item) => String(item.pricing?.bilan || item.pricing?.discovery || "").trim());
     brief = priced.length === 1 ? priced[0] : null;
@@ -285,12 +417,27 @@ function catalog(policy, offer) {
       entries.push({ kind, line: `${label} : ${text}` });
     }
   };
+  const mapped = offerMapFor(policy, offer) || (brief ? offerMapFor(policy, brief.name) : null);
+  const offerAmount = amountFromLabel(mapped?.label || offer);
+  if (offerAmount) {
+    push("offer", "Offre", `${offerAmount} pour l'ensemble`);
+  }
   push("bilan", "Bilan", pricing.bilan);
   push("discovery", "Séance découverte", pricing.discovery);
   push("session", brief?.name || "Séance", pricing.session);
   push("package", "Cure", pricing.package);
+  const pack = String(brief?.brief || "").match(/(\d+)\s*s[ée]ances?[^\n.]{0,48}?(\d+(?:[.,]\d+)?)\s*€/i);
+  if (pack && !entries.some((item) => item.kind === "offer" && recordedAmounts([item.line]).includes(String(pack[2]).replace(/[.,]\d+$/, "")))) {
+    push("offer", "Offre", `${pack[2]} € pour l'ensemble`);
+  }
   if (service?.price != null && Number.isFinite(Number(service.price)) && Number(service.price) > 0) {
     push("service", service.name, `${service.price} €`);
+  }
+  const bilan = entries.find((item) => item.kind === "bilan");
+  const discovery = entries.find((item) => item.kind === "discovery");
+  if (bilan && discovery && sameRecordedAmount(bilan.line, discovery.line) && hasRecordedTariff(bilan.line) && !entries.some((item) => item.kind === "offer")) {
+    const amount = recordedAmounts([bilan.line])[0];
+    entries.unshift({ kind: "offer", line: `Offre : ${amount} € pour l'ensemble` });
   }
   return entries;
 }
@@ -299,6 +446,13 @@ function careFamily(text) {
   const value = plain(text);
   if (/soin visage|lift\s*4/.test(value) && !/epilation|laser/.test(value)) {
     return "visage";
+  }
+  const cryotherapieNegated = /(?:pas|non|sans|ni)\s+(?:la |le |l'|une |un |de |d')?cryotherapie/.test(value);
+  if (/cryotherapie/.test(value) && !cryotherapieNegated) {
+    return "cryotherapie";
+  }
+  if (/\bcryo\b/.test(value) && (!/cryotherapie/.test(value) || cryotherapieNegated)) {
+    return "cryo";
   }
   if (/\bminceur\b/.test(value) && !/epilation|laser/.test(value)) {
     return "minceur";
@@ -322,11 +476,16 @@ function briefForFamily(policy, family, text = "") {
       || matches[0]
       || null;
   }
+  if (family === "cryotherapie") {
+    return briefs.find((item) => /cryotherapie/.test(plain(item.name))) || briefs.find((item) => /cryotherapie/.test(plain(item.brief))) || null;
+  }
+  if (family === "cryo") {
+    return briefs.find((item) => /\bcryo\b/.test(plain(item.name)) && !/cryotherapie/.test(plain(item.name)))
+      || briefs.find((item) => /\bcryo\b/.test(plain(`${item.name} ${item.brief}`)) && !/cryotherapie/.test(plain(item.name)))
+      || null;
+  }
   if (family === "minceur") {
-    const matches = briefs.filter((item) => /minceur|silhouette|cryo/.test(plain(`${item.name} ${item.brief}`)));
-    if (/cryo/.test(asked)) {
-      return matches.find((item) => /cryo/.test(plain(`${item.name} ${item.brief}`))) || matches[0] || null;
-    }
+    const matches = briefs.filter((item) => /minceur|silhouette/.test(plain(`${item.name} ${item.brief}`)));
     return matches.find((item) => /minceur|silhouette/.test(plain(item.name))) || matches[0] || null;
   }
   if (family === "laser") {
@@ -336,12 +495,21 @@ function briefForFamily(policy, family, text = "") {
 }
 
 function offerForTurn(policy, formOffer, text) {
-  const named = (policy?.briefs || []).find((item) => {
-    const name = plain(item.name);
-    return name.length > 3 && plain(text).includes(name);
-  });
-  if (named?.name) {
-    return named.name;
+  const { isOpaqueCampaignCode, exactBrief } = require("../care-association");
+  const mentioned = (policy?.briefs || []).filter((item) => nameInText(item.name, text) && !negatedName(item.name, text));
+  if (mentioned.length === 1 && mentioned[0]?.name) {
+    return mentioned[0].name;
+  }
+  if (
+    isOpaqueCampaignCode(formOffer) &&
+    !offerMapFor(policy, formOffer) &&
+    !exactBrief({ treatmentBriefs: policy?.briefs || [] }, formOffer)
+  ) {
+    return formOffer;
+  }
+  const mappedFromText = String(text || "").trim().split(/\s+/).length <= 4 ? offerMapFor(policy, text) : null;
+  if (mappedFromText?.match) {
+    return mappedFromText.label && plain(text) === plain(mappedFromText.label) ? mappedFromText.label : mappedFromText.match;
   }
   const current = careFamily(formOffer) || (/\bvisage\b/.test(plain(formOffer)) ? "visage" : "");
   let family = careFamily(text);
@@ -356,6 +524,10 @@ function offerForTurn(policy, formOffer, text) {
     if (brief?.name) {
       return brief.name;
     }
+  }
+  const mappedFromOffer = offerMapFor(policy, formOffer);
+  if (mappedFromOffer?.match) {
+    return formOffer;
   }
   if (!asksPackagePrice(text)) {
     return formOffer;
@@ -412,7 +584,11 @@ function caresMentioned(policy, text) {
   if ((/\bvisage\b/.test(value) || /\btaches?\b/.test(value)) && family !== "laser" && !/epilation|laser/.test(value)) {
     push(briefForFamily(policy, "visage", text)?.name);
   }
-  if (/\b(minceur|silhouette|ventre|cryo)\b/.test(value) && family !== "laser") {
+  if (family === "cryotherapie") {
+    push(briefForFamily(policy, "cryotherapie", text)?.name);
+  } else if (family === "cryo") {
+    push(briefForFamily(policy, "cryo", text)?.name);
+  } else if (/\b(minceur|silhouette|ventre)\b/.test(value) && family !== "laser") {
     push(briefForFamily(policy, "minceur", text)?.name);
   }
   return names;
@@ -464,9 +640,13 @@ function careTariffEntries(policy, name) {
     }
   }
   const packages = pickKinds(entries, ["package"]);
+  const offers = pickKinds(entries, ["offer"]).filter((item) => hasRecordedTariff(item.line));
   const starting = entries.filter((item) => startingPriceLine(item.line) && hasRecordedTariff(item.line));
   const sessions = sessionCommunicable(brief) ? pickKinds(entries, ["session"]).filter((item) => hasRecordedTariff(item.line)) : [];
   const services = pickKinds(entries, ["service"]);
+  if (offers.length) {
+    return offers;
+  }
   if (starting.some((item) => item.kind === "package" || item.kind === "session")) {
     return starting;
   }
@@ -500,7 +680,7 @@ function pickKinds(entries, kinds) {
 }
 
 function briefForCatalog(policy, offer) {
-  return byName(policy?.briefs || [], offer);
+  return briefForOfferName(policy, offer);
 }
 
 function selectPriceLines({ policy, offer, text, context, history }) {
@@ -509,8 +689,9 @@ function selectPriceLines({ policy, offer, text, context, history }) {
   const thread = context || leadContext(history);
   const hay = `${thread || ""} ${text || ""}`.trim();
   const pricedOffer = offerForConversation(policy, offer, text, history) || offerForTurn(policy, offer, hay) || offer;
-  const laser = isLaserCare(policy, pricedOffer, hay);
-  const zones = laser ? askedZones(hay) : [];
+  const latestFamily = careFamily(text);
+  const laser = latestFamily && latestFamily !== "laser" ? false : isLaserCare(policy, pricedOffer, hay);
+  const zones = laser ? askedZones(latestFamily === "laser" || askedZones(text).length ? text : hay) : [];
   const zoneLines = zoneGridLines(policy, pricedOffer, zones);
   const priceAsked = asksPriceTurn(policy, text, thread);
   const several = requestedCares(policy, text, thread, pricedOffer);
@@ -556,9 +737,21 @@ function selectPriceLines({ policy, offer, text, context, history }) {
   const discovery = isDiscoveryOffer(chosenOffer);
   const trialOffer = /\bessai\b/.test(plain(chosenOffer));
   const withholdPackage = (mode !== "all_relevant" || !explicitCure) && !explicitCure;
+  const offerLine = entries.find((item) => item.kind === "offer" && hasRecordedTariff(item.line));
   let chosen = [];
   if (paymentOnly) {
     chosen = entries.filter((item) => /paiement|plusieurs fois|mensualit|en \d+ fois|jusqu.?a \d+ fois/.test(plain(item.line)));
+    if (!chosen.length) {
+      const source = `${brief?.pricing?.package || ""} ${brief?.brief || ""}`;
+      const pay = source.match(/(\d+)\s*(?:x|fois)/i);
+      if (pay) {
+        chosen = [{ kind: "payment", line: `Paiement : jusqu'à ${pay[1]} fois` }];
+      } else if (/paiement|plusieurs fois|mensualit/.test(plain(source))) {
+        chosen = [{ kind: "payment", line: `Paiement : ${String(brief?.pricing?.package || "").trim()}` }];
+      }
+    }
+  } else if (offerLine && priceAsked && !explicitSession && !explicitCure && !explicitBilan && !explicitDiscovery) {
+    chosen = [offerLine];
   } else if (explicitBilan) {
     chosen = pickKinds(entries, ["bilan"]);
     if (!chosen.length) {
@@ -587,11 +780,9 @@ function selectPriceLines({ policy, offer, text, context, history }) {
       chosen = pickKinds(entries, ["service", "session"]);
     }
   } else if (explicitSession) {
-    if (sessionCommunicable(brief) || mode === "all_relevant") {
-      chosen = pickKinds(entries, ["session"]);
-    }
-    if (!chosen.length && sessionCommunicable(brief)) {
-      chosen = pickKinds(entries, ["service"]);
+    chosen = pickKinds(entries, ["session"]).filter((item) => hasRecordedTariff(item.line));
+    if (!chosen.length) {
+      chosen = pickKinds(entries, ["service"]).filter((item) => hasRecordedTariff(item.line));
     }
   } else if (asksAmbiguousTariffs(text) && !String(chosenOffer || "").trim()) {
     chosen = [];
@@ -620,29 +811,44 @@ function selectPriceLines({ policy, offer, text, context, history }) {
       chosen = entries.filter((item) => item.kind === "session" || item.kind === "discovery" || item.kind === "bilan");
     }
   }
-  if (withholdPackage && !explicitCure) {
+  if (!paymentOnly && withholdPackage && !explicitCure) {
     const kept = chosen.filter((item) => item.kind !== "package");
     chosen = kept.some((item) => hasRecordedTariff(item.line)) || !chosen.some((item) => item.kind === "package" && startingPriceLine(item.line))
       ? kept
       : chosen.filter((item) => item.kind === "package");
   }
   if (!paymentOnly && !explicitCure && !explicitSession && !explicitBilan && !explicitDiscovery && String(brief?.pricing?.sessionPolicy || "").trim() === "after_bilan" && !zones.length) {
-    const first = pickKinds(entries, ["bilan", "discovery"]).filter((item) => hasRecordedTariff(item.line));
-    if (first.length) {
-      chosen = first;
+    if (offerLine) {
+      chosen = [offerLine];
+    } else {
+      const first = pickKinds(entries, ["bilan", "discovery"]).filter((item) => hasRecordedTariff(item.line));
+      if (first.length) {
+        chosen = first;
+      }
     }
   }
-  if (zones.length && zoneLines.length) {
+  if (offerLine && !paymentOnly && !explicitCure && !explicitSession && chosen.some((item) => item.kind === "bilan" || item.kind === "discovery" || item.kind === "offer")) {
+    const amounts = [...new Set(chosen.flatMap((item) => recordedAmounts([item.line])))];
+    if (amounts.length <= 1) {
+      chosen = [offerLine];
+    }
+  }
+  if (!paymentOnly && zones.length && zoneLines.length) {
     chosen = zoneLines.map((line) => ({ kind: "zone", line }));
-  } else if (zones.length && (laser || zoneLines.length)) {
+  } else if (!paymentOnly && zones.length && (laser || zoneLines.length)) {
     chosen = chosen.filter((item) => !genericLaserService(item) && item.kind !== "service");
-    chosen = chosen.filter((item) => lineFitsRequestedZones(item.line, zones) && (askedZones(item.line).length || /selon la zone/.test(plain(item.line)) || item.kind === "bilan" || item.kind === "discovery"));
+    chosen = chosen.filter((item) => lineFitsRequestedZones(item.line, zones) && (askedZones(item.line).length || /selon la zone/.test(plain(item.line)) || item.kind === "bilan" || item.kind === "discovery" || item.kind === "offer"));
     if (!chosen.length) {
       const fitted = entries.filter((item) => (item.kind === "session" || item.kind === "package") && lineFitsRequestedZones(item.line, zones) && (item.kind === "session" || explicitCure || /selon la zone/.test(plain(item.line))));
-      const offered = pickKinds(entries, ["bilan", "discovery"]);
-      chosen = [...offered, ...fitted];
+      chosen = offerLine ? [offerLine, ...fitted] : [...pickKinds(entries, ["bilan", "discovery"]), ...fitted];
     }
-  } else if (laser && !zones.length && !explicitBilan && !explicitDiscovery && !discovery) {
+    if (offerLine && chosen.some((item) => item.kind === "bilan" || item.kind === "discovery" || item.kind === "offer")) {
+      const amounts = [...new Set(chosen.flatMap((item) => recordedAmounts([item.line])))];
+      if (amounts.length <= 1) {
+        chosen = [offerLine];
+      }
+    }
+  } else if (!paymentOnly && laser && !zones.length && !explicitBilan && !explicitDiscovery && !discovery) {
     const sessionPolicy = String(brief?.pricing?.sessionPolicy || "").trim();
     if (sessionPolicy === "after_bilan" || sessionPolicy === "callback") {
       chosen = chosen.filter((item) => !genericLaserService(item) && item.kind !== "session");
@@ -655,7 +861,10 @@ function selectPriceLines({ policy, offer, text, context, history }) {
     ? ""
     : nextQuestion(policy, text, chosenOffer);
   const lines = chosen.map((item) => item.line);
-  const zonePriceMissing = zones.length && !lines.some((line) => askedZones(line).length && recordedAmounts([line]).length);
+  const zonePriceMissing = Boolean(
+    zones.length &&
+      !lines.some((line) => askedZones(line).length && recordedAmounts([line]).length),
+  );
   const missing = priceAsked && chosenOffer && (
     zonePriceMissing
     || (!recordedAmounts(lines).length && !lines.some((line) => /offert|offerte|gratuit/i.test(line)))
@@ -692,7 +901,7 @@ function speakPrices(lines) {
         return `${line}.`;
       }
       const name = String(label || "tarif").toLowerCase();
-      const article = /^(séance|seance|cure)/i.test(name) ? "La" : /^[aeiouyàâéèêëîïôùû]/i.test(name) ? "L'" : "Le";
+      const article = /^(séance|seance|cure|offre)/i.test(name) ? (/^offre/i.test(name) ? "L'" : "La") : /^[aeiouyàâéèêëîïôùû]/i.test(name) ? "L'" : "Le";
       const spokenName = article === "L'" ? `${article}${name}` : `${article} ${name}`;
       const clean = value.replace(/\buros\b/gi, "euros").replace(/à partir d\s+/gi, "à partir de ").replace(/a partir d\s+/gi, "à partir de ");
       if (!/\d/.test(clean) && !/offert|offerte|gratuit/i.test(clean)) {
@@ -797,8 +1006,11 @@ module.exports = {
   offerForTurn,
   normalizePriceDisclosure,
   recordedAmounts,
+  recordedDurationLine,
+  recordedDurationMinutes,
   recordedPriceLines,
   requestedCares,
+  resolveBrief: briefForOfferName,
   selectPriceLines,
   speakPrices,
 };

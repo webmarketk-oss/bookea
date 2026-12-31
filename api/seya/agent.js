@@ -172,19 +172,43 @@ function visitDurationMinutes(seya, conversation, extraText) {
   if (Number.isFinite(fromBrief) && fromBrief > 0) {
     return fromBrief;
   }
-  const fromCatalog = Number(pickCatalogService(seya, family)?.duration);
+  const fromCatalog = Number(
+    pickCatalogService(seya, family, conversationOffer(conversation, extraText))?.duration,
+  );
   if (Number.isFinite(fromCatalog) && fromCatalog > 0) {
     return fromCatalog;
   }
   return FAMILY_VISIT_MINUTES[family] || BILAN_DURATION_MINUTES;
 }
 
+function conversationOffer(conversation, extraText) {
+  return String(
+    conversation?.qualification?.need || conversation?.treatment || extraText || "",
+  ).trim();
+}
+
+function conversationAuthorizedRooms(seya, conversation, extraText) {
+  const { authorizedRooms, resolveOfferService } = require("./catalog-booking");
+  const rooms = Array.isArray(seya?.agendaRooms) ? seya.agendaRooms : [];
+  const service = resolveOfferService(
+    { services: seya?.catalogServices || [], offerMaps: seya?.offerMaps || [], briefs: seya?.treatmentBriefs || seya?.briefs || [] },
+    seya,
+    conversationOffer(conversation, extraText),
+  );
+  return authorizedRooms(rooms, service);
+}
+
 function conversationCabinId(seya, conversation, extraText) {
   const family = resolveActiveFamily(seya, conversation, extraText);
+  const rooms = conversationAuthorizedRooms(seya, conversation, extraText);
+  if (rooms.length) {
+    return rooms[0].id || "";
+  }
   return pickBookingResources({
     rooms: seya?.agendaRooms,
     seya,
     family,
+    offer: conversationOffer(conversation, extraText),
   }).cabinId;
 }
 
@@ -264,8 +288,6 @@ const aliases = [
   {
     keys: [
       "minceur",
-      "cryo",
-      "cryolipolyse",
       "cellulite",
       "ventre",
       "poids",
@@ -273,6 +295,8 @@ const aliases = [
     ],
     name: "Soin minceur",
   },
+  { keys: ["cryotherapie"], name: "Cryothérapie" },
+  { keys: ["cryolipolyse", "cryo"], name: "Cryo" },
   { keys: ["visage", "hydrafacial", "peau", "glow", "acne"], name: "Soin visage" },
 ];
 
@@ -818,7 +842,7 @@ function isSlotBusy(appointments, date, time, duration = BILAN_DURATION_MINUTES,
   const roomIds = (Array.isArray(rooms) ? rooms : [])
     .map((room) => String(room?.id || room || "").trim())
     .filter(Boolean);
-  if (!targetCabin && roomIds.length > 1) {
+  if (!targetCabin && roomIds.length >= 1) {
     return roomIds.every((roomId) => isSlotBusy(appointments, date, time, duration, roomId));
   }
   return (appointments || []).some((appointment) => {
@@ -849,7 +873,11 @@ function matchingSchedules(planning, date, practitioners) {
   return schedules.filter((schedule) => {
     const person = people.find((item) => item.id === schedule.practitionerId);
     const label = String(person?.name || schedule.practitionerId || "").trim().toLowerCase();
-    if (wanted.length && !wanted.some((name) => label.includes(name) || name.includes(label))) {
+    const ident = String(schedule.practitionerId || person?.id || "").trim().toLowerCase();
+    if (
+      wanted.length &&
+      !wanted.some((name) => label.includes(name) || name.includes(label) || ident === name || ident.includes(name) || name.includes(ident))
+    ) {
       return false;
     }
     const days = Array.isArray(schedule.workingDays) ? schedule.workingDays.map(Number) : [];
@@ -911,7 +939,14 @@ function confirmedAppointmentReply({
   centerName,
   centerAddress,
   brief,
+  confirmationEnabled,
+  confirmationGranted,
 } = {}) {
+  if (brief && typeof brief === "object") {
+    confirmationEnabled = brief.confirmationEnabled;
+    confirmationGranted = brief.confirmationGranted;
+    brief = brief.text || brief.brief || "";
+  }
   const parts = formatConfirmedSlot(slot);
   const name = String(centerName || "").trim();
   const address = String(centerAddress || "").trim();
@@ -925,11 +960,14 @@ function confirmedAppointmentReply({
   if (fromBrief) {
     return applyCenterPlace(fromBrief, where, Boolean(address));
   }
+  const venueFollowUp = confirmationEnabled === true && confirmationGranted === true;
   return [
-    "Parfait, votre rendez-vous est confirmé ✅",
+    "Parfait, votre rendez-vous est enregistré ✅",
     `📅 ${parts.day} ${parts.date} à ${parts.time}`.replace(/\s+/g, " ").trim(),
     `📍 ${where}`,
-    "Vous recevrez un SMS 48 h avant avec un lien pour confirmer ou modifier votre rendez-vous. En cas d’empêchement, merci de nous prévenir.",
+    venueFollowUp
+      ? "Vous recevrez un SMS 48 h avant avec un lien pour confirmer votre venue ou modifier votre rendez-vous. En cas d’empêchement, merci de nous prévenir."
+      : "En cas d’empêchement, merci de nous prévenir.",
     "À très bientôt,",
     "Seya",
   ].join("\n");
@@ -1137,12 +1175,14 @@ function fillOpening(template, vars) {
 }
 
 function findTreatmentBrief(seya, treatment, family) {
+  const { exactBrief, resolveCareAssociation } = require("./care-association");
   const settings = agentSettings(seya);
   const needle = normalize(treatment);
+  const allBriefs = settings.treatmentBriefs;
   const briefs = family
     ? briefsForFamily(seya, family)
-    : settings.treatmentBriefs;
-  const pool = briefs.length ? briefs : settings.treatmentBriefs;
+    : allBriefs;
+  const pool = briefs.length ? briefs : allBriefs;
   if (!needle && family) {
     return (
       pool.find((item) => inferCareFamily(item?.name) === family) || pool[0] || null
@@ -1151,15 +1191,40 @@ function findTreatmentBrief(seya, treatment, family) {
   if (!needle) {
     return null;
   }
+  const associated = resolveCareAssociation(settings, { treatment, campaign: treatment });
+  if (associated.brief) {
+    return associated.brief;
+  }
+  const exactAll = exactBrief(settings, treatment) || allBriefs.find((item) => normalize(item?.name) === needle);
+  if (exactAll) return exactAll;
   const exact = pool.find((item) => normalize(item?.name) === needle);
   if (exact) return exact;
-  const partial = pool.find((item) => {
-    const name = normalize(item?.name);
-    return name && (needle.includes(name) || name.includes(needle));
-  });
+  const partial = pool
+    .filter((item) => {
+      const name = normalize(item?.name);
+      if (!name) {
+        return false;
+      }
+      if (needle === name) {
+        return true;
+      }
+      if (name.length >= 4 && new RegExp(`(?:^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`).test(needle)) {
+        return true;
+      }
+      return needle.length >= 4 && new RegExp(`(?:^|[^a-z0-9])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`).test(name);
+    })
+    .sort((left, right) => normalize(right?.name).length - normalize(left?.name).length)[0];
   if (partial) return partial;
+  const dedicatedCryo = /cryotherapie/.test(needle)
+    ? allBriefs.find((item) => /cryotherapie/.test(normalize(item?.name)))
+    : /\bcryo\b|cryolipolyse/.test(needle)
+      ? allBriefs.find((item) => /\bcryo\b|cryolipolyse/.test(normalize(item?.name)) && !/cryotherapie/.test(normalize(item?.name)))
+      : null;
+  if (dedicatedCryo) {
+    return dedicatedCryo;
+  }
   const alias = aliases.find((item) => {
-    if (family && inferCareFamily(item.name) !== family) {
+    if (family && inferCareFamily(item.name) !== family && item.name !== "Cryo" && item.name !== "Cryothérapie") {
       return false;
     }
     return item.keys.some((key) => needle.includes(normalize(key)));
@@ -1169,10 +1234,20 @@ function findTreatmentBrief(seya, treatment, family) {
       ? pool.find((item) => inferCareFamily(item?.name) === family) || null
       : null;
   }
-  return (
+  const aliased =
+    allBriefs.find((item) => normalize(item?.name) === normalize(alias.name)) ||
     pool.find((item) => normalize(item?.name) === normalize(alias.name)) ||
-    null
-  );
+    null;
+  if (aliased) {
+    return aliased;
+  }
+  if (alias.name === "Cryo" || alias.name === "Cryothérapie") {
+    return (
+      allBriefs.find((item) => normalize(item?.name) === "soin minceur") ||
+      null
+    );
+  }
+  return null;
 }
 
 function buildOpeningMessage(context, centerName, seya) {
@@ -1483,21 +1558,23 @@ function message(author, text) {
 }
 
 function startConversation(context, centerName, seya) {
+  const { resolveCareAssociation } = require("./care-association");
   const treatment =
     isJunkTreatment(context.treatment) ? "" : context.treatment || "";
+  const associated = resolveCareAssociation(agentSettings(seya), {
+    campaign: context.campaign,
+    treatment: treatment || context.treatment,
+    offer: context.campaign,
+  });
   const family = inferFamily(seya, context.campaign, treatment || context.treatment);
   const treatmentFamily = familyFromTreatment(treatment);
   const alignedTreatment =
-    family && treatmentFamily && family !== treatmentFamily
-      ? careLabelForFamily(family)
+    associated.briefName ||
+    (family && treatmentFamily && family !== treatmentFamily
+      ? careLabelForFamily(family) || treatment
       : treatment ||
-        (family === "minceur"
-          ? "Soin minceur"
-          : family === "visage"
-            ? "Soin visage"
-            : family === "epilation"
-              ? "Épilation définitive"
-              : "");
+        careLabelForFamily(family) ||
+        "");
   const mappedOffer = resolveOfferLabel(
     seya,
     context.campaign,

@@ -1,10 +1,11 @@
 const { readHours } = require("../agent");
+const { matchCatalogService, readClosedDates } = require("../catalog-booking");
 const { formatCenterAddress, formatCenterEmail, formatCenterPhone } = require("../center-facts");
 const { centerNotifyEmails } = require("../center-notify");
 const { isLegacyGeneralBrief } = require("../general-brief");
 const { canBookSeya, resolveSeyaMission } = require("../mission");
 const { normalizeNegotiation } = require("./negotiation");
-const { normalizePriceDisclosure, selectPriceLines } = require("./price-talk");
+const { normalizePriceDisclosure, resolveBrief, selectPriceLines } = require("./price-talk");
 const { normalizeConfirmation } = require("./confirmation");
 const { normalizeRecovery } = require("./recovery");
 const { normalizeAutomationServices } = require("./automation-services");
@@ -49,7 +50,9 @@ function policyFromCenter(center) {
     .filter((item) => item.name);
   const briefs = asList(seya.treatmentBriefs).map((item) => ({
     name: String(item?.name || item?.title || "").trim(),
+    title: String(item?.title || "").trim(),
     brief: String(item?.brief || "").trim(),
+    durationMinutes: Number(item?.durationMinutes) > 0 ? Number(item.durationMinutes) : null,
     pricing: asRecord(item?.pricing),
     health: asRecord(item?.health),
   }));
@@ -76,6 +79,7 @@ function policyFromCenter(center) {
     relanceEnabled: typeof seya.relanceEnabled === "boolean" ? seya.relanceEnabled : mission === "welcome_relance" || mission === "welcome_relance_book",
     relances,
     hours: readHours(settings),
+    closedDates: readClosedDates(settings),
     planning,
     bookingHorizonDays: Math.min(186, Math.max(62, horizonMonths * 31)),
     services,
@@ -127,27 +131,11 @@ function notifyEmails(center, seya) {
 }
 
 function serviceForOffer(policy, offer) {
-  const needle = String(offer || "").trim().toLowerCase();
-  if (!needle) {
-    return null;
-  }
-  return (
-    policy.services.find((item) => item.name.toLowerCase() === needle) ||
-    policy.services.find((item) => needle.includes(item.name.toLowerCase()) || item.name.toLowerCase().includes(needle)) ||
-    null
-  );
+  return matchCatalogService(policy?.services, offer, policy);
 }
 
 function briefForOffer(policy, offer) {
-  const needle = String(offer || "").trim().toLowerCase();
-  if (!needle) {
-    return null;
-  }
-  return (
-    policy.briefs.find((item) => item.name.toLowerCase() === needle) ||
-    policy.briefs.find((item) => needle.includes(item.name.toLowerCase()) || item.name.toLowerCase().includes(needle)) ||
-    null
-  );
+  return resolveBrief(policy, offer);
 }
 
 function priceLines(policy, offer, text = "") {

@@ -1,8 +1,9 @@
-const { conversationCabinId, isSlotBusy, matchProposedSlot, visitDurationMinutes } = require("../agent");
+const { matchProposedSlot, visitDurationMinutes } = require("../agent");
 const { acceptsOfferedSlot, isConfirmingOfferedTime, offeredSlots, parseClockMinutes } = require("../conversation");
 const { euros, quoteDeposit } = require("../../../lib/online-deposit");
 const { serviceForOffer } = require("./policy");
 const { wantsConfirm } = require("./confirmation");
+const { bookingDuration, pickBookingAssignment, slotSpokenIn } = require("../catalog-booking");
 
 const CHECKING_REPLY =
   "Parfait, je vérifie le créneau dont nous avions parlé et je reviens vers vous tout de suite 😊";
@@ -13,8 +14,19 @@ function describeBooking({ slot, policy, seya, conversation, text, appointments 
   const service = serviceForOffer(policy, offer);
   const fromService = Number(service?.duration);
   const duration = fromService > 0 ? fromService : visitDurationMinutes(seya, conversation, text);
-  const cabinId = conversationCabinId(seya, conversation, text);
-  if (isSlotBusy(appointments || [], slot.date, slot.time, duration, cabinId)) {
+  const assigned = pickBookingAssignment({
+    policy,
+    seya,
+    offer,
+    rooms: seya?.agendaRooms || policy?.rooms || [],
+    practitioners: seya?.agendaPractitioners || [],
+    appointments: appointments || [],
+    date: slot.date,
+    time: slot.time,
+    duration: bookingDuration(service, duration),
+    preferredCabinId: slot.cabinId || "",
+  });
+  if (!assigned) {
     return { book: false, reason: "taken" };
   }
   const deposit = service?.depositEnabled === true ? quoteDeposit(service) : { cents: 0 };
@@ -26,11 +38,13 @@ function describeBooking({ slot, policy, seya, conversation, text, appointments 
     shouldBook: {
       date: String(slot.date || "").slice(0, 10),
       time: String(slot.time || "").slice(0, 5),
-      duration,
+      duration: assigned.duration,
       label: slot.label || `${slot.date} ${slot.time}`,
-      cabinId,
-      cabinName: String(service?.cabins || "").trim(),
-      practitionerName: String(service?.practitioners || "").trim(),
+      cabinId: assigned.cabinId,
+      cabinName: assigned.cabinName,
+      practitionerId: assigned.practitionerId,
+      practitionerName: assigned.practitionerName,
+      serviceName: assigned.serviceName,
     },
     depositNotice: notice,
   };
@@ -44,26 +58,30 @@ function lastSeyaText(conversation) {
   );
 }
 
-function slotMentionedIn(text, slot) {
-  const value = String(text || "").toLowerCase();
-  const time = String(slot?.time || "").slice(0, 5);
-  const label = String(slot?.label || "").toLowerCase();
-  if (label && value.includes(label)) {
-    return true;
+function slotMentionedIn(text, slot, list) {
+  return slotSpokenIn(text, slot, list);
+}
+
+function presentedSlots(conversation, pool) {
+  const slots = Array.isArray(pool) ? pool.filter((slot) => slot && slot.date && slot.time) : [];
+  const messages = [...(conversation?.messages || [])].reverse();
+  for (const item of messages) {
+    if (item?.author !== "seya") {
+      continue;
+    }
+    const mentioned = slots.filter((slot) => slotMentionedIn(item.text, slot, slots));
+    if (mentioned.length) {
+      return mentioned;
+    }
   }
-  if (time && (value.includes(time) || value.includes(time.replace(":", "h")))) {
-    return true;
-  }
-  const clocks = parseClockMinutes(text);
-  if (!clocks.length || !time) {
-    return false;
-  }
-  const [hour, minute] = time.split(":");
-  return clocks.includes(Number(hour) * 60 + Number(minute || 0));
+  const proposed = Array.isArray(conversation?.proposedSlots)
+    ? conversation.proposedSlots.filter((slot) => slot && slot.date && slot.time)
+    : [];
+  return proposed;
 }
 
 function chosenAcceptedSlot(text, conversation, pool) {
-  const slots = Array.isArray(pool) ? pool.filter((slot) => slot && slot.date && slot.time) : [];
+  const slots = presentedSlots(conversation, pool);
   if (!slots.length) {
     return null;
   }
@@ -76,16 +94,21 @@ function chosenAcceptedSlot(text, conversation, pool) {
   if (clocks.length) {
     return matchProposedSlot(text, slots, { confirmYes: true });
   }
-  if (/^(le |la )?(premier|premiere|1er)\b/.test(folded)) {
-    return slots[0] || null;
+  const ordinalText = folded.replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
+  const namesVisit = /\b(premiere|premier|1er|derniere|dernier)\s+(seance|visite|fois|rdv|rendez vous|soin)\b/.test(ordinalText);
+  const slotWord = /\b(creneau|horaire|propose|proposition)\b/.test(ordinalText);
+  if (!namesVisit || slotWord) {
+    if (/\b(le |la )?(premier|premiere|1er)( creneau| horaire)?\b/.test(ordinalText) && !/\b(deuxieme|second|dernier)\b/.test(ordinalText)) {
+      return slots[0] || null;
+    }
+    if (/\b(le |la )?(deuxieme|second|seconde|2e|2eme)( creneau| horaire)?\b/.test(ordinalText)) {
+      return slots[1] || null;
+    }
+    if (/\b(le |la )?(dernier|derniere)( creneau| horaire)?\b/.test(ordinalText)) {
+      return slots[slots.length - 1] || null;
+    }
   }
-  if (/^(le |la )?(deuxieme|second|seconde|2e|2eme)\b/.test(folded)) {
-    return slots[1] || null;
-  }
-  if (/^(le |la )?(dernier|derniere)\b/.test(folded)) {
-    return slots[slots.length - 1] || null;
-  }
-  const userMentioned = slots.filter((slot) => slotMentionedIn(text, slot));
+  const userMentioned = slots.filter((slot) => slotMentionedIn(text, slot, slots));
   if (userMentioned.length === 1) {
     return userMentioned[0];
   }
@@ -99,7 +122,7 @@ function chosenAcceptedSlot(text, conversation, pool) {
   if (slots.length === 1) {
     return slots[0];
   }
-  const lastMentioned = slots.filter((slot) => slotMentionedIn(lastSeyaText(conversation), slot));
+  const lastMentioned = slots.filter((slot) => slotMentionedIn(lastSeyaText(conversation), slot, slots));
   if (lastMentioned.length === 1) {
     return lastMentioned[0];
   }
@@ -170,6 +193,8 @@ module.exports = {
   bookingIntent,
   chosenAcceptedSlot,
   describeBooking,
+  presentedSlots,
+  slotMentionedIn,
   explicitSlotAccept,
   slotChoiceAmbiguous,
 };

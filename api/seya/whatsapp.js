@@ -28,6 +28,13 @@ const { timezoneForCenter } = require("../../lib/center-timezone");
 const { inferCareFamily, pickApprovedTemplate, resolveActiveFamily } = require("./care-family");
 const { matchCenterResource, pickBookingResources } = require("./axis-resources");
 const {
+  authorizedRooms,
+  losingBookingConflict,
+  matchCatalogService,
+  pickBookingAssignment,
+  resolveOfferService,
+} = require("./catalog-booking");
+const {
   knownMotive,
   notifyCenterSeyaAction,
   scheduleNotifyEnabled,
@@ -461,7 +468,7 @@ function outgoingWhatsAppTexts(followUps, draftedReply, previousSeya, inboundTex
     if (!text) {
       return false;
     }
-    if (/rendez-vous est confirmé/i.test(text)) {
+    if (/rendez-vous est (confirmé|enregistré)/i.test(text)) {
       return outgoing.findIndex((item) => item === text) === index;
     }
     const sameAsPrevious = String(text).trim() === String(previousSeya || "").trim();
@@ -1494,6 +1501,7 @@ async function handleIncoming(
       supabase.from("rooms").select("id,name").eq("center_id", center.id),
     ]);
     seya.agendaRooms = rooms || [];
+    seya.agendaPlanning = center.settings?.agenda?.team || seya.agendaPlanning || null;
     appointments = await loadCenterAppointments(supabase, center.id);
   } catch (loadError) {
     console.error("[seya/whatsapp] appointments failed", loadError);
@@ -1735,6 +1743,8 @@ async function handleIncoming(
         centerName: center.name,
         centerAddress: readCenterAddress(center),
         brief: seya.brief,
+        confirmationEnabled: seya?.confirmation?.enabled === true,
+        confirmationGranted: moduleAllowed(seya, "confirmation"),
       });
       const alreadyConfirmed = Boolean(booking?.already) && existing.status === "RDV confirmé";
       let confirmation = alreadyConfirmed ? "already" : "pending";
@@ -1858,11 +1868,34 @@ async function handleIncoming(
         next.bookedSlot = undefined;
       }
       const latestOccupancy = await loadCenterAppointments(supabase, center.id);
+      const offerName = next.qualification?.need || next.treatment || wantedSlot.serviceName || "";
+      const catalogPolicy = {
+        services: seya.catalogServices || center.settings?.public?.services || [],
+        offerMaps: seya.offerMaps || [],
+        briefs: seya.treatmentBriefs || [],
+        planning: seya.agendaPlanning || center.settings?.agenda?.team || null,
+      };
+      const offerService = resolveOfferService(catalogPolicy, seya, offerName);
+      const allowedRooms = authorizedRooms(seya.agendaRooms || [], offerService);
+      const durationMinutes = Number(wantedSlot.duration) > 0
+        ? Number(wantedSlot.duration)
+        : visitDurationMinutes(seya, next, "");
+      const slotStillFree = (candidate) => Boolean(pickBookingAssignment({
+        policy: catalogPolicy,
+        seya,
+        offer: offerName,
+        rooms: seya.agendaRooms || [],
+        practitioners: seya.agendaPractitioners || [],
+        appointments: latestOccupancy,
+        date: candidate.date,
+        time: candidate.time,
+        duration: durationMinutes,
+      }));
       const remaining = remainingOfferedSlots(
         existing.proposedSlots || existing.bookingState?.lastOfferedSlots || [],
         latestOccupancy,
         wantedSlot,
-      );
+      ).filter(slotStillFree);
       const alternatives = remaining.length
         ? remaining.slice(0, 2)
         : pickSlotsForState(
@@ -1872,14 +1905,15 @@ async function handleIncoming(
               ...(next.bookingState || {}),
               lastOfferedSlots: [],
               requestedDate: wantedSlot.date,
+              rooms: allowedRooms,
               rejectedSlots: [
                 ...((next.bookingState && next.bookingState.rejectedSlots) || []),
                 { date: wantedSlot.date, time: wantedSlot.time },
               ],
             },
             new Date(),
-            visitDurationMinutes(seya, next, ""),
-          );
+            durationMinutes,
+          ).filter(slotStillFree);
       if (next.bookingState) {
         next.bookingState.appointmentStatus = "proposed";
         next.bookingState.lastOfferedSlots = alternatives;
@@ -2407,10 +2441,29 @@ async function handleIncoming(
 async function loadCenterAppointments(supabase, centerId) {
   const { data, error } = await supabase
     .from("appointments")
-    .select("appointment_date,starts_at,duration_minutes,status,room_id")
+    .select("appointment_date,starts_at,duration_minutes,status,room_id,practitioner_id")
     .eq("center_id", centerId)
     .gte("appointment_date", new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
 
+  if (error && /practitioner_id/i.test(String(error.message || ""))) {
+    const retry = await supabase
+      .from("appointments")
+      .select("appointment_date,starts_at,duration_minutes,status,room_id")
+      .eq("center_id", centerId)
+      .gte("appointment_date", new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
+    if (retry.error) {
+      console.error("[seya/whatsapp] appointments", retry.error.message);
+      return [];
+    }
+    return (retry.data || []).map((row) => ({
+      date: row.appointment_date,
+      start: row.starts_at,
+      duration: row.duration_minutes,
+      status: row.status || "",
+      cabinId: row.room_id || "",
+      room_id: row.room_id || "",
+    }));
+  }
   if (error) {
     console.error("[seya/whatsapp] appointments", error.message);
     return [];
@@ -2423,6 +2476,8 @@ async function loadCenterAppointments(supabase, centerId) {
     status: row.status || "",
     cabinId: row.room_id || "",
     room_id: row.room_id || "",
+    practitionerId: row.practitioner_id || "",
+    practitioner_id: row.practitioner_id || "",
   }));
 }
 
@@ -2703,13 +2758,43 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     supabase.from("practitioners").select("id,first_name,last_name").eq("center_id", centerId),
     supabase.from("services").select("id,name,duration_minutes").eq("center_id", centerId),
   ]);
-  const family = resolveActiveFamily(seya, conversation, "");
+  let catalogServices = Array.isArray(seya?.catalogServices) ? seya.catalogServices : [];
+  let planning = seya?.agendaPlanning || null;
+  if (!catalogServices.length || !planning) {
+    const { data: centerRow } = await supabase
+      .from("centers")
+      .select("settings")
+      .eq("id", centerId)
+      .maybeSingle();
+    if (!catalogServices.length) {
+      catalogServices = Array.isArray(centerRow?.settings?.public?.services)
+        ? centerRow.settings.public.services
+        : [];
+    }
+    if (!planning) {
+      planning = centerRow?.settings?.agenda?.team || null;
+    }
+  }
+  const bookingSeya = {
+    ...(seya || {}),
+    catalogServices,
+    agendaPlanning: planning,
+    agendaRooms: rooms || [],
+  };
+  const family = resolveActiveFamily(bookingSeya, conversation, "");
+  const offer = conversation?.qualification?.need || conversation?.treatment || slot?.serviceName || "";
+  const catalog = matchCatalogService(
+    catalogServices,
+    offer,
+    { services: catalogServices, offerMaps: bookingSeya?.offerMaps || [], briefs: bookingSeya?.treatmentBriefs || [] },
+  );
   const resources = pickBookingResources({
     rooms: rooms || [],
     practitioners: practitioners || [],
     services: services || [],
-    seya,
+    seya: bookingSeya,
     family,
+    offer,
   });
 
   const start = slotTime(slot.time);
@@ -2718,9 +2803,11 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
       ? Number(slot.duration)
       : Number(previous?.duration) > 0
         ? Number(previous.duration)
-        : visitDurationMinutes(seya, conversation, "") ||
-          Number(resources.service?.duration_minutes) ||
-          resources.durationMinutes;
+        : Number(catalog?.duration) > 0
+          ? Number(catalog.duration)
+          : visitDurationMinutes(seya, conversation, "") ||
+            Number(resources.service?.duration_minutes) ||
+            resources.durationMinutes;
   const [hours, minutes] = start.split(":").map(Number);
   const startMinutes = hours * 60 + minutes;
   const endMinutes = startMinutes + duration;
@@ -2731,13 +2818,17 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     bookedDate && bookedDate < today ? bookedDate : today;
 
   let savedAgenda = null;
-  const { data: existing } = await supabase
-    .from("appointments")
-    .select(
-      "id,lead_id,client_id,starts_at,duration_minutes,status,appointment_date,notes,cancelled_at,status_history,room_id",
-    )
-    .eq("center_id", centerId)
-    .gte("appointment_date", fromDate);
+  const appointmentColumns =
+    "id,lead_id,client_id,starts_at,duration_minutes,status,appointment_date,notes,cancelled_at,status_history,room_id,practitioner_id,origin,created_at";
+  async function readCenterAppointments() {
+    const { data } = await supabase
+      .from("appointments")
+      .select(appointmentColumns)
+      .eq("center_id", centerId)
+      .gte("appointment_date", fromDate);
+    return data || [];
+  }
+  const existing = await readCenterAppointments();
   const own = findOwnSeyaAppointment(existing, context, { ...conversation, bookedSlot: previous });
   const previousFromAgenda = own?.id
     ? { date: slotDate(own.appointment_date), time: slotTime(own.starts_at) }
@@ -2748,121 +2839,268 @@ async function bookSeyaAppointment(supabase, centerId, context, conversation, sl
     Number(own?.duration_minutes) > 0
       ? `${String(Math.floor((startMinutes + durationMinutes) / 60)).padStart(2, "0")}:${String((startMinutes + durationMinutes) % 60).padStart(2, "0")}`
       : endsAt;
-  const busy = (existing || [])
-    .filter((row) => row.id !== own?.id)
-    .filter((row) => slotDate(row.appointment_date) === slotDate(slot.date))
-    .map((row) => ({
-      date: slotDate(slot.date),
-      start: slotTime(row.starts_at),
-      duration: row.duration_minutes,
-      status: row.status || "",
-      cabinId: row.room_id || "",
-      room_id: row.room_id || "",
-    }));
-  if (isSlotBusy(busy, slot.date, start, durationMinutes, resources.cabinId)) {
-    throw new Error("slot_taken");
+  const assignmentPolicy = {
+    services: catalogServices,
+    offerMaps: bookingSeya?.offerMaps || [],
+    briefs: bookingSeya?.treatmentBriefs || [],
+    planning,
+  };
+  function busyFrom(rows) {
+    return (rows || [])
+      .filter((row) => row.id !== own?.id)
+      .filter((row) => slotDate(row.appointment_date) === slotDate(slot.date))
+      .map((row) => ({
+        id: row.id,
+        date: slotDate(slot.date),
+        start: slotTime(row.starts_at),
+        duration: row.duration_minutes,
+        status: row.status || "",
+        cabinId: row.room_id || "",
+        room_id: row.room_id || "",
+        practitionerId: row.practitioner_id || "",
+        practitioner_id: row.practitioner_id || "",
+        origin: row.origin || "",
+        created_at: row.created_at || "",
+      }));
   }
-
+  const skippedCabins = new Set();
+  const skippedPractitioners = new Set();
+  function assignFrom(rows, preferredCabinId) {
+    return pickBookingAssignment({
+      policy: assignmentPolicy,
+      seya: bookingSeya,
+      offer,
+      rooms: (rooms || []).filter((item) => !skippedCabins.has(String(item.id || ""))),
+      practitioners: (practitioners || []).filter((item) => !skippedPractitioners.has(String(item.id || ""))),
+      appointments: busyFrom(rows),
+      date: slot.date,
+      time: start,
+      duration: durationMinutes,
+      preferredCabinId: preferredCabinId && !skippedCabins.has(String(preferredCabinId)) ? preferredCabinId : "",
+    });
+  }
+  function skipLockedResource(takenKey) {
+    const key = String(takenKey || "");
+    if (key.startsWith("practitioner:")) {
+      skippedPractitioners.add(key.slice("practitioner:".length));
+      return;
+    }
+    if (key) {
+      skippedCabins.add(key);
+    }
+  }
   const alreadyThere =
     Boolean(own?.id) &&
     slotDate(own.appointment_date) === slotDate(slot.date) &&
     slotTime(own.starts_at) === start;
-
-  const room = matchCenterResource(
-    rooms,
-    { id: slot.cabinId, label: slot.cabinName },
-    (item) => item?.name,
-    slot.cabinId || slot.cabinName ? null : resources.room,
-  );
-  const practitioner = matchCenterResource(
-    practitioners,
-    { id: slot.practitionerId, label: slot.practitionerName },
-    (item) => `${item?.first_name || ""} ${item?.last_name || item?.name || ""}`.trim(),
-    slot.practitionerId || slot.practitionerName ? null : resources.practitioner,
-  );
-  const { flagsFromSettings } = require("./egress-flags");
-  const { guardBooking } = require("./slot-claim");
-  if (!alreadyThere) {
-  await guardBooking(
-    supabase,
-    flagsFromSettings({ seya }).singleThread === true,
-    {
-      centerId,
-      roomKey: String(room?.id || resources.cabinId || "none"),
-      date: slotDate(slot.date),
-      start,
-    },
-    async () => {
-  if (own?.id) {
-    const now = new Date().toISOString();
-    const history = Array.isArray(own.status_history) ? own.status_history : [];
-    const { data, error } = await supabase
+  const practitionerName = (item) =>
+    `${item?.first_name || ""} ${item?.last_name || item?.name || ""}`.trim();
+  function resolveAssignedResources(assigned) {
+    const room = assigned?.room || matchCenterResource(
+      rooms,
+      { id: slot.cabinId, label: slot.cabinName },
+      (item) => item?.name,
+      slot.cabinId || slot.cabinName ? null : resources.room,
+    );
+    const practitioner =
+      (practitioners || []).find((item) => assigned?.practitionerId && item.id === assigned.practitionerId) ||
+      (practitioners || []).find((item) =>
+        assigned?.practitionerName &&
+        practitionerName(item).toLowerCase() === String(assigned.practitionerName).toLowerCase(),
+      ) ||
+      matchCenterResource(
+        practitioners,
+        { id: slot.practitionerId, label: slot.practitionerName },
+        practitionerName,
+        slot.practitionerId || slot.practitionerName ? null : resources.practitioner,
+      );
+    const catalogService =
+      (services || []).find((item) => catalog?.name && String(item.name || "").trim() === String(catalog.name).trim()) ||
+      (services || []).find((item) =>
+        assigned?.serviceName && String(item.name || "").trim() === String(assigned.serviceName).trim(),
+      ) ||
+      resources.service;
+    return { room, practitioner, catalogService };
+  }
+  async function restoreMovedAppointment() {
+    if (!own?.id) {
+      return;
+    }
+    await supabase
       .from("appointments")
       .update({
-        appointment_date: slotDate(slot.date),
-        starts_at: start,
-        ends_at: ownEndsAt,
-        duration_minutes: durationMinutes,
-        status: dbStatusWhenSlotPositioned(slot.date, start),
-        notes: `RDV Seya décalé · ${conversation.qualification?.need || context.treatment || "soin"}`,
-        confirmation_token_slot: appointmentSlot(slot.date, start),
-        status_history: [
-          ...history,
-          {
-            at: now,
-            source: "seya",
-            action: "move",
-            from: `${slotDate(own.appointment_date)}|${slotTime(own.starts_at)}`,
-            to: `${slotDate(slot.date)}|${start}`,
-          },
-        ].slice(-30),
-        updated_at: now,
-      })
-      .eq("id", own.id)
-      .eq("center_id", centerId)
-      .select("id,starts_at,appointment_date")
-      .maybeSingle();
-    if (error) {
-      throw new Error(error.message);
-    }
-    if (!data || slotTime(data.starts_at) !== start) {
-      throw new Error("slot_update_empty");
-    }
-    savedAgenda = data;
-  } else if (previous) {
-    throw new Error("slot_missing");
-  } else {
-    const { data, error } = await supabase
-      .from("appointments")
-      .insert({
-        center_id: centerId,
-        client_id: context.clientId || bookingLead?.client_id || null,
-        lead_id: bookingLead?.id || null,
-        service_id: resources.service?.id || null,
-        room_id: room?.id || null,
-        practitioner_id: practitioner?.id || null,
-        appointment_date: slotDate(slot.date),
-        starts_at: start,
-        ends_at: endsAt,
-        duration_minutes: durationMinutes,
-        status: dbStatusWhenSlotPositioned(slot.date, start),
-        origin: "seya",
-        notes: `RDV Seya WhatsApp · ${conversation.qualification?.need || context.treatment || "soin"}`,
+        appointment_date: own.appointment_date,
+        starts_at: own.starts_at,
+        duration_minutes: own.duration_minutes,
+        room_id: own.room_id || null,
+        practitioner_id: own.practitioner_id || null,
+        status: own.status,
+        notes: own.notes,
+        status_history: own.status_history,
         updated_at: new Date().toISOString(),
       })
-      .select("id,starts_at,appointment_date")
-      .maybeSingle();
-    if (error) {
-      throw new Error(error.message);
-    }
-    if (!data?.id || slotTime(data.starts_at) !== start) {
-      throw new Error("slot_insert_empty");
-    }
-    savedAgenda = data;
+      .eq("id", own.id)
+      .eq("center_id", centerId);
   }
-  return true;
-    },
-  );
+  if (alreadyThere) {
+    savedAgenda = own;
+  } else {
+    const { guardBooking } = require("./slot-claim");
+    let booked = false;
+    const maxAttempts = Math.max(6, (rooms || []).length + (practitioners || []).length + 2);
+    for (let attempt = 0; attempt < maxAttempts && !booked; attempt += 1) {
+      const latest = attempt === 0 ? existing : await readCenterAppointments();
+      const assigned = assignFrom(latest, slot.cabinId || "");
+      if (!assigned) {
+        throw new Error("slot_taken");
+      }
+      const { room, practitioner, catalogService } = resolveAssignedResources(assigned);
+      try {
+        await guardBooking(
+          supabase,
+          true,
+          {
+            centerId,
+            roomKey: String(room?.id || assigned?.cabinId || resources.cabinId || "none"),
+            practitionerKey: String(practitioner?.id || assigned?.practitionerId || ""),
+            date: slotDate(slot.date),
+            start,
+          },
+          async () => {
+            const fresh = await readCenterAppointments();
+            const again = assignFrom(fresh, assigned.cabinId || slot.cabinId || "");
+            if (!again) {
+              throw new Error("slot_taken");
+            }
+            if (
+              String(again.cabinId || "") !== String(assigned.cabinId || "") ||
+              String(again.practitionerId || "") !== String(assigned.practitionerId || "")
+            ) {
+              const retry = new Error("slot_retry");
+              retry.code = "slot_retry";
+              throw retry;
+            }
+            const chosen = resolveAssignedResources(again);
+            if (own?.id) {
+              const now = new Date().toISOString();
+              const history = Array.isArray(own.status_history) ? own.status_history : [];
+              const { data, error } = await supabase
+                .from("appointments")
+                .update({
+                  appointment_date: slotDate(slot.date),
+                  starts_at: start,
+                  ends_at: ownEndsAt,
+                  duration_minutes: durationMinutes,
+                  room_id: chosen.room?.id || null,
+                  practitioner_id: chosen.practitioner?.id || null,
+                  status: dbStatusWhenSlotPositioned(slot.date, start),
+                  notes: `RDV Seya décalé · ${conversation.qualification?.need || context.treatment || "soin"}`,
+                  confirmation_token_slot: appointmentSlot(slot.date, start),
+                  status_history: [
+                    ...history,
+                    {
+                      at: now,
+                      source: "seya",
+                      action: "move",
+                      from: `${slotDate(own.appointment_date)}|${slotTime(own.starts_at)}`,
+                      to: `${slotDate(slot.date)}|${start}`,
+                    },
+                  ].slice(-30),
+                  updated_at: now,
+                })
+                .eq("id", own.id)
+                .eq("center_id", centerId)
+                .select("id,starts_at,appointment_date")
+                .maybeSingle();
+              if (error) {
+                throw new Error(error.message);
+              }
+              if (!data || slotTime(data.starts_at) !== start) {
+                throw new Error("slot_update_empty");
+              }
+              savedAgenda = data;
+            } else if (previous) {
+              throw new Error("slot_missing");
+            } else {
+              const { data, error } = await supabase
+                .from("appointments")
+                .insert({
+                  center_id: centerId,
+                  client_id: context.clientId || bookingLead?.client_id || null,
+                  lead_id: bookingLead?.id || null,
+                  service_id: chosen.catalogService?.id || resources.service?.id || null,
+                  room_id: chosen.room?.id || null,
+                  practitioner_id: chosen.practitioner?.id || null,
+                  appointment_date: slotDate(slot.date),
+                  starts_at: start,
+                  ends_at: endsAt,
+                  duration_minutes: durationMinutes,
+                  status: dbStatusWhenSlotPositioned(slot.date, start),
+                  origin: "seya",
+                  notes: `RDV Seya WhatsApp · ${conversation.qualification?.need || context.treatment || "soin"}`,
+                  updated_at: new Date().toISOString(),
+                })
+                .select("id,starts_at,appointment_date,created_at,origin,room_id,practitioner_id")
+                .maybeSingle();
+              if (error) {
+                throw new Error(error.message);
+              }
+              if (!data?.id || slotTime(data.starts_at) !== start) {
+                throw new Error("slot_insert_empty");
+              }
+              savedAgenda = data;
+            }
+            const after = await readCenterAppointments();
+            const savedRow = after.find((row) => row.id === savedAgenda.id) || {
+              ...savedAgenda,
+              origin: "seya",
+              room_id: chosen.room?.id || null,
+              practitioner_id: chosen.practitioner?.id || null,
+              appointment_date: slotDate(slot.date),
+              starts_at: start,
+              duration_minutes: durationMinutes,
+            };
+            if (
+              losingBookingConflict(savedRow, after, {
+                id: savedAgenda.id,
+                date: slot.date,
+                time: start,
+                duration: durationMinutes,
+                cabinId: chosen.room?.id || again.cabinId || "",
+                practitionerId: chosen.practitioner?.id || again.practitionerId || "",
+              })
+            ) {
+              if (own?.id) {
+                await restoreMovedAppointment();
+              } else {
+                await supabase
+                  .from("appointments")
+                  .delete()
+                  .eq("id", savedAgenda.id)
+                  .eq("center_id", centerId);
+              }
+              const retry = new Error("slot_retry");
+              retry.code = "slot_retry";
+              throw retry;
+            }
+            return true;
+          },
+        );
+        booked = true;
+      } catch (error) {
+        if (error?.code === "slot_retry" || error?.message === "slot_retry") {
+          continue;
+        }
+        if (error?.code === "slot_taken" || error?.message === "slot_taken") {
+          skipLockedResource(error.takenKey);
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!booked) {
+      throw new Error("slot_taken");
+    }
   }
 
   let leadStatus = null;
@@ -3704,6 +3942,8 @@ async function recoverPendingCrm(supabase, center, seya, conversations, now = ne
         centerName: center.name,
         centerAddress: readCenterAddress(center),
         brief: seya?.brief,
+        confirmationEnabled: seya?.confirmation?.enabled === true,
+        confirmationGranted: moduleAllowed(seya, "confirmation"),
       });
       const next = {
         ...item,

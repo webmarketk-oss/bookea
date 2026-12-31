@@ -26,6 +26,18 @@ function database({
           state.action = "insert";
           state.patch = value;
           written.push({ table, row: value });
+          if (table === "appointments" && value && !emptyInsert) {
+            storedAppointments.push({
+              id: value.id || `appt-${storedAppointments.length + 1}`,
+              created_at: value.created_at || new Date().toISOString(),
+              origin: value.origin || "seya",
+              ...value,
+            });
+          }
+          return api;
+        },
+        delete() {
+          state.action = "delete";
           return api;
         },
         update(value) {
@@ -100,7 +112,24 @@ function database({
           if (emptyInsert) {
             return { data: null, error: null };
           }
-          return { data: { id: "appt-1", starts_at: "18:00", appointment_date: "2026-12-17" }, error: null };
+          const row = storedAppointments[storedAppointments.length - 1];
+          return {
+            data: row
+              ? {
+                  id: row.id,
+                  starts_at: row.starts_at,
+                  appointment_date: row.appointment_date,
+                  created_at: row.created_at,
+                  origin: row.origin,
+                  room_id: row.room_id,
+                  practitioner_id: row.practitioner_id,
+                }
+              : null,
+            error: null,
+          };
+        }
+        if (state.table === "appointments" && state.action === "delete") {
+          return { data: [], error: null };
         }
         if (state.table === "lead_events") {
           return { data: [{ id: "event-1" }], error: null };
@@ -349,7 +378,7 @@ test("chaque centre garde sa durée, sa cabine, sa praticienne et son acompte", 
       { leadId: "lead-1" },
       { leadId: "lead-1", qualification: { need: "Soin visage" } },
       described.shouldBook,
-      settings.seya,
+      { ...settings.seya, catalogServices: settings.public.services },
       null,
     );
     assert.equal(saved.saved, true);

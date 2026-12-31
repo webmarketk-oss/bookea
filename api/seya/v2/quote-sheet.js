@@ -189,17 +189,19 @@ function serializeQuoteSheet(sheet) {
   return JSON.stringify(sheet);
 }
 
-function advanceQuoteSheet(sheet, providerId = "") {
+function advanceQuoteSheet(sheet, providerId = "", sentAt = "") {
   const sentCount = Math.max(0, Math.floor(Number(sheet?.sentCount) || 0)) + 1;
   const followups = Array.isArray(sheet?.followups) ? sheet.followups : [];
   const next = followups[sentCount] || null;
   const accepted = String(providerId || "").trim();
+  const stamp = String(sentAt || "").trim();
   return {
     ...sheet,
     sentCount,
     nextDueOn: next?.date || "",
     nextMessage: String(next?.message || ""),
     lastProviderId: accepted || String(sheet?.lastProviderId || ""),
+    lastSentAt: /^\d{4}-\d{2}-\d{2}/.test(stamp) ? stamp : new Date().toISOString(),
   };
 }
 

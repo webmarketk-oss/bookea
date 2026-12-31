@@ -7,6 +7,7 @@ const { policyFromCenter } = require("./policy");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 const { scriptedComplete } = require("./scripted-model");
 const { createToolbelt } = require("./tools");
+const { spokenSlots } = require("../catalog-booking");
 
 const NOW = new Date("2026-12-16T10:00:00.000Z");
 const ROUND_MS = 0;
@@ -185,7 +186,7 @@ async function decideLegacy({
           reply: output.reply,
           action: output.action,
           memory: output.memory,
-          slots: belt.slotsOffered(),
+          slots: spokenSlots(output.reply, belt.slotsOffered()),
           hold: belt.hold(),
           crm: belt.crm(),
           commercial: belt.commercial(),
@@ -193,7 +194,7 @@ async function decideLegacy({
       }
     }
   }
-  return { ok: false, reply: "", memory: belt.memory(), slots: belt.slotsOffered(), crm: belt.crm() };
+  return { ok: false, reply: "", memory: belt.memory(), slots: [], crm: belt.crm() };
 }
 
 function withoutAutomaticReread(tools) {

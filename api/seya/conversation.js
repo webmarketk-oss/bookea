@@ -807,8 +807,12 @@ function mentionsLivingFar(text) {
   );
 }
 
-function isOutOfZone() {
-  return false;
+function isOutOfZone(text) {
+  const value = normalize(text);
+  if (/j[' ]habite|km\b|code postal/.test(value) && !/hors[- ]?zone|trop loin|pas (dans )?(le |votre )?secteur/.test(value)) {
+    return false;
+  }
+  return /hors[- ]?zone|trop loin|pas (dans )?(le |votre )?secteur|pas de votre cote|j[' ]habite trop loin|loin pour moi/.test(value);
 }
 
 const LATER_MONTHS = [
@@ -1239,7 +1243,7 @@ function asksForCallback(text) {
   ) {
     return false;
   }
-  return /rappelez[- ]moi|appelez[- ]moi|me rappeler|m'appeler|etre rappelee?s?|qu'on me rappelle|qu'on m'appelle|qu'(une|un) (experte?|conseill[a-z]+|personne|operatrice) (me )?(rappelle|appelle)|un rappel|me recontacter|recontactez[- ]moi|par telephone/.test(
+  return /rappelez[- ]moi|appelez[- ]moi|me rappeler|me faire rappeler|faire rappeler|faites[- ]moi rappeler|m'appeler|etre rappelee?s?|qu'on me rappelle|qu'on m'appelle|qu'(une|un) (experte?|conseill[a-z]+|personne|operatrice) (me )?(rappelle|appelle)|(une|la) personne .{0,40}me rappelle|un rappel|me recontacter|recontactez[- ]moi|par telephone/.test(
     value,
   );
 }
@@ -1926,14 +1930,14 @@ function conversationalReply(text, conversation, qualification, now, extras = {}
   if (isWrongCenter(text)) {
     return wrongCenterReply(now);
   }
+  if (isOutOfZone(text)) {
+    return "D’accord, je note que ce n’est pas dans notre secteur. Je vous souhaite une belle journée.";
+  }
   if (mentionsLivingFar(text)) {
     const city = String(extras.centerCity || "").trim();
     return city
       ? `Notre centre est à ${city}. Pouvez-vous vous déplacer jusqu'à ${city} ?`
       : "Pouvez-vous vous déplacer jusqu'au centre ?";
-  }
-  if (isOutOfZone(text)) {
-    return "D’accord, je note que ce n’est pas dans notre secteur. Je vous souhaite une belle journée.";
   }
   if (isWaitUntilLater(text, now)) {
     return waitUntilLaterReply(

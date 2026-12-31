@@ -1,6 +1,7 @@
 const { isSlotBusy, suggestAvailableSlots, inferCareFamily, centerTechnologies, concernSummary, technologyStatus } = require("../agent");
 const { resolveSearchWindow } = require("../slot-window");
 const { chosenAcceptedSlot, slotChoiceAmbiguous } = require("./booking");
+const { refusesSlots } = require("../conversation");
 const { classifyHealthMessage } = require("../health");
 const { decideConfirmation, isStop } = require("./confirmation");
 const { decideCommercial, installmentPlan, netAmount, quoteFollowUpActive } = require("./negotiation");
@@ -8,9 +9,14 @@ const { decideRecovery } = require("./recovery");
 const { planCrmChange } = require("./crm-plan");
 const { guardReply } = require("./guard");
 const { applyMemoryPatch, knownSummary } = require("./memory");
-const { leadContext, selectPriceLines } = require("./price-talk");
+const { leadContext, offerForTurn, recordedDurationLine, recordedDurationMinutes, selectPriceLines } = require("./price-talk");
 const { coverageSentence, practicalInfo } = require("../center-facts");
 const { briefForOffer, hoursLine, serviceForOffer } = require("./policy");
+const {
+  authorizedRooms,
+  bookingDuration,
+  pickBookingAssignment,
+} = require("../catalog-booking");
 function technologyFacts(policy, offer, text, brief) {
   const sources = [
     brief?.name,
@@ -98,8 +104,13 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
   let facts = [];
   const health = { personal: false, general: false };
   const state = { memory: applyMemoryPatch(memory, {}), plan: null, commercial: null, recovery: null, confirmation: null };
+  state.offer = String(state.memory?.offer || memory?.offer || "").trim();
   const thread = Array.isArray(history) ? history : [];
   const turnText = String(text || "");
+
+  function currentOffer(args = {}) {
+    return String(args.offer || state.offer || state.memory?.offer || "").trim();
+  }
 
   function rememberCrm(plan) {
     if (plan?.applied && plan.lead) {
@@ -132,10 +143,15 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     if (!policy.canBook) {
       return { slots: [], reason: "mission" };
     }
-    const offer = serviceForOffer(policy, args.offer || state.offer || "");
+    const offerName = currentOffer(args);
+    const offer = serviceForOffer(policy, offerName);
+    if ((policy.services || []).length && !offer) {
+      return { slots: [], reason: "unknown_offer" };
+    }
     const bilan = (policy.services || []).find((item) => /bilan/i.test(item.name || ""));
-    const wantsBilan = /bilan/i.test(`${args.offer || ""} ${state.offer || ""} ${turnText}`);
-    const duration = offer?.duration || (wantsBilan && bilan?.duration) || 45;
+    const wantsBilan = /bilan/i.test(`${offerName} ${turnText}`);
+    const brief = briefForOffer(policy, offerName);
+    const duration = offer?.duration || recordedDurationMinutes(brief) || (wantsBilan && bilan?.duration) || 45;
     const afterHour = Number(args.afterHour);
     const beforeHour = Number(args.beforeHour);
     const weekdays = Array.isArray(args.weekdays) ? args.weekdays.map(Number).filter((item) => item >= 0 && item <= 6) : [];
@@ -159,18 +175,27 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       horizonDays: policy.bookingHorizonDays || 93,
     });
     const cabinId = String(args.cabinId || "");
-    const rooms = Array.isArray(agenda?.rooms) ? agenda.rooms : [];
+    const rooms = authorizedRooms(Array.isArray(agenda?.rooms) ? agenda.rooms : [], offer);
+    const searchDuration = bookingDuration(offer, duration);
     const searchBase = {
       count: 48,
-      duration,
+      duration: searchDuration,
       now: now instanceof Date ? now : new Date(),
       weekdays,
       excludeWeekdays: excludedWeekdays,
-      excludeDates: Array.isArray(args.excludedDates) ? args.excludedDates : [],
-      excludeSlots: [...sharedHolds].map((id) => {
-        const [date, time] = String(id).split("|");
-        return { date, time };
-      }),
+      excludeDates: [
+        ...(Array.isArray(args.excludedDates) ? args.excludedDates : []),
+        ...(Array.isArray(policy.closedDates) ? policy.closedDates : []),
+      ],
+      excludeSlots: [
+        ...[...sharedHolds].map((id) => {
+          const [date, time] = String(id).split("|");
+          return { date, time };
+        }),
+        ...(refusesSlots(turnText) || /autre (creneau|horaire|jour)|pas (ce|ces) (creneau|horaire)|aucun de ces|ca ne me va pas|ça ne me va pas/.test(String(turnText || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))
+          ? offered.map((slot) => ({ date: slot.date, time: slot.time }))
+          : []),
+      ],
       dayPart: String(args.dayPart || ""),
       cabinId,
       rooms,
@@ -185,31 +210,45 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       fromDate: window.fromDate || "",
       untilDate: window.untilDate || (window.constrained ? "" : window.horizon),
     });
-    const keep = (slot) => {
+    const keep = (slot, limitHours) => {
       const [hour, minute] = String(slot.time || "").slice(0, 5).split(":");
       const value = Number(hour) * 60 + Number(minute || 0);
-      if (Number.isFinite(afterHour) && afterHour >= 0 && value < afterHour * 60) {
+      if (limitHours && Number.isFinite(afterHour) && afterHour >= 0 && value < afterHour * 60) {
         return false;
       }
-      if (Number.isFinite(beforeHour) && beforeHour >= 0 && beforeHour <= 23 && value > beforeHour * 60) {
+      if (limitHours && Number.isFinite(beforeHour) && beforeHour >= 0 && beforeHour <= 23 && value > beforeHour * 60) {
         return false;
       }
-      return !sharedHolds.has(slotId(slot));
+      if (sharedHolds.has(slotId(slot))) {
+        return false;
+      }
+      return Boolean(pickBookingAssignment({
+        policy,
+        offer: offerName,
+        rooms: agenda?.rooms || [],
+        practitioners: agenda?.practitioners || [],
+        appointments: agenda?.appointments || [],
+        date: slot.date,
+        time: slot.time,
+        duration: searchDuration,
+      }));
     };
-    const pack = (list) =>
-      varySlots(list.filter(keep), 3).map((slot) => ({
+    const pack = (list, limitHours) =>
+      varySlots(list.filter((slot) => keep(slot, limitHours)), 3).map((slot) => ({
         id: slotId(slot),
         date: String(slot.date || "").slice(0, 10),
         time: String(slot.time || "").slice(0, 5),
         label: String(slot.label || `${slot.date} ${slot.time}`),
       }));
-    let slots = pack(found).filter((slot) => !window.fromDate || slot.date >= window.fromDate);
+    let slots = pack(found, true).filter((slot) => !window.fromDate || slot.date >= window.fromDate);
     let requestedUnavailable = false;
     const constrained = Boolean(window.constrained || args.dayPart || weekdays.length || Number.isFinite(afterHour) || Number.isFinite(beforeHour));
     if (!slots.length && constrained && window.reason !== "beyond_horizon") {
       const laterFrom = window.onlyDate || window.fromDate || window.today;
       const wider = suggestAvailableSlots(agenda?.appointments || [], policy.hours, {
         ...searchBase,
+        afterMinutes: undefined,
+        beforeMinutes: undefined,
         days: Math.max(window.spanDays, 21),
         date: "",
         fromDate: laterFrom,
@@ -217,7 +256,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
         weekdays: [],
         dayPart: "",
       });
-      slots = pack(wider).filter((slot) => slot.date >= laterFrom);
+      slots = pack(wider, false).filter((slot) => slot.date >= laterFrom);
       requestedUnavailable = true;
     }
     offered.splice(0, offered.length, ...slots);
@@ -270,8 +309,10 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     const quote = state.memory.quote && typeof state.memory.quote === "object" ? state.memory.quote : null;
     const quoteNet = quote ? netAmount(quote) : null;
     const quotePlan = quote ? installmentPlan(quoteNet, quote.payment) : null;
+    const durationLine = recordedDurationLine(brief);
     facts = [
       ...lines,
+      durationLine,
       ...deposits.map((item) => `${item.name} : ${item.amount}`),
       policy.address || "",
       policy.phone ? `Téléphone : ${policy.phone}` : "",
@@ -289,6 +330,7 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       missionCanBook: policy.canBook,
       stopped: Boolean(state.memory.stopped),
       prices: lines,
+      duration: durationLine,
       withheldPrices: plan.withheld,
       missingPrices: plan.missing || [],
       priceCares: plan.cares || [],
@@ -394,21 +436,41 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     }
     if (offered.length > 1) {
       const view = { messages: thread, proposedSlots: offered };
-      if (slotChoiceAmbiguous(turnText, view, offered)) {
-        return { ok: false, reason: "ambiguous" };
-      }
       const chosen = chosenAcceptedSlot(turnText, view, offered);
-      if (chosen && slotId(chosen) !== slot.id) {
+      if (!chosen || slotId(chosen) !== slot.id || slotChoiceAmbiguous(turnText, view, offered)) {
         return { ok: false, reason: "ambiguous" };
       }
     }
-    const service = serviceForOffer(policy, state.offer || "");
-    const duration = service?.duration || 45;
-    if (sharedHolds.has(id) || isSlotBusy(agenda?.appointments || [], slot.date, slot.time, duration, args.cabinId || "", agenda?.rooms || [])) {
+    const offerName = currentOffer(args);
+    const service = serviceForOffer(policy, offerName);
+    const brief = briefForOffer(policy, offerName);
+    const duration = bookingDuration(service, recordedDurationMinutes(brief) || 45);
+    const assigned = pickBookingAssignment({
+      policy,
+      offer: offerName,
+      rooms: agenda?.rooms || [],
+      practitioners: agenda?.practitioners || [],
+      appointments: agenda?.appointments || [],
+      date: slot.date,
+      time: slot.time,
+      duration,
+      preferredCabinId: args.cabinId || "",
+    });
+    if (sharedHolds.has(id) || !assigned) {
       return { ok: false, reason: "taken" };
     }
     sharedHolds.add(id);
-    hold = { ...slot, dryRun: true, recorded: false };
+    hold = {
+      ...slot,
+      duration: assigned.duration,
+      cabinId: assigned.cabinId,
+      cabinName: assigned.cabinName,
+      practitionerId: assigned.practitionerId,
+      practitionerName: assigned.practitionerName,
+      serviceName: assigned.serviceName,
+      dryRun: true,
+      recorded: false,
+    };
     return { ok: true, dryRun: true, recorded: false, slot: hold };
   }
 
@@ -608,6 +670,8 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
       prospectText: turnText,
       history: thread,
       selectedLines: pricePlan.lines,
+      appointmentRecorded: state.memory.appointmentRecorded === true,
+      holdRecorded: hold?.recorded === true,
     });
     if (!verdict.ok) {
       return { accepted: false, errors: verdict.errors };
@@ -638,8 +702,10 @@ function createToolbelt({ policy, memory, agenda, now, holds, simulator, text, h
     if (replayKey && seenCalls.has(replayKey)) {
       return seenCalls.get(replayKey);
     }
-    if (args?.offer && knownCare(policy, args.offer)) {
-      state.offer = String(args.offer);
+    if (args?.offer && (knownCare(policy, args.offer) || name === "search_slots" || name === "hold_slot")) {
+      const incoming = String(args.offer);
+      const resolved = offerForTurn(policy, state.offer || incoming, turnText);
+      state.offer = resolved || state.offer || incoming;
     }
     const output = runTool(name, args);
     if (replayKey) {

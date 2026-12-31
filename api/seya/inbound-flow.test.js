@@ -741,7 +741,7 @@ test("premier RDV choisi parmi les créneaux proposés : écrit dans l’agenda,
   const meta = installMeta();
   await post(webhook("Le premier", "wamid.in.30"));
   const replies = textsSent(meta.sent);
-  assert.match(replies.join("\n"), /rendez-vous est confirmé/, replies.join("\n"));
+  assert.match(replies.join("\n"), /rendez-vous est enregistré/, replies.join("\n"));
   const written = currentDb.db.appointments.filter((item) => item.appointment_date === iso);
   assert.equal(written.length, 1);
   assert.equal(String(written[0].starts_at).slice(0, 5), "10:00");

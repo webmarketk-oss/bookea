@@ -105,6 +105,48 @@ test("une acceptation naturelle réserve le dernier créneau proposé, sans seco
   });
   assert.equal(first.book, true);
   assert.equal(first.shouldBook.time, "14:00");
+  const spokenFirst = bookingIntent({
+    policy,
+    text: "Je prends le premier créneau",
+    conversation,
+    appointments: [],
+    seya: center.settings.seya,
+  });
+  assert.equal(spokenFirst.book, true);
+  assert.equal(spokenFirst.shouldBook.time, "14:00");
+  const lastPresentedOnly = {
+    messages: [{ author: "seya", text: "Je peux vous proposer jeu. 24/12 à 16h00. Ce créneau vous convient ?" }],
+    proposedSlots: [SLOT, LATER],
+    qualification: { need: "Épilation laser" },
+    treatment: "Épilation laser",
+  };
+  const firstOfPresented = bookingIntent({
+    policy,
+    text: "le premier créneau",
+    conversation: lastPresentedOnly,
+    appointments: [],
+    seya: center.settings.seya,
+  });
+  assert.equal(firstOfPresented.book, true);
+  assert.equal(firstOfPresented.shouldBook.time, "16:00");
+  const thatOne = bookingIntent({
+    policy,
+    text: "celui-là",
+    conversation: lastPresentedOnly,
+    appointments: [],
+    seya: center.settings.seya,
+  });
+  assert.equal(thatOne.book, true);
+  assert.equal(thatOne.shouldBook.time, "16:00");
+  const lastOfPresented = bookingIntent({
+    policy,
+    text: "le dernier",
+    conversation: offered([SLOT, LATER]),
+    appointments: [],
+    seya: center.settings.seya,
+  });
+  assert.equal(lastOfPresented.book, true);
+  assert.equal(lastOfPresented.shouldBook.time, "16:00");
   const single = bookingIntent({
     policy,
     text: "Oui ça me va",
@@ -177,6 +219,7 @@ test("hold_slot et le garde acceptent le créneau déjà proposé au tour préc�
     now: NOW,
     previousSlots: [SLOT],
   });
+  belt.setOffer("Épilation laser");
   const held = belt.execute("hold_slot", { slotId: SLOT.id });
   assert.equal(held.ok, true);
   const ambiguousBelt = createToolbelt({
@@ -188,6 +231,7 @@ test("hold_slot et le garde acceptent le créneau déjà proposé au tour préc�
     text: "oui",
     history: [{ author: "seya", text: `Je peux vous proposer ${SLOT.label} ou ${LATER.label}.` }],
   });
+  ambiguousBelt.setOffer("Épilation laser");
   const refused = ambiguousBelt.execute("hold_slot", { slotId: LATER.id });
   assert.equal(refused.ok, false);
   assert.equal(refused.reason, "ambiguous");

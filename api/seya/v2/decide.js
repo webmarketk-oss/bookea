@@ -1,8 +1,37 @@
 const { createToolbelt } = require("./tools");
+const { spokenSlots } = require("../catalog-booking");
 const { instructionsFor, promptCacheKey, turnInput } = require("./prompt");
 const { rememberConversation } = require("./remember");
 const { classifyHealthMessage } = require("../health");
 const { asksPriceTurn, completePriceReply, leadContext, offerForConversation, selectPriceLines } = require("./price-talk");
+const { isLeadRefusal } = require("../conversation");
+const { isStop } = require("./confirmation");
+
+function stoppedReply(text, memory) {
+  if (memory?.stopped === true || isStop(text) || isLeadRefusal(text)) {
+    return "Bien compris, nous ne vous recontacterons pas.";
+  }
+  return "";
+}
+
+function recoveredReply({ policy, text, history, offer, facts, memory }) {
+  const closed = stoppedReply(text, memory);
+  if (closed) {
+    return closed;
+  }
+  if (classifyHealthMessage(text).personal) {
+    return "Je transmets votre situation à l'équipe du centre. Une experte vous recontactera sur ce point.";
+  }
+  const plan = selectPriceLines({ policy, offer, text, context: leadContext(history), history });
+  const priced = (plan.lines || []).filter((line) => /\d|offert|gratuit/i.test(line));
+  if ((asksPriceTurn(policy, text, leadContext(history)) || /offre|formule/.test(String(text || "").toLowerCase())) && priced.length) {
+    return completePriceReply("", plan);
+  }
+  if (priced.length && (facts?.prices || []).length) {
+    return completePriceReply("", { ...plan, lines: priced });
+  }
+  return "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
+}
 
 function crmForModel(plan) {
   const source = plan && typeof plan === "object" ? plan : {};
@@ -106,19 +135,20 @@ async function decideTurn({
       }
     }
     if (!result) {
-      const plan = selectPriceLines({ policy, offer: turnOffer, text, context: leadContext(history), history });
-      const priced = (plan.lines || []).filter((line) => /\d|offert|gratuit/i.test(line));
-      const reply = classifyHealthMessage(text).personal
-        ? "Je transmets votre situation à l'équipe du centre. Une experte vous recontactera sur ce point."
-        : asksPriceTurn(policy, text, leadContext(history)) && priced.length
-          ? completePriceReply("", plan)
-          : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.";
+      const reply = recoveredReply({
+        policy,
+        text,
+        history,
+        offer: turnOffer,
+        facts: preparedFacts,
+        memory: seeded,
+      });
       return {
         ok: true,
         reply,
-        action: "reply",
+        action: stoppedReply(text, seeded) ? "stop" : "reply",
         memory: belt.memory(),
-        slots: belt.slotsOffered(),
+        slots: spokenSlots(reply, belt.slotsOffered(), offeredBefore),
         hold: belt.hold(),
         crm: belt.crm(),
         commercial: belt.commercial(),
@@ -174,7 +204,7 @@ async function decideTurn({
           reply: output.reply,
           action: output.action,
           memory: output.memory,
-          slots: belt.slotsOffered(),
+          slots: spokenSlots(output.reply, belt.slotsOffered(), offeredBefore),
           hold: belt.hold(),
           crm: belt.crm(),
           commercial: belt.commercial(),
@@ -190,19 +220,23 @@ async function decideTurn({
       }
     }
   }
-  const plan = selectPriceLines({ policy, offer: turnOffer, text, context: leadContext(history), history });
+  const closed = stoppedReply(text, seeded);
+  const recovered = recoveredReply({
+    policy,
+    text,
+    history,
+    offer: turnOffer,
+    facts: preparedFacts,
+    memory: seeded,
+  });
   return {
     ok: true,
-    reply: classifyHealthMessage(text).personal
-      ? "Je transmets votre situation à l'équipe du centre. Une experte vous recontactera sur ce point."
-      : asksPriceTurn(policy, text, leadContext(history)) && (plan.lines || []).some((line) => /\d|offert|gratuit/i.test(line))
-        ? completePriceReply("", plan)
-        : "Je reste avec vous. Dites-moi ce que vous souhaitez savoir, je vous réponds avec les informations du centre.",
-    action: "reply",
+    reply: recovered,
+    action: closed ? "stop" : "reply",
     recovered: true,
     error: "no_commit",
     memory: belt.memory(),
-    slots: belt.slotsOffered(),
+    slots: spokenSlots(recovered, belt.slotsOffered(), offeredBefore),
     crm: belt.crm(),
     commercial: belt.commercial(),
     recovery: belt.recovery(),

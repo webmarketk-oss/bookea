@@ -53,7 +53,7 @@ const { commercialGuard, deadEndReply, needKnown, offersCallbackAsk, refusedCall
 const { isLeadRefusal } = require("../conversation");
 const { isStop } = require("./confirmation");
 
-function guardReply({ reply, policy, facts, slots, action, stopped, health, advantages, offer, prospectText, history, selectedLines }) {
+function guardReply({ reply, policy, facts, slots, action, stopped, health, advantages, offer, prospectText, history, selectedLines, appointmentRecorded, holdRecorded }) {
   const errors = [];
   const text = String(reply || "").trim();
   if (!text) {
@@ -127,6 +127,13 @@ function guardReply({ reply, policy, facts, slots, action, stopped, health, adva
   }
   if (health?.personal && action !== "handoff" && action !== "stop") {
     errors.push("une situation de santé doit être transmise à l'équipe");
+  }
+  if (
+    appointmentRecorded !== true &&
+    holdRecorded !== true &&
+    /rendez-vous est (confirm[ée]|enregistr[ée])|c['’]est r[ée]serv[ée]|d[ée]j[àa] enregistr/i.test(text)
+  ) {
+    errors.push("rendez-vous annoncé avant enregistrement");
   }
   const grantedDiscount = (advantages || [])
     .filter((item) => item?.kind === "discount")

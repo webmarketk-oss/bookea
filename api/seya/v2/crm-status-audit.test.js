@@ -60,6 +60,13 @@ describe("audit des statuts CRM Seya", () => {
     assert.notEqual(home.status, "Hors zone");
   });
 
+  it("pose Hors zone seulement si la personne le dit explicitement", () => {
+    const far = plan("C'est trop loin pour moi finalement.");
+    assert.equal(far.status, "Hors zone");
+    const kept = plan("Non merci.", { lead: far.lead });
+    assert.equal(kept.status, "Hors zone");
+  });
+
   it("pose Reviendra vers nous seulement si la personne dit qu'elle reviendra", () => {
     const back = plan("Je reviendrai vers vous.");
     assert.equal(back.status, "Reviendra vers nous");
@@ -106,6 +113,12 @@ describe("audit des statuts CRM Seya", () => {
     const callback = plan("Vous pouvez me rappeler.");
     assert.equal(callback.status, "À relancer");
     assert.equal(callback.comment, "Demande de rappel.");
+    const conjugated = plan("D'accord, faites-moi rappeler demain après-midi.");
+    assert.equal(conjugated.status, "À relancer");
+    assert.equal(conjugated.lead.recall_date, "2026-12-29");
+    assert.match(conjugated.comment, /après-midi|apres-midi/);
+    const priced = plan("Le soin visage à 80 €, on peut payer en plusieurs fois ?");
+    assert.equal(priced.status, "Demande de renseignement");
     const booked = plan("Vous pouvez me rappeler.", { lead: { status: "RDV confirmé" } });
     assert.equal(booked.status, "RDV confirmé");
     assert.equal(booked.reason, "locked");

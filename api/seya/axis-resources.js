@@ -1,4 +1,5 @@
 const { inferCareFamily } = require("./care-family");
+const { matchCatalogService } = require("./catalog-booking");
 
 function normalize(value) {
   return String(value || "")
@@ -17,12 +18,17 @@ function catalogServices(seya) {
   return Array.isArray(publicSettings.services) ? publicSettings.services : [];
 }
 
-function pickCatalogService(seya, family) {
+function pickCatalogService(seya, family, offer) {
+  const services = catalogServices(seya);
+  const named = matchCatalogService(services, offer || family, seya);
+  if (named) {
+    return named;
+  }
   if (!family) {
     return null;
   }
   return (
-    catalogServices(seya).find(
+    services.find(
       (item) =>
         inferCareFamily(`${item?.name || ""} ${item?.category || ""}`) === family,
     ) || null
@@ -79,8 +85,9 @@ function pickBookingResources({
   services,
   seya,
   family,
+  offer,
 } = {}) {
-  const catalog = pickCatalogService(seya, family);
+  const catalog = pickCatalogService(seya, family, offer);
   const practitionerName = (item) =>
     `${item?.first_name || ""} ${item?.last_name || item?.name || ""}`.trim();
   const service =

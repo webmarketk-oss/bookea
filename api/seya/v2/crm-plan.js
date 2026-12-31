@@ -1,5 +1,5 @@
 const { CRM_LEAD_STATUSES, crmStatusLabel, isCenterDiscussionStatus } = require("../booking-close");
-const { asksForCallback, crmStatusFromLeadMessage } = require("../conversation");
+const { asksForCallback, crmStatusFromLeadMessage, isOutOfZone, parseLaterIso, parseNextWeekdayIso } = require("../conversation");
 const { asksDevis } = require("./price-talk");
 const { canSeyaSetCrmStatus, isCrmRelanceHeld } = require("../crm-sync");
 
@@ -71,7 +71,41 @@ function isInformationAsk(text) {
   if (!value || /dispo|creneau|venir|rendez|rappel|rappelez|appel/.test(value)) {
     return false;
   }
-  return /renseignement|information|\bprix\b|\btarifs?\b|combien|horaire|adresse|ouvert/.test(value);
+  return /renseignement|renseigne|informations?|\binfos?\b|\bprix\b|\btarifs?\b|combien|horaire|adresse|ouvert|paiement|plusieurs fois|\d+\s*(?:€|euros?)/.test(value);
+}
+
+function parisDay(now) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Paris",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now instanceof Date ? now : new Date());
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+  return `${year}-${month}-${day}`;
+}
+
+function addDaysIso(iso, days) {
+  const date = new Date(`${iso}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function recallDateFromText(text, now) {
+  const value = plain(text);
+  const today = parisDay(now);
+  if (/\bapres[- ]demain\b/.test(value)) {
+    return addDaysIso(today, 2);
+  }
+  if (/\bdemain\b/.test(value)) {
+    return addDaysIso(today, 1);
+  }
+  if (/\baujourd'?hui\b/.test(value)) {
+    return today;
+  }
+  return parseNextWeekdayIso(text, now) || parseLaterIso(text, now) || null;
 }
 
 function confirmsAttendance(text) {
@@ -325,12 +359,18 @@ function planCrmChange({
     if (proposal?.status && !proposed) {
       return { ...base, reason: "unknown_status" };
     }
-    if (asksDevis(text) && !v1?.status) {
+    if (current.status === "Hors zone" && !asksForCallback(text) && !acceptsCallback(text, history)) {
+      return { ...base, reason: "already" };
+    }
+    if (isOutOfZone(text)) {
+      nextStatus = "Hors zone";
+      comment = "Hors zone.";
+    } else if (asksDevis(text) && !v1?.status) {
       nextStatus = "Demande de renseignement";
       comment = "Demande de devis, sans passage en Devis.";
     } else if (v1?.status) {
       nextStatus = canonicalStatus(v1.status) || v1.status;
-      recallDate = v1.reminderDate || null;
+      recallDate = v1.reminderDate || (nextStatus === "À relancer" ? recallDateFromText(text, clock) : null);
       if (nextStatus === "À relancer") {
         recallTime = clockFromText(text);
       }
@@ -339,7 +379,11 @@ function planCrmChange({
         : `${nextStatus}.`;
     } else if (asksForCallback(text) || acceptsCallback(text, history)) {
       nextStatus = "À relancer";
-      comment = "Demande de rappel.";
+      recallDate = recallDateFromText(text, clock);
+      recallTime = clockFromText(text);
+      comment = recallDate || recallTime
+        ? `Rappel demandé${recallDate ? ` le ${recallDate}` : ""}${recallTime ? ` à ${recallTime}` : ""}${/matin/.test(plain(text)) ? ", le matin" : /apres-midi|après-midi/.test(plain(text)) ? ", l'après-midi" : /fin de journee|fin de journée|soir/.test(plain(text)) ? ", en fin de journée" : ""}.`
+        : "Demande de rappel.";
     } else if (isInformationAsk(text)) {
       nextStatus = "Demande de renseignement";
       comment = "Demande de renseignement.";

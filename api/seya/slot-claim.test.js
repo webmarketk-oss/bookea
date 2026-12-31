@@ -173,4 +173,27 @@ describe("réservation de créneau", () => {
     assert.equal(result.saved, true);
     assert.equal(client.claims.size, 0);
   });
+
+  it("verrouille aussi la praticienne, sans bloquer une autre cabine libre", async () => {
+    const client = claimsClient("ready");
+    let finish = () => {};
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const first = guardBooking(client, true, { ...slot, practitionerKey: "lea" }, () => pending.then(() => true));
+    await new Promise((resolve) => setImmediate(resolve));
+    await assert.rejects(
+      guardBooking(client, true, { ...slot, roomKey: "room-2", practitionerKey: "lea" }, async () => true),
+      (error) => error?.code === "slot_taken" && error?.takenKey === "practitioner:lea",
+    );
+    const otherCabin = await guardBooking(
+      client,
+      true,
+      { ...slot, roomKey: "room-2", practitionerKey: "ines" },
+      async () => true,
+    );
+    assert.equal(otherCabin.saved, true);
+    finish();
+    assert.equal((await first).saved, true);
+  });
 });

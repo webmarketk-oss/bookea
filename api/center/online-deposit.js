@@ -1,4 +1,5 @@
 const { appendStatusHistory } = require("../appointments/token-utils");
+const { protectAppointmentWrite } = require("../appointments/booking-guard");
 const {
   HOLD_MS,
   buildHoldNotes,
@@ -139,7 +140,7 @@ async function firstRoomAndPractitioner(supabase, centerId) {
 async function dayRows(supabase, centerId, date) {
   const { data, error } = await supabase
     .from("appointments")
-    .select("id,appointment_date,starts_at,ends_at,status,notes,origin,duration_minutes")
+    .select("id,appointment_date,starts_at,ends_at,status,notes,origin,duration_minutes,room_id,practitioner_id,created_at")
     .eq("center_id", centerId)
     .eq("appointment_date", date);
   if (error) {
@@ -303,30 +304,62 @@ async function startOnlineDeposit(supabase, center, payload, req) {
   });
   let appointment = existing;
   if (!appointment?.id) {
-    const { data, error } = await supabase
-      .from("appointments")
-      .insert({
-        center_id: center.id,
-        client_id: clientId,
-        service_id: serviceId,
-        room_id: assignment.roomId,
-        practitioner_id: assignment.practitionerId,
-        appointment_date: date,
-        starts_at: start,
-        ends_at: end,
-        duration_minutes: duration,
-        status: "to_confirm",
-        origin: "public_hold",
-        notes,
-        status_history: history,
-        updated_at: now.toISOString(),
-      })
-      .select("id,notes")
-      .single();
-    if (error) {
-      throw new Error(error.message);
+    try {
+      appointment = await protectAppointmentWrite({
+        supabase,
+        centerId: center.id,
+        candidate: {
+          date,
+          time: start,
+          duration,
+          cabinId: assignment.roomId,
+          practitionerId: assignment.practitionerId,
+        },
+        write: async () => {
+          const { data, error } = await supabase
+            .from("appointments")
+            .insert({
+              center_id: center.id,
+              client_id: clientId,
+              service_id: serviceId,
+              room_id: assignment.roomId,
+              practitioner_id: assignment.practitionerId,
+              appointment_date: date,
+              starts_at: start,
+              ends_at: end,
+              duration_minutes: duration,
+              status: "to_confirm",
+              origin: "public_hold",
+              notes,
+              status_history: history,
+              updated_at: now.toISOString(),
+            })
+            .select("id,notes")
+            .single();
+          if (error) {
+            throw new Error(error.message);
+          }
+          return data;
+        },
+        rollback: async (saved) => {
+          if (saved?.id) {
+            await supabase.from("appointments").delete().eq("id", saved.id).eq("center_id", center.id);
+          }
+        },
+      });
+    } catch (error) {
+      if (error?.code === "slot_taken" || error?.message === "slot_taken") {
+        return {
+          status: 409,
+          body: {
+            ok: false,
+            error: "slot_taken",
+            message: "Ce créneau vient d’être réservé. Choisissez un autre horaire.",
+          },
+        };
+      }
+      throw error;
     }
-    appointment = data;
   } else {
     await appointmentUpdate(
       { ...center, _supabase: supabase },

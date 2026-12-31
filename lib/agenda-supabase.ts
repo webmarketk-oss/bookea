@@ -169,39 +169,56 @@ function prepareAgendaAppointment(appointment: Appointment) {
   return applyPositionedAppointmentStatus(withAgendaBlockIdentity(appointment));
 }
 
+async function writeProtectedAgendaAppointment(
+  action: "create" | "update",
+  positioned: Appointment,
+  links: AppointmentLinks,
+  extraFields: Record<string, unknown> = {},
+) {
+  const supabase = createClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const token = String(session?.access_token || "").trim();
+  if (!token) {
+    throw new Error("Connexion requise pour enregistrer ce rendez-vous.");
+  }
+  const response = await fetch("/api/center/agenda-booking", {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      action,
+      centerId: links.centerId,
+      appointmentId: action === "update" ? positioned.id : "",
+      fields: {
+        ...toAppointmentFields(positioned, links),
+        ...extraFields,
+      },
+    }),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | { ok?: boolean; row?: AppointmentRow; error?: string }
+    | null;
+  if (!response.ok || !payload?.row) {
+    throw new Error(
+      payload?.error ||
+        (response.status === 409
+          ? "Ce créneau n’est plus disponible dans cette cabine ou pour cette praticienne."
+          : "Le RDV n'a pas pu être enregistré."),
+    );
+  }
+  return payload.row;
+}
+
 export async function createCrmAppointment(appointment: Appointment) {
   const supabase = createClient();
   const positioned = prepareAgendaAppointment(appointment);
   const links = await ensureAppointmentLinks(supabase, positioned);
-  const { data, error } = await supabase
-    .from("appointments")
-    .insert(toAppointmentFields(positioned, links))
-    .select(
-      `
-        id,
-        center_id,
-        client_id,
-        lead_id,
-        service_id,
-        room_id,
-        practitioner_id,
-        appointment_date,
-        starts_at,
-        duration_minutes,
-        status,
-        origin,
-        notes,
-        clients(first_name,last_name,phone,email),
-        services(name),
-        rooms(name),
-        practitioners(first_name,last_name)
-      `,
-    )
-    .single();
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const data = await writeProtectedAgendaAppointment("create", positioned, links);
 
   const saved = withSavedAppointmentIdentity(
     toAppointment(data as unknown as AppointmentRow),
@@ -304,39 +321,7 @@ export async function updateCrmAppointment(appointment: Appointment) {
   const positioned = prepareAgendaAppointment(appointment);
   const links = await ensureAppointmentLinks(supabase, positioned);
   const moveHistory = await appointmentMoveHistoryFields(supabase, positioned);
-  const { data, error } = await supabase
-    .from("appointments")
-    .update({
-      ...toAppointmentFields(positioned, links),
-      ...moveHistory.fields,
-    })
-    .eq("id", positioned.id)
-    .select(
-      `
-        id,
-        center_id,
-        client_id,
-        lead_id,
-        service_id,
-        room_id,
-        practitioner_id,
-        appointment_date,
-        starts_at,
-        duration_minutes,
-        status,
-        origin,
-        notes,
-        clients(first_name,last_name,phone,email),
-        services(name),
-        rooms(name),
-        practitioners(first_name,last_name)
-      `,
-    )
-    .single();
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const data = await writeProtectedAgendaAppointment("update", positioned, links, moveHistory.fields);
   const saved = withSavedAppointmentIdentity(
     toAppointment(data as unknown as AppointmentRow),
     positioned,

@@ -206,7 +206,7 @@ test("les droits du centre gouvernent les créneaux, le CRM, la relance et la n�
 
   const replied = await tryLiveV2Reply({
     center: agendaCenter("Institut Aurore", hours(), []),
-    conversation: { messages: [] },
+    conversation: { messages: [], offer: "Soin visage", treatment: "Soin visage" },
     text: "Plutôt jeudi après 18h",
     appointments: [{ date: "2026-12-17", start: "18:00", status: "confirmed", duration: 45 }],
     now: NOW,
@@ -216,10 +216,9 @@ test("les droits du centre gouvernent les créneaux, le CRM, la relance et la n�
   assert.equal(replied.via, "v2");
   assert.deepEqual(
     replied.conversation.proposedSlots.map((slot) => slot.id),
-    propose(agendaCenter("Institut Aurore", hours(), []), [
-      { date: "2026-12-17", start: "18:00", status: "confirmed", duration: 45 },
-    ]),
+    ["2026-12-24|18:00"],
   );
+  assert.match(replied.conversation.messages.at(-1).text, /jeu\. 24\/12 à 18h00/);
   assert.equal(
     shouldSkipRelance({ ...replied.conversation, v2Memory: { stopped: true } }),
     true,

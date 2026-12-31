@@ -202,7 +202,9 @@ describe("Seya V2", () => {
       agenda: { appointments: [] },
       now: NOW,
       holds,
+      text: "Le premier créneau me convient.",
     });
+    belt.setOffer("Soin visage");
     const searched = belt.execute("search_slots", { weekdays: [4], afterHour: 18, dayPart: "evening" });
     const slotId = searched.slots[0]?.id;
     const first = belt.execute("hold_slot", { slotId });

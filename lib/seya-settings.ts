@@ -469,14 +469,20 @@ const treatmentAliases: Array<{ keys: string[]; name: string }> = [
   {
     keys: [
       "minceur",
-      "cryo",
-      "cryolipolyse",
       "cellulite",
       "ventre",
       "poids",
       "graisse",
     ],
     name: "Soin minceur",
+  },
+  {
+    keys: ["cryotherapie"],
+    name: "Cryothérapie",
+  },
+  {
+    keys: ["cryolipolyse", "cryo"],
+    name: "Cryo",
   },
   {
     keys: ["visage", "hydrafacial", "peau", "glow", "acne", "acné"],
@@ -611,26 +617,8 @@ export function resolveTreatmentBrief(
     return exact.brief.trim();
   }
 
-  const partial = settings.treatmentBriefs.find((item) => {
-    const name = normalizeTreatmentName(item.name);
-    return needle.includes(name) || name.includes(needle);
-  })?.brief.trim();
-  if (partial) {
-    return partial;
-  }
-
-  const alias = treatmentAliases.find((item) =>
-    item.keys.some((key) => needle.includes(normalizeTreatmentName(key))),
-  );
-  if (!alias) {
-    return "";
-  }
-
-  return (
-    settings.treatmentBriefs.find(
-      (item) => normalizeTreatmentName(item.name) === normalizeTreatmentName(alias.name),
-    )?.brief.trim() || ""
-  );
+  const brief = findTreatmentBrief(settings, treatment);
+  return brief?.brief.trim() || "";
 }
 
 function asRecord(value: unknown) {
@@ -705,10 +693,17 @@ function findTreatmentBrief(settings: SeyaAgentSettings, treatment?: string | nu
     return exact;
   }
 
-  const partial = settings.treatmentBriefs.find((item) => {
-    const name = normalizeTreatmentName(item.name);
-    return name && (needle.includes(name) || name.includes(needle));
-  });
+  const partial = settings.treatmentBriefs
+    .filter((item) => {
+      const name = normalizeTreatmentName(item.name);
+      if (!name) {
+        return false;
+      }
+      const namePattern = new RegExp(`(?:^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`);
+      const needlePattern = new RegExp(`(?:^|[^a-z0-9])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`);
+      return (name.length >= 4 && namePattern.test(needle)) || (needle.length >= 4 && needlePattern.test(name));
+    })
+    .sort((left, right) => normalizeTreatmentName(right.name).length - normalizeTreatmentName(left.name).length)[0];
   if (partial) {
     return partial;
   }
@@ -720,11 +715,20 @@ function findTreatmentBrief(settings: SeyaAgentSettings, treatment?: string | nu
     return null;
   }
 
-  return (
+  const aliased =
     settings.treatmentBriefs.find(
       (item) => normalizeTreatmentName(item.name) === normalizeTreatmentName(alias.name),
-    ) || null
-  );
+    ) || null;
+  if (aliased) {
+    return aliased;
+  }
+  if (alias.name === "Cryo" || alias.name === "Cryothérapie") {
+    return (
+      settings.treatmentBriefs.find((item) => normalizeTreatmentName(item.name) === "soin minceur") ||
+      null
+    );
+  }
+  return null;
 }
 
 export function inferFamilyFromSettings(
@@ -752,10 +756,13 @@ function familyFromTreatment(treatment?: string | null) {
   if (treatmentAliases[0].keys.some((key) => needle.includes(normalizeTreatmentName(key)))) {
     return "epilation";
   }
-  if (treatmentAliases[1].keys.some((key) => needle.includes(normalizeTreatmentName(key)))) {
+  if (
+    treatmentAliases[1].keys.some((key) => needle.includes(normalizeTreatmentName(key))) ||
+    /cryo|cryolipolyse/.test(needle)
+  ) {
     return "minceur";
   }
-  if (treatmentAliases[2].keys.some((key) => needle.includes(normalizeTreatmentName(key)))) {
+  if (treatmentAliases.some((item) => item.name === "Soin visage" && item.keys.some((key) => needle.includes(normalizeTreatmentName(key))))) {
     return "visage";
   }
   return "";
@@ -1673,8 +1680,10 @@ export async function saveSeyaAgentSettings(
   options?: { removedTreatmentNames?: string[] },
 ) {
   const context = await getActiveCenterContext();
-  const centerId = expectedCenterId || context.centerId;
-  assertExpectedCenter(expectedCenterId, context.centerId);
+  const centerId = String(expectedCenterId || context.centerId || "").trim();
+  if (!centerId) {
+    throw new Error("Centre introuvable : réglages non enregistrés.");
+  }
 
   const {
     data: { session },

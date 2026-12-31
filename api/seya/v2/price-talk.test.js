@@ -3,7 +3,7 @@ const { describe, it } = require("node:test");
 const { decideTurn } = require("./decide");
 const { emptyMemory } = require("./memory");
 const { policyFromCenter } = require("./policy");
-const { selectPriceLines, speakPrices } = require("./price-talk");
+const { offerForConversation, offerForTurn, selectPriceLines, speakPrices } = require("./price-talk");
 const { scriptedComplete } = require("./scripted-model");
 const { createToolbelt } = require("./tools");
 
@@ -148,5 +148,133 @@ describe("communication des tarifs", () => {
     const journey = selectPriceLines({ policy, offer: "Soin minceur", text: "C'est combien ?" });
     assert.equal(journey.lines.some((line) => line.includes("180")), true);
     assert.equal(journey.lines.some((line) => line.includes("49")), false);
+  });
+
+  it("retrouve le tarif d'une offre globale sans la découper, y compris depuis le libellé", () => {
+    const policy = policyFromCenter({
+      id: "offer-center",
+      name: "Centre Offre",
+      settings: {
+        seya: {
+          seyaMission: "book",
+          priceDisclosure: { mode: "packages_on_request" },
+          offerMaps: [
+            { match: "visage", label: "Bilan + soin découverte à 80€" },
+            { match: "cryothérapie", label: "3 séances corps entier à 87€" },
+          ],
+          treatmentBriefs: [
+            {
+              name: "Soin visage",
+              brief: "Le diagnostic et le soin découverte forment une seule offre.",
+              pricing: { bilan: "80€", discovery: "80€", sessionPolicy: "after_bilan" },
+            },
+            {
+              name: "Cryo",
+              brief: "Séance découverte à 79€.",
+              pricing: { bilan: "79€", discovery: "79€", sessionPolicy: "after_bilan" },
+            },
+            {
+              name: "Cryothérapie",
+              brief: "3 séances à 87€. Une séance à l'unité à 29€.",
+              pricing: { bilan: "29€", discovery: "29€", session: "29€", sessionPolicy: "after_bilan" },
+            },
+          ],
+        },
+      },
+    });
+    const visage = selectPriceLines({ policy, offer: "Bilan + soin découverte à 80€", text: "C'est combien le bilan et le soin découverte ?" });
+    assert.equal(visage.lines.length, 1);
+    assert.equal(visage.lines[0].includes("80"), true);
+    assert.equal(visage.lines.some((line) => /bilan/i.test(line) && /découverte|decouverte/i.test(line)), false);
+    const pack = selectPriceLines({ policy, offer: "3 séances corps entier à 87€", text: "C'est 87 € les trois séances ?" });
+    assert.equal(pack.lines.some((line) => line.includes("87")), true);
+    assert.equal(pack.lines.some((line) => line.includes("79")), false);
+    const unit = selectPriceLines({ policy, offer: "3 séances corps entier à 87€", text: "Combien coûte une séance à l'unité ?" });
+    assert.equal(unit.lines.some((line) => line.includes("29")), true);
+    assert.equal(unit.lines.some((line) => line.includes("87")), false);
+  });
+
+  it("reprend l'axe nommé dans le dernier message et ne découpe pas une offre globale", () => {
+    const policy = policyFromCenter({
+      id: "switch-center",
+      name: "Centre Axes",
+      settings: {
+        seya: {
+          seyaMission: "book",
+          priceDisclosure: { mode: "packages_on_request" },
+          offerMaps: [
+            { match: "Laser", label: "bilan laser + séance aisselles, maillot et demi-jambes à 99€" },
+            { match: "visage", label: "Bilan + soin découverte à 80€" },
+          ],
+          treatmentBriefs: [
+            {
+              name: "Laser",
+              brief: "Bilan et séance à 99€ pour l'ensemble.",
+              pricing: { bilan: "99€", discovery: "99€", sessionPolicy: "after_bilan" },
+            },
+            {
+              name: "Soin visage",
+              brief: "Diagnostic et soin découverte à 80€.",
+              pricing: { bilan: "80€", discovery: "80€", sessionPolicy: "after_bilan" },
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(offerForTurn(policy, "Laser", "Et le soin visage, c'est le même prix ?"), "Soin visage");
+    const switched = selectPriceLines({
+      policy,
+      offer: "bilan laser + séance aisselles, maillot et demi-jambes à 99€",
+      text: "Et le soin visage, c'est le même prix ?",
+      history: [{ author: "lead", text: "Quel est le tarif du laser aisselles ?" }],
+    });
+    assert.equal(switched.lines.some((line) => line.includes("80")), true);
+    assert.equal(switched.lines.some((line) => line.includes("99")), false);
+    const bundled = selectPriceLines({
+      policy,
+      offer: "bilan laser + séance aisselles, maillot et demi-jambes à 99€",
+      text: "Et le tarif de cette offre laser ?",
+      history: [{ author: "lead", text: "Les aisselles et le maillot." }],
+    });
+    assert.equal(bundled.lines.length, 1);
+    assert.equal(bundled.lines[0].includes("99"), true);
+    assert.equal(bundled.lines.filter((line) => line.includes("99")).length, 1);
+  });
+
+  it("garde la campagne Minceur et ignore une cryothérapie refusée", () => {
+    const policy = policyFromCenter({
+      id: "bouscat-axes",
+      name: "Centre Axes",
+      settings: {
+        public: {
+          services: [
+            { name: "bilan + une séance découverte minceur", duration: 90, visible: true },
+            { name: "bilan minceur complet + séance découverte cryo à 79€", duration: 90, visible: true },
+            { name: "3 Séance cryothérapie corps entier à 87€", duration: 30, visible: true },
+          ],
+        },
+        seya: {
+          seyaMission: "book",
+          offerMaps: [
+            { match: "Minceur", label: "pour un bilan et une séance découverte minceur" },
+            { match: "Soin minceur", label: "bilan minceur complet + séance découverte cryo à 79€" },
+            { match: "cryothérapie", label: "3 Séance cryothérapie corps entier à 87€" },
+          ],
+          treatmentBriefs: [
+            { name: "Soin minceur", title: "Bilan minceur", brief: "Bilan minceur." },
+            { name: "Cryo", title: "Bilan cryo", brief: "Cryolipolyse." },
+            { name: "Cryothérapie", title: "Cryothérapie", brief: "Corps entier." },
+          ],
+        },
+      },
+    });
+    assert.equal(
+      offerForConversation(policy, "pour un bilan et une séance découverte minceur", "Bonjour, je voudrais un bilan minceur pour le ventre.", []),
+      "pour un bilan et une séance découverte minceur",
+    );
+    assert.equal(
+      offerForConversation(policy, "Cryo", "Bonjour, je voudrais la cryo pour le ventre, pas la cryothérapie corps entier.", []),
+      "Cryo",
+    );
   });
 });

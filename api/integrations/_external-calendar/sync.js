@@ -5,6 +5,7 @@
  *  - mode « import » : en plus, un créneau « Indisponible » par rendez-vous, dans la cabine liée.
  */
 const { createExternalCalendarClient, ExternalCalendarError } = require("./client");
+const { protectAppointmentWrite } = require("../../appointments/booking-guard");
 const { planExternalSync } = require("./sync-plan");
 const { DEFAULT_TIMEZONE, PARTNER_IMPORT_ORIGIN, isoToLocal } = require("../../partner/_lib");
 
@@ -182,30 +183,78 @@ async function runConnectionSync(
     if (importMode) {
       const fields = blockFields(connection, item, mapping, timezone);
       if (appointmentId) {
-        await unwrap(
-          supabase
-            .from("appointments")
-            .update({ ...fields, status: "confirmed" })
-            .eq("id", appointmentId)
-            .eq("origin", PARTNER_IMPORT_ORIGIN),
-          "mise à jour créneau importé",
-        );
+        try {
+          await protectAppointmentWrite({
+            supabase,
+            centerId: connection.center_id,
+            candidate: {
+              id: appointmentId,
+              date: fields.appointment_date,
+              time: fields.starts_at,
+              duration: fields.duration_minutes,
+              cabinId: fields.room_id,
+              practitionerId: fields.practitioner_id,
+            },
+            write: async () => {
+              await unwrap(
+                supabase
+                  .from("appointments")
+                  .update({ ...fields, status: "confirmed" })
+                  .eq("id", appointmentId)
+                  .eq("origin", PARTNER_IMPORT_ORIGIN),
+                "mise à jour créneau importé",
+              );
+              return { id: appointmentId };
+            },
+          });
+        } catch (error) {
+          if (error?.code !== "slot_taken" && error?.message !== "slot_taken") {
+            throw error;
+          }
+        }
       } else {
-        const created = await unwrap(
-          supabase
-            .from("appointments")
-            .insert({
-              center_id: connection.center_id,
-              client_id: blockClientId,
-              status: "confirmed",
-              origin: PARTNER_IMPORT_ORIGIN,
-              ...fields,
-            })
-            .select("id")
-            .single(),
-          "création créneau importé",
-        );
-        appointmentId = created.id;
+        try {
+          const created = await protectAppointmentWrite({
+            supabase,
+            centerId: connection.center_id,
+            candidate: {
+              date: fields.appointment_date,
+              time: fields.starts_at,
+              duration: fields.duration_minutes,
+              cabinId: fields.room_id,
+              practitionerId: fields.practitioner_id,
+            },
+            write: async () =>
+              unwrap(
+                supabase
+                  .from("appointments")
+                  .insert({
+                    center_id: connection.center_id,
+                    client_id: blockClientId,
+                    status: "confirmed",
+                    origin: PARTNER_IMPORT_ORIGIN,
+                    ...fields,
+                  })
+                  .select("id")
+                  .single(),
+                "création créneau importé",
+              ),
+            rollback: async (saved) => {
+              if (saved?.id) {
+                await supabase
+                  .from("appointments")
+                  .delete()
+                  .eq("id", saved.id)
+                  .eq("center_id", connection.center_id);
+              }
+            },
+          });
+          appointmentId = created.id;
+        } catch (error) {
+          if (error?.code !== "slot_taken" && error?.message !== "slot_taken") {
+            throw error;
+          }
+        }
       }
     }
 

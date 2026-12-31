@@ -289,6 +289,7 @@ async function runTurn({ policy, seya, body, agenda, env }) {
       model: runner?.model || "scripted-preview",
       complete: runner?.complete || scriptedComplete,
       simulator: true,
+      previousSlots: Array.isArray(body.proposedSlots) ? body.proposedSlots : [],
     });
   } catch (error) {
     clearModelCache();
@@ -305,6 +306,7 @@ async function runTurn({ policy, seya, body, agenda, env }) {
       model: "scripted-preview",
       complete: scriptedComplete,
       simulator: true,
+      previousSlots: Array.isArray(body.proposedSlots) ? body.proposedSlots : [],
     });
   }
   if (prospectKey) {
@@ -416,17 +418,25 @@ async function handleSimulate(req, res, deps = {}) {
   if (body.action === "center") {
     return res.status(200).json({ ok: true, policy: publicPolicy(policy) });
   }
+  const loadCenterAgenda = policy.canBook === true || needsAgenda(body.text);
   const agenda = {
     appointments: Array.isArray(body.appointments)
       ? body.appointments
-      : needsAgenda(body.text)
+      : loadCenterAgenda
         ? await loadAgenda(supabase, centerId, new Date())
         : [],
     rooms: Array.isArray(body.rooms) ? body.rooms : [],
   };
-  if (!agenda.rooms.length && needsAgenda(body.text)) {
+  if (!agenda.rooms.length && loadCenterAgenda) {
     const { data: rooms } = await supabase.from("rooms").select("id,name").eq("center_id", centerId);
     agenda.rooms = rooms || [];
+  }
+  if (loadCenterAgenda && !Array.isArray(agenda.practitioners)) {
+    const { data: practitioners } = await supabase
+      .from("practitioners")
+      .select("id,first_name,last_name")
+      .eq("center_id", centerId);
+    agenda.practitioners = practitioners || [];
   }
   const result = await runTurn({
     policy,

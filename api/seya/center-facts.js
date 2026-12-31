@@ -17,30 +17,32 @@ function formatCenterAddress(center) {
   const publicCenter = asRecord(asRecord(settings.public).center);
   const stored = asRecord(settings.center);
   const profile = asRecord(asRecord(settings.seya).centerProfile);
-  return [
-    firstText(
-      center?.address_line1,
-      center?.address,
-      publicCenter.address,
-      publicCenter.address_line1,
-      stored.address,
-      stored.address_line1,
-      profile.address,
-    ),
-    firstText(center?.address_line2, publicCenter.address_line2, stored.address_line2),
-    firstText(
-      center?.postal_code,
-      center?.postalCode,
-      publicCenter.postalCode,
-      publicCenter.postal_code,
-      stored.postalCode,
-      stored.postal_code,
-      profile.postalCode,
-    ),
-    firstText(center?.city, publicCenter.city, stored.city, profile.city),
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const line1 = firstText(
+    center?.address_line1,
+    center?.address,
+    publicCenter.address,
+    publicCenter.address_line1,
+    stored.address,
+    stored.address_line1,
+    profile.address,
+  );
+  const line2 = firstText(center?.address_line2, publicCenter.address_line2, stored.address_line2);
+  const postal = firstText(
+    center?.postal_code,
+    center?.postalCode,
+    publicCenter.postalCode,
+    publicCenter.postal_code,
+    stored.postalCode,
+    stored.postal_code,
+    profile.postalCode,
+  );
+  const city = firstText(center?.city, publicCenter.city, stored.city, profile.city);
+  const parts = [line1, line2, postal].filter(Boolean);
+  const joined = parts.join(", ").toLowerCase();
+  if (city && !joined.includes(String(city).toLowerCase())) {
+    parts.push(city);
+  }
+  return parts.join(", ");
 }
 
 function formatCenterPhone(center) {

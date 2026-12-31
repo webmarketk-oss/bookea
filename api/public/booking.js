@@ -4,6 +4,8 @@ const {
   rateLimit,
 } = require("../appointments/service");
 const { appendStatusHistory } = require("../appointments/token-utils");
+const { protectAppointmentWrite, readCenterDayAppointments } = require("../appointments/booking-guard");
+const { pickBookingAssignment } = require("../seya/catalog-booking");
 const { alreadyNotified, eventNotifyKey } = require("../center/event-copy");
 const { notifyAppointmentEvent } = require("../center/event-notify");
 
@@ -158,11 +160,29 @@ function catalogService(settings, treatment) {
   return services.find((item) => String(item?.name || "").trim().toLowerCase() === needle) || null;
 }
 
-async function firstRoomAndPractitioner(supabase, centerId, settings, treatment) {
+async function firstRoomAndPractitioner(supabase, centerId, settings, treatment, occupancy = {}) {
   const [{ data: rooms }, { data: staff }] = await Promise.all([
     supabase.from("rooms").select("id,name").eq("center_id", centerId),
     supabase.from("practitioners").select("id,first_name,last_name").eq("center_id", centerId),
   ]);
+  const appointments = occupancy.appointments || [];
+  const assigned = pickBookingAssignment({
+    policy: { services: settings?.public?.services || settings?.services || [] },
+    seya: { catalogServices: settings?.public?.services || settings?.services || [] },
+    offer: treatment,
+    rooms: rooms || [],
+    practitioners: staff || [],
+    appointments,
+    date: occupancy.date,
+    time: occupancy.time,
+    duration: occupancy.duration,
+  });
+  if (assigned) {
+    return {
+      roomId: assigned.cabinId || null,
+      practitionerId: assigned.practitionerId || null,
+    };
+  }
   const catalog = catalogService(settings, treatment);
   const assignedCabins = assignedNames(catalog?.cabins);
   const assignedStaff = assignedNames(catalog?.practitioners);
@@ -179,6 +199,7 @@ async function firstRoomAndPractitioner(supabase, centerId, settings, treatment)
   return {
     roomId: room?.id || null,
     practitionerId: practitioner?.id || null,
+    catalogMiss: Boolean(catalog),
   };
 }
 
@@ -285,10 +306,9 @@ module.exports = async function handler(req, res) {
     }
 
     const now = new Date().toISOString();
-    const [clientId, serviceId, assignment] = await Promise.all([
+    const [clientId, serviceId] = await Promise.all([
       findOrCreateClient(supabase, center.id, { firstName, lastName, phone, email }),
       findOrCreateService(supabase, center.id, treatment, duration),
-      firstRoomAndPractitioner(supabase, center.id, center.settings, treatment),
     ]);
     const history = appendStatusHistory([], {
       at: now,
@@ -296,31 +316,82 @@ module.exports = async function handler(req, res) {
       action: "book",
       to: `${date}|${start}`,
     });
-    const { data: appointment, error } = await supabase
-      .from("appointments")
-      .insert({
-        center_id: center.id,
-        client_id: clientId,
-        service_id: serviceId,
-        room_id: assignment.roomId,
-        practitioner_id: assignment.practitionerId,
-        appointment_date: date,
-        starts_at: start,
-        ends_at: addMinutes(start, duration),
-        duration_minutes: duration,
-        status: "confirmed",
-        origin: "public_bookea",
-        notes: `Réservation publique Bookea.${bookingId ? ` booking:${bookingId}` : ""}`,
-        confirmed_at: now,
-        status_history: history,
-        updated_at: now,
-      })
-      .select(
-        "id,center_id,appointment_date,starts_at,status_history,services(name),clients(first_name,last_name),centers(name)",
-      )
-      .single();
-    if (error) {
-      throw new Error(error.message);
+    let appointment = null;
+    let lastTaken = null;
+    for (let attempt = 0; attempt < 6 && !appointment; attempt += 1) {
+      const occupancy = await readCenterDayAppointments(supabase, center.id, date);
+      const assignment = await firstRoomAndPractitioner(
+        supabase,
+        center.id,
+        center.settings,
+        treatment,
+        { appointments: occupancy, date, time: start, duration },
+      );
+      if (!assignment.roomId && catalogService(center.settings, treatment)?.cabins) {
+        lastTaken = new Error("slot_taken");
+        lastTaken.code = "slot_taken";
+        break;
+      }
+      try {
+        appointment = await protectAppointmentWrite({
+          supabase,
+          centerId: center.id,
+          candidate: {
+            date,
+            time: start,
+            duration,
+            cabinId: assignment.roomId,
+            practitionerId: assignment.practitionerId,
+          },
+          write: async () => {
+            const { data, error } = await supabase
+              .from("appointments")
+              .insert({
+                center_id: center.id,
+                client_id: clientId,
+                service_id: serviceId,
+                room_id: assignment.roomId,
+                practitioner_id: assignment.practitionerId,
+                appointment_date: date,
+                starts_at: start,
+                ends_at: addMinutes(start, duration),
+                duration_minutes: duration,
+                status: "confirmed",
+                origin: "public_bookea",
+                notes: `Réservation publique Bookea.${bookingId ? ` booking:${bookingId}` : ""}`,
+                confirmed_at: now,
+                status_history: history,
+                updated_at: now,
+              })
+              .select(
+                "id,center_id,appointment_date,starts_at,status_history,services(name),clients(first_name,last_name),centers(name)",
+              )
+              .single();
+            if (error) {
+              throw new Error(error.message);
+            }
+            return data;
+          },
+          rollback: async (saved) => {
+            if (saved?.id) {
+              await supabase.from("appointments").delete().eq("id", saved.id).eq("center_id", center.id);
+            }
+          },
+        });
+      } catch (error) {
+        if (error?.code === "slot_taken" || error?.message === "slot_taken") {
+          lastTaken = error;
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!appointment) {
+      return res.status(409).json({
+        ok: false,
+        error: "slot_taken",
+        message: "Ce créneau vient d’être réservé. Choisissez un autre horaire.",
+      });
     }
 
     await notifyAppointmentEvent(
@@ -352,6 +423,13 @@ module.exports = async function handler(req, res) {
 
     return res.status(200).json({ ok: true, appointmentId: appointment.id });
   } catch (error) {
+    if (error?.code === "slot_taken" || error?.message === "slot_taken") {
+      return res.status(409).json({
+        ok: false,
+        error: "slot_taken",
+        message: "Ce créneau vient d’être réservé. Choisissez un autre horaire.",
+      });
+    }
     console.error("[public/booking]", error);
     return res.status(500).json({ ok: false, error: "booking_failed" });
   }
